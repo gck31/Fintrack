@@ -1,0 +1,371 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import {
+  Check,
+  Copy,
+  Database,
+  Download,
+  Laptop,
+  QrCode,
+  RefreshCw,
+  Smartphone,
+  Wifi,
+} from "lucide-react";
+import { db } from "@/lib/db";
+import {
+  getLastSyncedAt,
+  getPendingDirtyCount,
+  getSyncClientId,
+  syncWithServer,
+  type SyncResult,
+} from "@/lib/sync";
+
+interface QrPayload {
+  lan_ip: string;
+  frontend_port: number;
+  backend_port: number;
+  pair_url: string;
+  api_url: string;
+  qr_data_url: string;
+  is_docker_bridge_guess: boolean;
+}
+
+export function SyncExportView() {
+  const [qrData, setQrData] = useState<QrPayload | null>(null);
+  const [hostOverride, setHostOverride] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [lastResult, setLastResult] = useState<SyncResult | null>(null);
+  const [meta, setMeta] = useState({
+    clientId: "",
+    lastSyncedAt: "Never",
+    pending: 0,
+    expenses: 0,
+    monthly: 0,
+    cards: 0,
+    modes: 0,
+    notes: 0,
+  });
+
+  const loadMeta = useCallback(async () => {
+    const [clientId, lastSynced, pending, expenses, monthly, cards, modes, notes] =
+      await Promise.all([
+        getSyncClientId(),
+        getLastSyncedAt(),
+        getPendingDirtyCount(),
+        db.expenses.where("is_deleted").equals(0).count(),
+        db.monthly_records.where("is_deleted").equals(0).count(),
+        db.credit_cards.where("is_deleted").equals(0).count(),
+        db.payment_modes.where("is_deleted").equals(0).count(),
+        db.notes_and_vouchers.where("is_deleted").equals(0).count(),
+      ]);
+
+    setMeta({
+      clientId,
+      lastSyncedAt: lastSynced ? new Date(lastSynced).toLocaleString() : "Never",
+      pending,
+      expenses,
+      monthly,
+      cards,
+      modes,
+      notes,
+    });
+  }, []);
+
+  const fetchQr = useCallback(async (customHost?: string) => {
+    try {
+      const detectedHost =
+        customHost ||
+        (typeof window !== "undefined" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1"
+          ? window.location.hostname
+          : "");
+      const query = detectedHost ? `?host=${encodeURIComponent(detectedHost)}` : "";
+      const res = await fetch(`/api/sync/qr${query}`);
+      if (res.ok) {
+        const json: QrPayload = await res.json();
+        setQrData(json);
+      }
+    } catch {
+      // Offline
+    }
+  }, []);
+
+  useEffect(() => {
+    const savedHost =
+      typeof window !== "undefined" ? localStorage.getItem("fintrack_lan_host") || "" : "";
+    setHostOverride(savedHost);
+    fetchQr(savedHost);
+    loadMeta();
+
+    const handler = () => loadMeta();
+    window.addEventListener("fintrack:synced", handler);
+    window.addEventListener("fintrack:local-change", handler);
+    return () => {
+      window.removeEventListener("fintrack:synced", handler);
+      window.removeEventListener("fintrack:local-change", handler);
+    };
+  }, [fetchQr, loadMeta]);
+
+  const handleApplyHost = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = hostOverride.trim();
+    if (typeof window !== "undefined") {
+      if (cleaned) localStorage.setItem("fintrack_lan_host", cleaned);
+      else localStorage.removeItem("fintrack_lan_host");
+    }
+    fetchQr(cleaned);
+  };
+
+  const handleCopy = async () => {
+    if (!qrData?.pair_url) return;
+    await navigator.clipboard.writeText(qrData.pair_url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleManualSync = async (full = false) => {
+    setSyncing(true);
+    const res = await syncWithServer(full);
+    setSyncing(false);
+    setLastResult(res);
+    await loadMeta();
+  };
+
+  const downloadCsv = (dataset: "all" | "expenses" | "cards" | "modes" | "notes") => {
+    window.location.href = `/api/export/csv?dataset=${dataset}`;
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
+          Zero-Cloud LAN Pairing
+        </p>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
+          Wi-Fi Sync & Backup Export
+        </h1>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* QR Code Mobile Pairing */}
+        <div className="obsidian-card rounded-2xl p-6 lg:col-span-5 flex flex-col items-center text-center space-y-4">
+          <div className="w-full flex items-center justify-between">
+            <span className="text-sm font-semibold text-white flex items-center gap-2">
+              <QrCode className="h-4 w-4 text-emerald-400" />
+              Pair Mobile PWA
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+              <Wifi className="h-3 w-3" /> Same Wi-Fi
+            </span>
+          </div>
+
+          <div className="rounded-2xl bg-[#0D0D0F] border border-white/10 p-4 shadow-inner">
+            {qrData?.qr_data_url ? (
+              <img
+                src={qrData.qr_data_url}
+                alt="FinTrack LAN Pairing QR"
+                className="h-48 w-48 rounded-lg"
+              />
+            ) : (
+              <div className="h-48 w-48 flex items-center justify-center text-xs text-zinc-500">
+                Connect to backend for QR
+              </div>
+            )}
+          </div>
+
+          {qrData && (
+            <div className="w-full space-y-2">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5">
+                <span className="text-xs font-mono text-emerald-400 truncate">
+                  {qrData.pair_url}
+                </span>
+                <button
+                  onClick={handleCopy}
+                  className="shrink-0 flex items-center gap-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-xs text-zinc-200"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+
+              {qrData.is_docker_bridge_guess && (
+                <p className="text-[11px] text-amber-300/90 text-left bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5">
+                  Docker bridge IP detected ({qrData.lan_ip}). Enter your laptop&apos;s Wi-Fi IPv4
+                  below (or set <code className="font-mono">HOST_LAN_IP</code>) so your phone can reach it.
+                </p>
+              )}
+
+              <form onSubmit={handleApplyHost} className="flex gap-2 pt-1">
+                <input
+                  value={hostOverride}
+                  onChange={(e) => setHostOverride(e.target.value)}
+                  placeholder="Override LAN IP (e.g. 192.168.1.42)"
+                  className="flex-1 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
+                />
+                <button
+                  type="submit"
+                  className="rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2 text-xs font-semibold text-white"
+                >
+                  Update QR
+                </button>
+              </form>
+            </div>
+          )}
+
+          <p className="text-xs text-zinc-500 leading-relaxed">
+            Scan on your phone camera, open in Chrome/Safari, and tap{" "}
+            <strong className="text-zinc-300">Add to Home Screen</strong> to install the offline PWA.
+          </p>
+        </div>
+
+        {/* Bidirectional Sync Status & Export */}
+        <div className="lg:col-span-7 space-y-5">
+          <div className="obsidian-card rounded-2xl p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <Database className="h-4 w-4 text-emerald-400" />
+                  Bidirectional Timestamp Sync
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Compares <code className="font-mono text-zinc-300">updated_at</code> across Mobile IndexedDB and Laptop SQLite
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
+                <Smartphone className="h-4 w-4 text-emerald-400" />
+                <span>⇄</span>
+                <Laptop className="h-4 w-4 text-amber-400" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
+                <div className="text-zinc-500">Pending Local Edits</div>
+                <div className="text-lg font-bold font-mono text-amber-400 mt-0.5">
+                  {meta.pending}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
+                <div className="text-zinc-500">Expenses / Months</div>
+                <div className="text-lg font-bold font-mono text-white mt-0.5">
+                  {meta.expenses} <span className="text-xs text-zinc-500">/ {meta.monthly}</span>
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3 col-span-2 sm:col-span-1">
+                <div className="text-zinc-500">Cards · Modes · Notes</div>
+                <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
+                  {meta.cards} · {meta.modes} · {meta.notes}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
+              <div className="text-xs text-zinc-400 space-y-0.5">
+                <div>
+                  Last Sync: <span className="text-zinc-200 font-medium">{meta.lastSyncedAt}</span>
+                </div>
+                <div className="font-mono text-[11px] text-zinc-500 truncate max-w-[260px]">
+                  Device ID: {meta.clientId}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => handleManualSync(false)}
+                  disabled={syncing}
+                  className="flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2.5 transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+                  {syncing ? "Syncing..." : "Sync Now"}
+                </motion.button>
+                <button
+                  onClick={() => handleManualSync(true)}
+                  disabled={syncing}
+                  className="rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-semibold text-xs px-3 py-2.5 transition"
+                >
+                  Full Reconcile
+                </button>
+              </div>
+            </div>
+
+            {lastResult && (
+              <div
+                className={`rounded-xl p-3 text-xs border ${
+                  lastResult.ok
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                    : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                }`}
+              >
+                {lastResult.ok && lastResult.stats ? (
+                  <span>
+                    Sync complete · Pushed {lastResult.stats.pushed_total} (accepted{" "}
+                    {lastResult.stats.inserted + lastResult.stats.updated_from_client}, server-newer{" "}
+                    {lastResult.stats.kept_server}) · Pulled {lastResult.stats.pulled_total} records.
+                  </span>
+                ) : (
+                  <span>Sync failed: {lastResult.error}</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* One-Click CSV Backup Export */}
+          <div className="obsidian-card rounded-2xl p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <Download className="h-4 w-4 text-amber-400" />
+                One-Click CSV Backup Export
+              </h2>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Export live SQLite snapshots directly to CSV for Excel or cold backup
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                onClick={() => downloadCsv("all")}
+                className="sm:col-span-2 flex items-center justify-center gap-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 py-3 text-xs font-bold text-amber-300 transition active:scale-[0.99]"
+              >
+                <Download className="h-4 w-4" />
+                Download Complete Backup Bundle (.csv)
+              </button>
+              <button
+                onClick={() => downloadCsv("expenses")}
+                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
+              >
+                <span>Expenses + Monthly Matrix</span>
+                <Download className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              <button
+                onClick={() => downloadCsv("cards")}
+                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
+              >
+                <span>Credit Cards Vault</span>
+                <Download className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              <button
+                onClick={() => downloadCsv("modes")}
+                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
+              >
+                <span>Payment Modes</span>
+                <Download className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              <button
+                onClick={() => downloadCsv("notes")}
+                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
+              >
+                <span>Notes & Vouchers</span>
+                <Download className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

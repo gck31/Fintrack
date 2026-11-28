@@ -1,0 +1,36 @@
+Expense,Category,Amount,Mode,Charges,Active,Remarks,Feb-25,Mar-25,Apr-25,May-25,Jun-25,Jul-25,Aug-25,Sep-25,Oct-25,Nov-25,Dec-25,Jan-26,Feb-26,Mar-26,Apr-26,May-26,Jun-26,Jul-26,Aug-26,Sep-26,Oct-26,Nov-26,Dec-26,,,,,,,
+Electricity,Bills,₹  800.00,SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,,,
+Internet & DTH,Bills,"₹  1,400.00",SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,5 Jun 2027,DTH already paid,,Categories,Mandatory,Amount
+Recharges,Bills,₹  850.00,SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,Living,1,11883.33
+Food A,Food,"₹  7,500.00",Indian UPI,0,1,Mobikwik,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,Home,1,29641
+Food B,Food,"₹  1,500.00",Swiggy HDFC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,Food,1,9000
+Travel,Travel,"₹  5,000.00",HDFC UPI,0,1,PayzApp,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,Travel,1,5000
+Grocery,Home,"₹  5,000.00",SBI Cashback CC,0,0,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,Medical,1,500
+Home Rent,Home,"₹  11,000.00",Indian UPI,0,1,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,Shopping,0,325
+PG Rent,Living,"₹  10,500.00",Indian UPI,0,1,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,Bills,1,3133.583333
+Recharges,Living,₹  600.00,SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,4 Feb 2026 BSNL,,,Group,0,0
+Housing Loan EMI,Mandatory Bills,"₹  28,100.00",HDFC UPI,0,1,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,Games,0,500
+Insurance,Mandatory Bills,"₹  2,833.00",SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,16 Jan 2027,,,Mandatory Bills,1,56903
+ULIP,Mandatory Bills,"₹  3,998.00",SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,Done,Done,Done,Done,Done,Done,,,,,,Other,0,22948.66667
+Amazon Prime,Shopping,₹  125.00,SBI Cashback CC,0,1,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,21 Nov 2027,,,Investment,0,50000
+Google Drive,Shopping,₹  100.00,SBI Cashback CC,0,1,AmazonPay,,,,,,,,,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,15 Sep 2027,,,,,
+Hostname,Bills,₹  83.58,SBI Cashback CC,0,1,AmazonPay,,,,,,,,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,5 Oct 2028,,,,,
+Investing Pro,Other,₹  448.67,Amex,0,1,,,,,,,,,,,,,,,,,,,,,,,Done,Done,,28 Nov 2028,,,,,
+Bro Expenses,Other,"₹  1,000.00",,0,0,,,,,Done,Done,Done,,,,,Done,Done,Done,,,,,,,,,,,,,,,,,
+Dad Expenses,Other,"₹  10,000.00",Indian UPI,0,0,,,,,,,,,,,,Done,Done,Done,Done,Done,,,Done,Done,Done,Done,,,,,,,,,
+Emergency,Other,"₹  5,000.00",,0,0,,,,,,,,,,Done,Done,Done,Done,,,,,,,,,,,,,,,,,,
+Games,Games,₹  500.00,,0,0,AmazonPay,,,,,,,,,,,,Done,Done,Done,,,,,,,,,,,,,,,,
+Medical,Medical,₹  500.00,UNI Gold X,0,0,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,Done,Done,Done,,,,,,,,,,,,,,
+Antivirus,Shopping,₹  100.00,SBI Cashback CC,0,0,AmazonPay,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,,,,,
+Gym,Living,₹  783.33,UNI Gold X,0,2,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,,,,,,,,,,,,,
+House Expenses,Home,"₹  5,000.00",Cash,0,2,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,,,
+Maintenance,Home,"₹  1,000.00",Cash,0,2,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,,,
+Chit,Home,"₹  7,000.00",Cash,0,2,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,,,,,,
+Gold buy,Investment,"₹  30,000.00",HDFC Regalia Gold,0,2,,,,Done,Done,,Done,Done,Done,,Done,Done,,Done,Done,Done,,,,,Done,Done,Done,,,,,,,,
+Silver buy,Investment,"₹  20,000.00",Amex,0,2,,,,,,Done,,Done,,,,Done,,Done,Done,,,,,,,,,,,,,,,,
+Jewellery,Investment,₹  0.00,HDFC Regalia Gold,0,2,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Netfilx,Home,₹  641.00,,0,2,AmazonPay,,,,,,Done,,,,,,,,,,,,,,,,,,,,,,,,
+Top-up Loan EMI,Mandatory Bills,"₹  2,867.00",HDFC UPI,0,1,,,,,,,,,,,,,,,,,,,,,Done,Done,Done,,,,,,,,
+Personal Loan EMI,Mandatory Bills,"₹  19,105.00",HDFC UPI,0,1,,,,,,,,,,,,,,,,,,,,,Done,Done,Done,,,,,,,,
+Bombay Trading School EMI,Other,"₹  6,500.00",HDFC Regalia Gold,0,0,,,,,,,,,,,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,Done,,,12 months EMI on HDFC Card - Nov 2026,,,,,
+Total,,"₹  189,834.58",,,,96810.25,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

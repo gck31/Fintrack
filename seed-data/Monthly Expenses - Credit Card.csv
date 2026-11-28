@@ -1,0 +1,10 @@
+Card,Type,Network,Limit,Status,Statement Gen,Bill Due,Amount Due,Payment Status,Payment Date
+SBI SimpliSave,Paid,VISA,320000,Active,3,23,140,TRUE,5 Feb
+SBI Cashback CC,Paid,VISA,309000,Active,3,23,6062,TRUE,5 Feb
+IndusInd CC,LTF,VISA,48000,Active,15,5,0,TRUE,15 Feb
+Amex,Premium Paid,Amex,517000,Active,20,10,21375,TRUE,21 Feb
+UNI Gold X Wave,LTF,Mastercard,253000,Active,13,3,12963,TRUE,13 Feb
+UNI Gold X UPI,Virtual,Mastercard,253000,Active,13,3,140,TRUE,19 Feb
+HDFC Regalia Gold,Premium Paid,Mastercard,606000,Active,12,4,66969,TRUE,13 Feb
+Kotak PVR Inox,Paid,VISA,85000,Active,,,0,,
+Swiggy ORANGE HDFC CC,LTF,Mastercard,0,Active,,,,FALSE,

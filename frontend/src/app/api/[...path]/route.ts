@@ -1,0 +1,55 @@
+import { NextRequest, NextResponse } from "next/server";
+
+const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
+
+async function proxyRequest(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  const { path } = await context.params;
+  const targetPath = path.join("/");
+  const search = request.nextUrl.search;
+  const targetUrl = `${BACKEND_URL}/api/${targetPath}${search}`;
+
+  const headers = new Headers();
+  const contentType = request.headers.get("content-type");
+  if (contentType) {
+    headers.set("content-type", contentType);
+  }
+
+  const init: RequestInit = {
+    method: request.method,
+    headers,
+    cache: "no-store",
+  };
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    init.body = await request.arrayBuffer();
+  }
+
+  try {
+    const res = await fetch(targetUrl, init);
+    const body = await res.arrayBuffer();
+    const outHeaders = new Headers();
+    const resType = res.headers.get("content-type");
+    if (resType) outHeaders.set("content-type", resType);
+    const resDisposition = res.headers.get("content-disposition");
+    if (resDisposition) outHeaders.set("content-disposition", resDisposition);
+
+    return new NextResponse(body, {
+      status: res.status,
+      headers: outHeaders,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { detail: "Backend unreachable", error: String(err) },
+      { status: 502 }
+    );
+  }
+}
+
+export const GET = proxyRequest;
+export const POST = proxyRequest;
+export const PUT = proxyRequest;
+export const DELETE = proxyRequest;
+export const PATCH = proxyRequest;

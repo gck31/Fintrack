@@ -1,0 +1,247 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
+import {
+  CreditCard,
+  LayoutDashboard,
+  RefreshCw,
+  ShieldCheck,
+  Wallet,
+  Wifi,
+  WifiOff,
+  Zap,
+} from "lucide-react";
+import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
+
+const NAV_ITEMS = [
+  { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
+  { href: "/cards", label: "Cards Vault", shortLabel: "Cards", icon: CreditCard },
+  { href: "/modes", label: "Modes & Optimizer", shortLabel: "Modes", icon: Zap },
+  { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const [online, setOnline] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const refreshMeta = useCallback(async () => {
+    try {
+      const [pending, last] = await Promise.all([getPendingDirtyCount(), getLastSyncedAt()]);
+      setPendingCount(pending);
+      setLastSyncedAt(last);
+    } catch {
+      // IndexedDB not ready yet
+    }
+  }, []);
+
+  const triggerSync = useCallback(
+    async (silent = false) => {
+      if (syncing) return;
+      setSyncing(true);
+      const res = await syncWithServer(false);
+      setSyncing(false);
+      await refreshMeta();
+      if (!silent) {
+        setToast(res.ok ? "Synced with laptop SQLite" : `Offline / Sync paused (${res.error || "unreachable"})`);
+        setTimeout(() => setToast(null), 3000);
+      }
+    },
+    [refreshMeta, syncing]
+  );
+
+  useEffect(() => {
+    setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    ensureLocalBootstrapped().then(() => {
+      refreshMeta();
+    });
+
+    const handleOnline = () => {
+      setOnline(true);
+      triggerSync(true);
+    };
+    const handleOffline = () => setOnline(false);
+    const handleDataChanged = () => refreshMeta();
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("fintrack:synced", handleDataChanged);
+    window.addEventListener("fintrack:local-change", handleDataChanged);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("fintrack:synced", handleDataChanged);
+      window.removeEventListener("fintrack:local-change", handleDataChanged);
+    };
+  }, [refreshMeta, triggerSync]);
+
+  const formattedLastSync = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "Never";
+
+  return (
+    <div className="flex min-h-screen bg-[#0D0D0F] text-zinc-100">
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
+        <div className="flex items-center gap-3 px-6 py-6 border-b border-white/[0.06]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-500/20">
+            <Wallet className="h-5 w-5 text-white" />
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-lg font-bold tracking-tight text-white">FinTrack</span>
+              <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-400 border border-amber-500/25">
+                Local
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500">Obsidian Finance PWA</p>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1.5 px-3 py-5">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname === item.href;
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`group relative flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors ${
+                  active
+                    ? "text-white bg-emerald-500/12 border border-emerald-500/25"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 transition-colors ${
+                    active ? "text-emerald-400" : "text-zinc-500 group-hover:text-zinc-300"
+                  }`}
+                />
+                <span>{item.label}</span>
+                {item.href === "/sync" && pendingCount > 0 && (
+                  <span className="ml-auto rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-black">
+                    {pendingCount}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-white/[0.06] space-y-3">
+          <div className="rounded-xl bg-[#16161A] border border-white/[0.06] p-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
+                {online ? (
+                  <Wifi className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+                )}
+                {online ? "Wi-Fi Ready" : "Offline Mode"}
+              </span>
+              <span className="text-[11px] text-zinc-500 font-mono">{formattedLastSync}</span>
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-500">
+              <span className="flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80" />
+                Zero Cloud · SQLite + IDB
+              </span>
+              {pendingCount > 0 && <span className="text-amber-400 font-medium">{pendingCount} unsynced</span>}
+            </div>
+            <button
+              onClick={() => triggerSync(false)}
+              disabled={syncing}
+              className="mt-3 w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 py-2 text-xs font-semibold text-emerald-300 transition active:scale-[0.98] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Syncing..." : "Sync Now"}
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 md:pl-64 flex flex-col min-h-screen">
+        {/* Mobile Top Bar */}
+        <header className="md:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[#0D0D0F]/90 backdrop-blur-xl border-b border-white/[0.06]">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700">
+              <Wallet className="h-4 w-4 text-white" />
+            </div>
+            <div>
+              <span className="text-base font-bold tracking-tight text-white">FinTrack</span>
+              <span className="ml-2 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded-full">
+                Local-First
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={() => triggerSync(false)}
+            className="flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-200 active:scale-95 transition"
+          >
+            {online ? (
+              <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
+            ) : (
+              <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+            )}
+            <span>{pendingCount > 0 ? `${pendingCount} pending` : online ? "Sync" : "Offline"}</span>
+          </button>
+        </header>
+
+        {/* Page Content */}
+        <main className="flex-1 px-4 py-5 pb-28 md:px-8 md:py-7 md:pb-10 max-w-7xl w-full mx-auto">
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Tab Bar */}
+      <nav className="md:hidden fixed bottom-3 inset-x-3 z-30 rounded-2xl bg-[#16161A]/95 backdrop-blur-xl border border-white/[0.09] shadow-2xl shadow-black/80 px-2 py-1.5">
+        <div className="grid grid-cols-4 gap-1">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname === item.href;
+            const Icon = item.icon;
+            return (
+              <Link key={item.href} href={item.href} className="relative flex flex-col items-center py-2 rounded-xl">
+                {active && (
+                  <motion.div
+                    layoutId="mobile-tab-pill"
+                    className="absolute inset-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                  />
+                )}
+                <div className="relative flex items-center justify-center">
+                  <Icon className={`h-5 w-5 ${active ? "text-emerald-400" : "text-zinc-500"}`} />
+                  {item.href === "/sync" && pendingCount > 0 && (
+                    <span className="absolute -top-1 -right-2 h-2 w-2 rounded-full bg-amber-400" />
+                  )}
+                </div>
+                <span className={`relative mt-1 text-[11px] font-semibold ${active ? "text-emerald-300" : "text-zinc-500"}`}>
+                  {item.shortLabel}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Sync Toast */}
+      {toast && (
+        <div className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-40 rounded-xl bg-[#1C1C22] border border-emerald-500/35 px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

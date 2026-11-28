@@ -1,0 +1,178 @@
+"use client";
+
+import React, { useMemo } from "react";
+import { motion } from "framer-motion";
+import { formatINR, getCategoryColor } from "@/lib/format";
+
+export interface CategorySlice {
+  category: string;
+  total: number;
+  count: number;
+}
+
+interface CategoryChartProps {
+  slices: CategorySlice[];
+  selectedCategory: string | null;
+  onSelectCategory: (cat: string | null) => void;
+}
+
+export function CategoryChart({ slices, selectedCategory, onSelectCategory }: CategoryChartProps) {
+  const grandTotal = useMemo(() => slices.reduce((acc, s) => acc + s.total, 0), [slices]);
+
+  const segments = useMemo(() => {
+    const radius = 56;
+    const circumference = 2 * Math.PI * radius;
+    let offset = 0;
+    return slices.map((s) => {
+      const pct = grandTotal > 0 ? s.total / grandTotal : 0;
+      const dash = pct * circumference;
+      const seg = {
+        ...s,
+        pct,
+        dash,
+        gap: circumference - dash,
+        offset,
+        color: getCategoryColor(s.category),
+      };
+      offset += dash;
+      return seg;
+    });
+  }, [slices, grandTotal]);
+
+  const maxCatTotal = slices[0]?.total || 1;
+  const activeSlice = selectedCategory ? slices.find((s) => s.category === selectedCategory) : null;
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Interactive Donut */}
+      <div className="obsidian-card rounded-2xl p-5 lg:col-span-5 flex flex-col items-center justify-center">
+        <div className="w-full flex items-center justify-between mb-3">
+          <h3 className="text-sm font-semibold text-zinc-200">Category Share</h3>
+          {selectedCategory && (
+            <button
+              onClick={() => onSelectCategory(null)}
+              className="text-xs text-emerald-400 hover:text-emerald-300 font-medium"
+            >
+              Clear filter
+            </button>
+          )}
+        </div>
+        <div className="relative flex items-center justify-center my-2">
+          <svg width="164" height="164" viewBox="0 0 164 164" className="-rotate-90">
+            <circle
+              cx="82"
+              cy="82"
+              r="56"
+              fill="transparent"
+              stroke="rgba(255,255,255,0.06)"
+              strokeWidth="20"
+            />
+            {segments.map((seg) => {
+              const isSelected = !selectedCategory || selectedCategory === seg.category;
+              return (
+                <circle
+                  key={seg.category}
+                  cx="82"
+                  cy="82"
+                  r="56"
+                  fill="transparent"
+                  stroke={seg.color}
+                  strokeWidth={selectedCategory === seg.category ? 23 : 19}
+                  strokeDasharray={`${seg.dash} ${seg.gap}`}
+                  strokeDashoffset={-seg.offset}
+                  strokeLinecap="butt"
+                  opacity={isSelected ? 1 : 0.25}
+                  className="cursor-pointer transition-all duration-300"
+                  onClick={() =>
+                    onSelectCategory(selectedCategory === seg.category ? null : seg.category)
+                  }
+                />
+              );
+            })}
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
+            <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium truncate max-w-[96px]">
+              {activeSlice ? activeSlice.category : "Filtered"}
+            </span>
+            <span className="text-sm font-bold font-mono text-white mt-0.5">
+              {formatINR(activeSlice ? activeSlice.total : grandTotal)}
+            </span>
+            {activeSlice && grandTotal > 0 && (
+              <span className="text-[11px] text-emerald-400 font-semibold">
+                {((activeSlice.total / grandTotal) * 100).toFixed(1)}%
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap justify-center gap-2">
+          {segments.slice(0, 6).map((seg) => (
+            <button
+              key={seg.category}
+              onClick={() =>
+                onSelectCategory(selectedCategory === seg.category ? null : seg.category)
+              }
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] border transition ${
+                selectedCategory === seg.category
+                  ? "bg-white/10 border-white/25 text-white"
+                  : "bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: seg.color }} />
+              <span>{seg.category}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Category Bars */}
+      <div className="obsidian-card rounded-2xl p-5 lg:col-span-7 flex flex-col justify-between">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-200">Dynamic Category Totals</h3>
+            <p className="text-xs text-zinc-500">Tap any category bar to filter the expense ledger</p>
+          </div>
+          <span className="text-xs font-mono text-zinc-400">{slices.length} categories</span>
+        </div>
+
+        <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
+          {segments.map((seg, idx) => {
+            const widthPct = Math.max(4, (seg.total / maxCatTotal) * 100);
+            const active = selectedCategory === seg.category;
+            return (
+              <button
+                key={seg.category}
+                onClick={() => onSelectCategory(active ? null : seg.category)}
+                className={`w-full text-left rounded-xl p-2 -mx-2 px-2 transition ${
+                  active ? "bg-white/[0.06]" : "hover:bg-white/[0.03]"
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
+                    <span className="font-medium text-zinc-200">{seg.category}</span>
+                    <span className="text-[11px] text-zinc-500">({seg.count})</span>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono">
+                    <span className="text-zinc-200 font-semibold">{formatINR(seg.total)}</span>
+                    <span className="text-[11px] text-zinc-500 w-10 text-right">
+                      {(seg.pct * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                </div>
+                <div className="h-2 w-full rounded-full bg-white/[0.05] overflow-hidden">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${widthPct}%` }}
+                    transition={{ duration: 0.5, delay: idx * 0.03 }}
+                    className="h-full rounded-full"
+                    style={{ backgroundColor: seg.color }}
+                  />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

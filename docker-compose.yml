@@ -1,0 +1,38 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: fintrack-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./seed-data:/app/seed-data:ro
+    environment:
+      - FINTRACK_DB_PATH=/app/data/finance.db
+      - SEED_DIR=/app/seed-data
+      - FRONTEND_PORT=3000
+      - BACKEND_PORT=8000
+      - HOST_LAN_IP=${HOST_LAN_IP:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: fintrack-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - BACKEND_INTERNAL_URL=http://backend:8000
+      - NEXT_PUBLIC_API_BASE=/api
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

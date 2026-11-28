@@ -1,0 +1,104 @@
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class ExpenseItem(BaseModel):
+    id: str
+    row_order: int = 0
+    expense: str
+    category: str
+    amount: float = 0.0
+    mode: str = ""
+    charges: float = 0.0
+    active: int = 1
+    remarks: str = ""
+    renewal_note: str = ""
+    updated_at: str
+    is_deleted: int = 0
+
+
+class MonthlyRecordItem(BaseModel):
+    id: str
+    expense_id: str
+    month: str
+    is_paid: int = 0
+    status: str = "Pending"
+    updated_at: str
+    is_deleted: int = 0
+
+
+class CreditCardItem(BaseModel):
+    id: str
+    row_order: int = 0
+    card: str
+    type: str = ""
+    network: str = ""
+    card_limit: float = 0.0
+    status: str = "Active"
+    statement_gen: Optional[int] = None
+    bill_due: Optional[int] = None
+    amount_due: float = 0.0
+    payment_status: int = 0
+    payment_date: str = ""
+    updated_at: str
+    is_deleted: int = 0
+
+
+class PaymentModeItem(BaseModel):
+    id: str
+    row_order: int = 0
+    name: str
+    type: str = ""
+    monthly_limit: float = 0.0
+    amount_used: float = 0.0
+    remaining_balance: float = 0.0
+    tx_count: int = 0
+    notes: str = ""
+    updated_at: str
+    is_deleted: int = 0
+
+
+class NoteVoucherItem(BaseModel):
+    id: str
+    row_order: int = 0
+    kind: str  # 'cashback_rule' | 'card_note' | 'voucher'
+    title: str
+    content: str = ""
+    total_amount: float = 0.0
+    used_amount: float = 0.0
+    remaining_amount: float = 0.0
+    updated_at: str
+    is_deleted: int = 0
+
+
+class SyncPayload(BaseModel):
+    client_id: str = "browser"
+    last_synced_at: Optional[str] = None
+    full_sync: bool = False
+    expenses: List[ExpenseItem] = Field(default_factory=list)
+    monthly_records: List[MonthlyRecordItem] = Field(default_factory=list)
+    credit_cards: List[CreditCardItem] = Field(default_factory=list)
+    payment_modes: List[PaymentModeItem] = Field(default_factory=list)
+    notes_and_vouchers: List[NoteVoucherItem] = Field(default_factory=list)
+
+
+class SyncStats(BaseModel):
+    pushed_total: int = 0
+    inserted: int = 0
+    updated_from_client: int = 0
+    kept_server: int = 0
+    pulled_total: int = 0
+
+
+class SyncChanges(BaseModel):
+    expenses: List[ExpenseItem]
+    monthly_records: List[MonthlyRecordItem]
+    credit_cards: List[CreditCardItem]
+    payment_modes: List[PaymentModeItem]
+    notes_and_vouchers: List[NoteVoucherItem]
+
+
+class SyncResponse(BaseModel):
+    server_time: str
+    stats: SyncStats
+    changes: SyncChanges

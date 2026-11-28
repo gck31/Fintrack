@@ -1,0 +1,281 @@
+import csv
+import os
+from pathlib import Path
+from typing import List
+
+from .database import db_session
+from .utils import parse_currency, parse_int_or_none, slugify
+
+SEED_BASELINE_TS = "2025-02-01T00:00:00.000Z"
+
+MONTHS_ORDER: List[str] = [
+    "Feb-25", "Mar-25", "Apr-25", "May-25", "Jun-25", "Jul-25",
+    "Aug-25", "Sep-25", "Oct-25", "Nov-25", "Dec-25",
+    "Jan-26", "Feb-26", "Mar-26", "Apr-26", "May-26", "Jun-26",
+    "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26",
+]
+
+
+def resolve_seed_dir() -> Path:
+    candidates: List[Path] = []
+    env_dir = os.environ.get("SEED_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.extend([
+        Path("/app/seed-data"),
+        Path("./seed-data"),
+        Path("../seed-data"),
+        Path("/app/seed_data"),
+        Path("./seed_data"),
+    ])
+    for path in candidates:
+        if path.exists() and path.is_dir():
+            return path
+    raise FileNotFoundError("Could not locate seed-data directory")
+
+
+def seed_database(force: bool = False) -> dict:
+    seed_dir = resolve_seed_dir()
+    seeded_counts = {
+        "expenses": 0,
+        "monthly_records": 0,
+        "credit_cards": 0,
+        "payment_modes": 0,
+        "notes_and_vouchers": 0,
+    }
+
+    with db_session() as conn:
+        if force:
+            conn.execute("DELETE FROM monthly_records")
+            conn.execute("DELETE FROM expenses")
+            conn.execute("DELETE FROM credit_cards")
+            conn.execute("DELETE FROM payment_modes")
+            conn.execute("DELETE FROM notes_and_vouchers")
+
+        # 1. Expenses + Monthly Records (rows 0..33 after header)
+        exp_count = conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0]
+        if exp_count == 0:
+            exp_path = seed_dir / "Monthly Expenses - Expenses.csv"
+            with exp_path.open("r", encoding="utf-8-sig", newline="") as f:
+                reader = list(csv.reader(f))
+
+            header = reader[0]
+            month_cols = [(idx, col.strip()) for idx, col in enumerate(header) if col.strip() in MONTHS_ORDER]
+            data_rows = reader[1:35]  # rows 0 to 33 (34 expense items)
+
+            for idx, row in enumerate(data_rows):
+                if not row or not row[0].strip():
+                    continue
+                name = row[0].strip()
+                category = row[1].strip() if len(row) > 1 else "Other"
+                amount = parse_currency(row[2]) if len(row) > 2 else 0.0
+                mode = row[3].strip() if len(row) > 3 else ""
+                charges = parse_currency(row[4]) if len(row) > 4 else 0.0
+                active = int(float(row[5].strip())) if len(row) > 5 and row[5].strip() else 1
+                remarks = row[6].strip() if len(row) > 6 else ""
+
+                # Columns 30..32 hold renewal/EMI notes; columns >= 33 are summary table (ignored)
+                extra_notes = [
+                    row[c].strip()
+                    for c in range(30, min(33, len(row)))
+                    if row[c].strip()
+                ]
+                renewal_note = " · ".join(extra_notes)
+
+                exp_id = f"exp-{idx + 1:02d}-{slugify(name)}-{slugify(category)}"
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO expenses
+                    (id, row_order, expense, category, amount, mode, charges, active, remarks, renewal_note, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    (
+                        exp_id,
+                        idx,
+                        name,
+                        category,
+                        amount,
+                        mode,
+                        charges,
+                        active,
+                        remarks,
+                        renewal_note,
+                        SEED_BASELINE_TS,
+                    ),
+                )
+                seeded_counts["expenses"] += 1
+
+                for col_idx, month_label in month_cols:
+                    cell_val = row[col_idx].strip() if col_idx < len(row) else ""
+                    is_paid = 1 if cell_val.lower() == "done" else 0
+                    status = "Done" if is_paid else "Pending"
+                    mr_id = f"mr-{exp_id}-{slugify(month_label)}"
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO monthly_records
+                        (id, expense_id, month, is_paid, status, updated_at, is_deleted)
+                        VALUES (?, ?, ?, ?, ?, ?, 0)
+                        """,
+                        (mr_id, exp_id, month_label, is_paid, status, SEED_BASELINE_TS),
+                    )
+                    seeded_counts["monthly_records"] += 1
+
+        # 2. Credit Cards (all 9 cards)
+        cc_count = conn.execute("SELECT COUNT(*) FROM credit_cards").fetchone()[0]
+        if cc_count == 0:
+            cc_path = seed_dir / "Monthly Expenses - Credit Card.csv"
+            with cc_path.open("r", encoding="utf-8-sig", newline="") as f:
+                reader = list(csv.reader(f))
+
+            for idx, row in enumerate(reader[1:]):
+                if not row or not row[0].strip():
+                    continue
+                card_name = row[0].strip()
+                card_id = f"cc-{idx + 1:02d}-{slugify(card_name)}"
+                card_type = row[1].strip() if len(row) > 1 else ""
+                network = row[2].strip() if len(row) > 2 else ""
+                card_limit = parse_currency(row[3]) if len(row) > 3 else 0.0
+                status = row[4].strip() if len(row) > 4 else "Active"
+                statement_gen = parse_int_or_none(row[5]) if len(row) > 5 else None
+                bill_due = parse_int_or_none(row[6]) if len(row) > 6 else None
+                amount_due = parse_currency(row[7]) if len(row) > 7 else 0.0
+                pay_raw = row[8].strip().upper() if len(row) > 8 else ""
+                payment_status = 1 if pay_raw == "TRUE" else 0
+                payment_date = row[9].strip() if len(row) > 9 else ""
+
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO credit_cards
+                    (id, row_order, card, type, network, card_limit, status, statement_gen, bill_due, amount_due, payment_status, payment_date, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    (
+                        card_id,
+                        idx,
+                        card_name,
+                        card_type,
+                        network,
+                        card_limit,
+                        status,
+                        statement_gen,
+                        bill_due,
+                        amount_due,
+                        payment_status,
+                        payment_date,
+                        SEED_BASELINE_TS,
+                    ),
+                )
+                seeded_counts["credit_cards"] += 1
+
+        # 3. Payment Modes (all 13 channels)
+        mode_count = conn.execute("SELECT COUNT(*) FROM payment_modes").fetchone()[0]
+        if mode_count == 0:
+            modes_path = seed_dir / "Monthly Expenses - Modes.csv"
+            with modes_path.open("r", encoding="utf-8-sig", newline="") as f:
+                reader = list(csv.reader(f))
+
+            for idx, row in enumerate(reader[1:]):
+                if not row or not row[0].strip():
+                    continue
+                mode_name = row[0].strip()
+                mode_id = f"mode-{idx + 1:02d}-{slugify(mode_name)}"
+                mode_type = row[1].strip() if len(row) > 1 else ""
+                monthly_limit = parse_currency(row[2]) if len(row) > 2 else 0.0
+                amount_used = parse_currency(row[3]) if len(row) > 3 else 0.0
+                remaining_balance = parse_currency(row[4]) if len(row) > 4 else 0.0
+                tx_count = int(float(row[5].strip())) if len(row) > 5 and row[5].strip() else 0
+                notes = row[7].strip() if len(row) > 7 else ""
+
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO payment_modes
+                    (id, row_order, name, type, monthly_limit, amount_used, remaining_balance, tx_count, notes, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    (
+                        mode_id,
+                        idx,
+                        mode_name,
+                        mode_type,
+                        monthly_limit,
+                        amount_used,
+                        remaining_balance,
+                        tx_count,
+                        notes,
+                        SEED_BASELINE_TS,
+                    ),
+                )
+                seeded_counts["payment_modes"] += 1
+
+        # 4. Notes & Vouchers
+        nv_count = conn.execute("SELECT COUNT(*) FROM notes_and_vouchers").fetchone()[0]
+        if nv_count == 0:
+            notes_path = seed_dir / "Monthly Expenses - Notes.csv"
+            with notes_path.open("r", encoding="utf-8-sig", newline="") as f:
+                reader = list(csv.reader(f))
+
+            order_idx = 0
+            current_section = ""
+            for row in reader:
+                col0 = row[0].strip() if len(row) > 0 else ""
+                col1 = row[1].strip() if len(row) > 1 else ""
+                col2 = row[2].strip() if len(row) > 2 else ""
+
+                if col0:
+                    current_section = col0
+
+                if not col0 and not col1 and not col2:
+                    continue
+
+                if current_section == "Voucher Expenses" and col1:
+                    total_amt = parse_currency(col2)
+                    nv_id = f"nv-voucher-{slugify(col1)}"
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO notes_and_vouchers
+                        (id, row_order, kind, title, content, total_amount, used_amount, remaining_amount, updated_at, is_deleted)
+                        VALUES (?, ?, 'voucher', ?, ?, ?, 0, ?, ?, 0)
+                        """,
+                        (
+                            nv_id,
+                            order_idx,
+                            col1,
+                            f"{col1} Voucher Balance",
+                            total_amt,
+                            total_amt,
+                            SEED_BASELINE_TS,
+                        ),
+                    )
+                    seeded_counts["notes_and_vouchers"] += 1
+                    order_idx += 1
+                elif current_section.startswith("For SBI Cashback CC") and col1:
+                    nv_id = f"nv-rule-sbi-{order_idx + 1:02d}"
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO notes_and_vouchers
+                        (id, row_order, kind, title, content, total_amount, used_amount, remaining_amount, updated_at, is_deleted)
+                        VALUES (?, ?, 'cashback_rule', 'SBI Cashback CC', ?, 0, 0, 0, ?, 0)
+                        """,
+                        (nv_id, order_idx, col1, SEED_BASELINE_TS),
+                    )
+                    seeded_counts["notes_and_vouchers"] += 1
+                    order_idx += 1
+                elif col0 == "Regalia Gold":
+                    nv_id = "nv-note-regalia-gold"
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO notes_and_vouchers
+                        (id, row_order, kind, title, content, total_amount, used_amount, remaining_amount, updated_at, is_deleted)
+                        VALUES (?, ?, 'card_note', 'Regalia Gold', ?, 0, 0, 0, ?, 0)
+                        """,
+                        (
+                            nv_id,
+                            order_idx,
+                            col1 or "Monthly cap ₹50,000 · Track gold/milestone spends & reward points",
+                            SEED_BASELINE_TS,
+                        ),
+                    )
+                    seeded_counts["notes_and_vouchers"] += 1
+                    order_idx += 1
+
+    return seeded_counts

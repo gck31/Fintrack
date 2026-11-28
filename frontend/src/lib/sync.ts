@@ -1,0 +1,171 @@
+import {
+  db,
+  type CreditCardRecord,
+  type ExpenseRecord,
+  type MonthlyRecord,
+  type NoteVoucherRecord,
+  type PaymentModeRecord,
+} from "./db";
+
+export interface SyncResult {
+  ok: boolean;
+  server_time?: string;
+  stats?: {
+    pushed_total: number;
+    inserted: number;
+    updated_from_client: number;
+    kept_server: number;
+    pulled_total: number;
+  };
+  error?: string;
+}
+
+export async function getSyncClientId(): Promise<string> {
+  const existing = await db.sync_meta.get("client_id");
+  if (existing?.value) return existing.value;
+  const generated =
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `client-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await db.sync_meta.put({ key: "client_id", value: generated });
+  return generated;
+}
+
+export async function getLastSyncedAt(): Promise<string | null> {
+  const rec = await db.sync_meta.get("last_synced_at");
+  return rec?.value || null;
+}
+
+export async function getPendingDirtyCount(): Promise<number> {
+  const counts = await Promise.all([
+    db.expenses.where("_dirty").equals(1).count(),
+    db.monthly_records.where("_dirty").equals(1).count(),
+    db.credit_cards.where("_dirty").equals(1).count(),
+    db.payment_modes.where("_dirty").equals(1).count(),
+    db.notes_and_vouchers.where("_dirty").equals(1).count(),
+  ]);
+  return counts.reduce((a, b) => a + b, 0);
+}
+
+function stripDirty<T extends { _dirty?: number }>(items: T[]): Omit<T, "_dirty">[] {
+  return items.map(({ _dirty: _unused, ...rest }) => rest);
+}
+
+async function mergeIncomingByTimestamp<T extends { id: string; updated_at: string; _dirty?: number }>(
+  table: {
+    get: (id: string) => Promise<T | undefined>;
+    bulkPut: (items: T[]) => Promise<unknown>;
+  },
+  incoming: T[]
+) {
+  if (!incoming.length) return;
+  const toWrite: T[] = [];
+  for (const srv of incoming) {
+    const local = await table.get(srv.id);
+    if (!local || srv.updated_at >= local.updated_at) {
+      toWrite.push({ ...srv, _dirty: 0 });
+    }
+  }
+  if (toWrite.length) {
+    await table.bulkPut(toWrite);
+  }
+}
+
+export async function syncWithServer(fullSync = false): Promise<SyncResult> {
+  try {
+    const clientId = await getSyncClientId();
+    const lastSyncedAt = fullSync ? null : await getLastSyncedAt();
+
+    const [dirtyExpenses, dirtyMonthly, dirtyCards, dirtyModes, dirtyNotes] = await Promise.all([
+      db.expenses.where("_dirty").equals(1).toArray(),
+      db.monthly_records.where("_dirty").equals(1).toArray(),
+      db.credit_cards.where("_dirty").equals(1).toArray(),
+      db.payment_modes.where("_dirty").equals(1).toArray(),
+      db.notes_and_vouchers.where("_dirty").equals(1).toArray(),
+    ]);
+
+    const res = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        last_synced_at: lastSyncedAt,
+        full_sync: fullSync || !lastSyncedAt,
+        expenses: stripDirty(dirtyExpenses),
+        monthly_records: stripDirty(dirtyMonthly),
+        credit_cards: stripDirty(dirtyCards),
+        payment_modes: stripDirty(dirtyModes),
+        notes_and_vouchers: stripDirty(dirtyNotes),
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Sync failed (${res.status})`);
+    }
+
+    const data = await res.json();
+    const changes: {
+      expenses: ExpenseRecord[];
+      monthly_records: MonthlyRecord[];
+      credit_cards: CreditCardRecord[];
+      payment_modes: PaymentModeRecord[];
+      notes_and_vouchers: NoteVoucherRecord[];
+    } = data.changes;
+
+    await db.transaction(
+      "rw",
+      [db.expenses, db.monthly_records, db.credit_cards, db.payment_modes, db.notes_and_vouchers, db.sync_meta],
+      async () => {
+        // Mark pushed dirty items clean if server didn't send newer override
+        const cleanDirty = async <T extends { id: string; _dirty?: number }>(
+          table: { bulkPut: (items: T[]) => Promise<unknown> },
+          items: T[]
+        ) => {
+          if (items.length) {
+            await table.bulkPut(items.map((x) => ({ ...x, _dirty: 0 })));
+          }
+        };
+
+        await Promise.all([
+          cleanDirty(db.expenses, dirtyExpenses),
+          cleanDirty(db.monthly_records, dirtyMonthly),
+          cleanDirty(db.credit_cards, dirtyCards),
+          cleanDirty(db.payment_modes, dirtyModes),
+          cleanDirty(db.notes_and_vouchers, dirtyNotes),
+        ]);
+
+        await Promise.all([
+          mergeIncomingByTimestamp(db.expenses, changes.expenses),
+          mergeIncomingByTimestamp(db.monthly_records, changes.monthly_records),
+          mergeIncomingByTimestamp(db.credit_cards, changes.credit_cards),
+          mergeIncomingByTimestamp(db.payment_modes, changes.payment_modes),
+          mergeIncomingByTimestamp(db.notes_and_vouchers, changes.notes_and_vouchers),
+        ]);
+
+        await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
+      }
+    );
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fintrack:synced", { detail: data }));
+    }
+
+    return { ok: true, server_time: data.server_time, stats: data.stats };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+  }
+}
+
+export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" | "server"; synced: boolean }> {
+  const count = await db.expenses.count();
+  if (count === 0) {
+    const result = await syncWithServer(true);
+    return { source: "server", synced: result.ok };
+  }
+  // Background sync if online
+  if (typeof navigator !== "undefined" && navigator.onLine) {
+    const result = await syncWithServer(false);
+    return { source: "indexeddb", synced: result.ok };
+  }
+  return { source: "indexeddb", synced: false };
+}
