@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowUpRight,
+  Calendar,
   Gift,
   Minus,
   Plus,
@@ -16,48 +17,82 @@ import {
   db,
   saveNoteVoucherLocal,
   savePaymentModeLocal,
+  type ExpenseRecord,
+  type MonthMetaRecord,
+  type MonthlyRecord,
   type NoteVoucherRecord,
   type PaymentModeRecord,
 } from "@/lib/db";
+import {
+  computeDynamicModesForMonth,
+  getModeTxOffset,
+  getSortedMonthLabels,
+  getStoredActiveMonth,
+  setModeTxOffset,
+  setStoredActiveMonth,
+} from "@/lib/finance";
 import { formatINR, nowUtcIso } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
+import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
 export function ModesOptimizerView() {
   const [modes, setModes] = useState<PaymentModeRecord[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [monthlyRecords, setMonthlyRecords] = useState<MonthlyRecord[]>([]);
+  const [monthsMeta, setMonthsMeta] = useState<MonthMetaRecord[]>([]);
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
-  const [typeFilter, setTypeFilter] = useState<string>("All");
+  const [activeMonth, setActiveMonth] = useState<string>(getStoredActiveMonth);
   const [newRuleText, setNewRuleText] = useState("");
   const [newRuleTitle, setNewRuleTitle] = useState("SBI Cashback CC");
+  const guide = useSectionGuide("rewards");
 
   const loadAll = useCallback(async () => {
-    const [m, nv] = await Promise.all([
+    const [m, exps, mrs, mMeta, nv] = await Promise.all([
       db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
+      db.expenses.where("is_deleted").equals(0).toArray(),
+      db.monthly_records.where("is_deleted").equals(0).toArray(),
+      db.months_meta.where("is_deleted").equals(0).toArray(),
       db.notes_and_vouchers.where("is_deleted").equals(0).sortBy("row_order"),
     ]);
     setModes(m);
+    setExpenses(exps);
+    setMonthlyRecords(mrs);
+    setMonthsMeta(mMeta);
     setNotesVouchers(nv);
   }, []);
+
+  const orderedMonths = useMemo(() => getSortedMonthLabels(monthsMeta), [monthsMeta]);
 
   useEffect(() => {
     loadAll();
     const handler = () => loadAll();
+    const monthHandler = () => setActiveMonth(getStoredActiveMonth());
     window.addEventListener("fintrack:synced", handler);
     window.addEventListener("fintrack:local-change", handler);
+    window.addEventListener("fintrack:month-changed", monthHandler);
     return () => {
       window.removeEventListener("fintrack:synced", handler);
       window.removeEventListener("fintrack:local-change", handler);
+      window.removeEventListener("fintrack:month-changed", monthHandler);
     };
   }, [loadAll]);
 
-  const cappedModes = useMemo(
-    () => modes.filter((m) => m.monthly_limit > 0),
-    [modes]
+  const handleSelectMonth = (m: string) => {
+    setActiveMonth(m);
+    setStoredActiveMonth(m);
+  };
+
+  const dynamicState = useMemo(
+    () => computeDynamicModesForMonth(modes, expenses, monthlyRecords, activeMonth),
+    [modes, expenses, monthlyRecords, activeMonth]
   );
 
-  const filteredModes = useMemo(() => {
-    if (typeFilter === "All") return modes;
-    return modes.filter((m) => m.type === typeFilter);
-  }, [modes, typeFilter]);
+  const effectiveModes = dynamicState.modes;
+
+  const cappedModes = useMemo(
+    () => effectiveModes.filter((m) => m.monthly_limit > 0),
+    [effectiveModes]
+  );
 
   const cashbackRules = useMemo(
     () => notesVouchers.filter((n) => n.kind === "cashback_rule" || n.kind === "card_note"),
@@ -69,9 +104,20 @@ export function ModesOptimizerView() {
     [notesVouchers]
   );
 
-  const bumpTxCount = async (mode: PaymentModeRecord, delta: number) => {
-    const nextCount = Math.max(0, mode.tx_count + delta);
-    await savePaymentModeLocal({ ...mode, tx_count: nextCount });
+  const bumpTxCount = async (displayedMode: PaymentModeRecord, delta: number) => {
+    if (displayedMode.tx_count + delta < 0) return;
+    if (dynamicState.isDynamic) {
+      const currentOffset = getModeTxOffset(activeMonth, displayedMode.id);
+      setModeTxOffset(activeMonth, displayedMode.id, currentOffset + delta);
+    }
+    const storedMode = modes.find((m) => m.id === displayedMode.id) || displayedMode;
+    const nextStoredCount = Math.max(0, displayedMode.tx_count + delta);
+    await savePaymentModeLocal({
+      ...storedMode,
+      amount_used: displayedMode.amount_used,
+      remaining_balance: displayedMode.remaining_balance,
+      tx_count: nextStoredCount,
+    });
     await loadAll();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
     if (navigator.onLine) syncWithServer(false).catch(() => {});
@@ -115,22 +161,89 @@ export function ModesOptimizerView() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-          Spend Caps & Cashback Routing
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
-          Payment Modes & Optimizer
-        </h1>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
+            Milestone Caps &amp; Gift Cards
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
+            Rewards &amp; Vouchers
+          </h1>
+          <p className="text-xs text-zinc-400 mt-1">
+            Track monthly card milestone caps, gift-card cashback routes, and prepaid voucher balances.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <GuideToggleButton open={guide.open} onClick={guide.toggle} />
+          <div
+            className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium border ${
+              dynamicState.isDynamic
+                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                : "bg-white/[0.04] border-white/[0.08] text-zinc-400"
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            <span>
+              {dynamicState.isDynamic
+                ? `Live from ${activeMonth} (${dynamicState.paidExpenseCount} paid)`
+                : `Seed Baseline · ${activeMonth}`}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Capped Channels Spotlight */}
+      <SectionGuide
+        open={guide.open}
+        onDismiss={guide.dismiss}
+        heading="How Rewards & Vouchers Work"
+        items={[
+          {
+            title: "Monthly Milestone Caps",
+            desc: "Tracks cards/wallets with monthly reward targets or caps (Amex ₹20k, Regalia Gold ₹50k, PayzApp ₹3k, Swiggy HDFC ₹2.5k).",
+          },
+          {
+            title: "Cashback Routing Playbook",
+            desc: "Reference rules for maximizing cashback (e.g., SBI Cashback CC → Park+ for 0% fee Amazon Pay GCs on excluded bills).",
+          },
+          {
+            title: "Prepaid Voucher Pools",
+            desc: "Track remaining balances on bulk-purchased Myntra (₹25,000) and Amazon Pay (₹10,000) voucher pools as you spend.",
+          },
+        ]}
+      />
+
+      {/* Active Month Selector linked to Dashboard Paid toggles */}
+      <div className="obsidian-card rounded-2xl p-3.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <span className="shrink-0 text-xs font-semibold text-zinc-400 px-1">Month:</span>
+        {orderedMonths.map((m) => (
+          <button
+            key={m}
+            onClick={() => handleSelectMonth(m)}
+            className={`shrink-0 rounded-xl px-2.5 py-1 text-xs font-mono font-medium transition ${
+              m === activeMonth
+                ? "bg-emerald-500 text-black font-bold"
+                : "bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200"
+            }`}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+
+      {/* Capped Milestone Trackers */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-            <Zap className="h-4 w-4 text-amber-400" />
-            Monthly Cap Trackers
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+              <Zap className="h-4 w-4 text-amber-400" />
+              Monthly Milestone Trackers
+              <HelpTip text="These bars update automatically when you mark expenses Paid on the Dashboard. Use - / + to log ad-hoc transactions manually." />
+            </h2>
+            <p className="text-[11px] text-zinc-500 mt-0.5">
+              Paid expenses on Dashboard auto-update these bars for {activeMonth}; use − / + for manual ad-hoc tx adjustments.
+            </p>
+          </div>
           <span className="text-xs text-zinc-500">Amex · Regalia Gold · Swiggy HDFC · PayzApp</span>
         </div>
 
@@ -169,17 +282,22 @@ export function ModesOptimizerView() {
                 </div>
 
                 <div className="flex items-center justify-between pt-1 border-t border-white/[0.06] text-xs">
-                  <span className="text-zinc-500">{m.tx_count} transactions</span>
-                  <div className="flex items-center gap-1">
+                  <span className="text-zinc-400 font-mono">{m.tx_count} txs</span>
+                  <div className="flex items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={() => bumpTxCount(m, -1)}
-                      className="p-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300"
+                      disabled={m.tx_count <= 0}
+                      aria-label={`Decrement ${m.name} transactions`}
+                      className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 disabled:opacity-35 transition active:scale-90"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => bumpTxCount(m, 1)}
-                      className="p-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300"
+                      aria-label={`Increment ${m.name} transactions`}
+                      className="p-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 transition active:scale-90"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -191,7 +309,7 @@ export function ModesOptimizerView() {
         </div>
       </div>
 
-      {/* Voucher Balance Trackers & Cashback Routing Rules */}
+      {/* Cashback Routing Playbook & Voucher Balance Trackers side-by-side */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Cashback Routing Rules */}
         <div className="obsidian-card rounded-2xl p-5 lg:col-span-7 space-y-4">
@@ -199,8 +317,9 @@ export function ModesOptimizerView() {
             <h2 className="text-sm font-semibold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-emerald-400" />
               Cashback Routing Playbook
+              <HelpTip text="Best-route cheat sheet for earning 5% cashback on categories that normally earn 0% directly on SBI Cashback CC." />
             </h2>
-            <span className="text-[11px] text-zinc-500">SBI Cashback & Regalia Gold</span>
+            <span className="text-[11px] text-zinc-500">SBI Cashback &amp; Regalia Gold</span>
           </div>
 
           <div className="space-y-2.5">
@@ -261,6 +380,7 @@ export function ModesOptimizerView() {
             <h2 className="text-sm font-semibold text-white flex items-center gap-2">
               <Ticket className="h-4 w-4 text-amber-400" />
               Voucher Balance Trackers
+              <HelpTip text="Prepaid gift card pools (e.g. Myntra ₹25,000, Amazon Pay ₹10,000). Log spend with one tap to track what remains." />
             </h2>
             <Gift className="h-4 w-4 text-zinc-500" />
           </div>
@@ -330,67 +450,6 @@ export function ModesOptimizerView() {
               );
             })}
           </div>
-        </div>
-      </div>
-
-      {/* All 13 Payment Channels */}
-      <div className="obsidian-card rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-white">
-            All {modes.length} Payment Channels
-          </h2>
-          <div className="flex flex-wrap gap-1.5">
-            {["All", "Credit Card", "UPI", "Wallet", "Cash"].map((t) => (
-              <button
-                key={t}
-                onClick={() => setTypeFilter(t)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                  typeFilter === t
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
-                    : "bg-white/[0.04] text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {filteredModes.map((m) => (
-            <div
-              key={m.id}
-              className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-4 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white truncate">{m.name}</span>
-                  {m.notes && (
-                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                      {m.notes}
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-zinc-500 mt-0.5">
-                  {m.type} · Used <span className="font-mono text-zinc-300">{formatINR(m.amount_used)}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="text-right mr-1">
-                  <div className="text-sm font-mono font-bold text-emerald-400">{m.tx_count}</div>
-                  <div className="text-[10px] text-zinc-500">txs</div>
-                </div>
-                <button
-                  onClick={() => bumpTxCount(m, 1)}
-                  className="h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-emerald-500/20 hover:text-emerald-300 text-zinc-300 flex items-center justify-center transition"
-                  title="Increment transaction counter"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     </div>

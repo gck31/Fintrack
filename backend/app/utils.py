@@ -6,6 +6,28 @@ import socket
 from datetime import datetime, timezone
 from typing import Tuple
 
+MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def month_to_sort_order(month_label: str) -> int:
+    try:
+        mon_str, yr_str = month_label.strip().split("-")
+        mon_idx = MONTH_NAMES.index(mon_str[:3].title()) + 1
+        yr = int(yr_str)
+        full_yr = 2000 + yr if yr < 100 else yr
+        return full_yr * 100 + mon_idx
+    except Exception:
+        return 999999
+
+
+def next_month_label(month_label: str) -> str:
+    mon_str, yr_str = month_label.strip().split("-")
+    mon_idx = MONTH_NAMES.index(mon_str[:3].title())
+    yr = int(yr_str)
+    if mon_idx == 11:
+        return f"Jan-{(yr + 1) % 100:02d}"
+    return f"{MONTH_NAMES[mon_idx + 1]}-{yr:02d}"
+
 
 def now_utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"

@@ -21,6 +21,7 @@ import {
   syncWithServer,
   type SyncResult,
 } from "@/lib/sync";
+import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
 interface QrPayload {
   lan_ip: string;
@@ -30,6 +31,7 @@ interface QrPayload {
   api_url: string;
   qr_data_url: string;
   is_docker_bridge_guess: boolean;
+  persisted_override?: string;
 }
 
 export function SyncExportView() {
@@ -38,6 +40,7 @@ export function SyncExportView() {
   const [copied, setCopied] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastResult, setLastResult] = useState<SyncResult | null>(null);
+  const guide = useSectionGuide("sync");
   const [meta, setMeta] = useState({
     clientId: "",
     lastSyncedAt: "Never",
@@ -88,6 +91,10 @@ export function SyncExportView() {
       if (res.ok) {
         const json: QrPayload = await res.json();
         setQrData(json);
+        if (json.persisted_override && typeof window !== "undefined") {
+          localStorage.setItem("fintrack_lan_host", json.persisted_override);
+          setHostOverride(json.persisted_override);
+        }
       }
     } catch {
       // Offline
@@ -110,12 +117,28 @@ export function SyncExportView() {
     };
   }, [fetchQr, loadMeta]);
 
-  const handleApplyHost = (e: React.FormEvent) => {
+  const handleApplyHost = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = hostOverride.trim();
     if (typeof window !== "undefined") {
       if (cleaned) localStorage.setItem("fintrack_lan_host", cleaned);
       else localStorage.removeItem("fintrack_lan_host");
+    }
+    try {
+      const res = await fetch("/api/settings/lan-ip", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lan_ip: cleaned }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.qr) {
+          setQrData(data.qr);
+          return;
+        }
+      }
+    } catch {
+      // Offline fallback to local fetch
     }
     fetchQr(cleaned);
   };
@@ -141,14 +164,37 @@ export function SyncExportView() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-          Zero-Cloud LAN Pairing
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
-          Wi-Fi Sync & Backup Export
-        </h1>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
+            Zero-Cloud LAN Pairing
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
+            Wi-Fi Sync &amp; Backup Export
+          </h1>
+        </div>
+        <GuideToggleButton open={guide.open} onClick={guide.toggle} />
       </div>
+
+      <SectionGuide
+        open={guide.open}
+        onDismiss={guide.dismiss}
+        heading="How Local Wi-Fi Sync Works"
+        items={[
+          {
+            title: "Phone IndexedDB ⇄ Laptop SQLite",
+            desc: "Your phone stores everything offline in IndexedDB (Dexie). Your laptop persists the canonical database in ./data/finance.db with zero cloud servers.",
+          },
+          {
+            title: "Timestamp Conflict Merge",
+            desc: "When you tap Sync Now over Wi-Fi, both devices compare updated_at timestamps per record so the newest edit always wins.",
+          },
+          {
+            title: "Persistent LAN QR",
+            desc: "Enter your laptop's Wi-Fi IPv4 once if Docker uses a bridge IP—it saves to SQLite so QR pairing survives restarts.",
+          },
+        ]}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* QR Code Mobile Pairing */}
@@ -157,6 +203,7 @@ export function SyncExportView() {
             <span className="text-sm font-semibold text-white flex items-center gap-2">
               <QrCode className="h-4 w-4 text-emerald-400" />
               Pair Mobile PWA
+              <HelpTip text="Scan with your phone on the same Wi-Fi network and add to Home Screen to run FinTrack completely offline." />
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
               <Wifi className="h-3 w-3" /> Same Wi-Fi

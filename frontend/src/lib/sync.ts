@@ -1,7 +1,9 @@
 import {
   db,
+  type CardPaymentLogRecord,
   type CreditCardRecord,
   type ExpenseRecord,
+  type MonthMetaRecord,
   type MonthlyRecord,
   type NoteVoucherRecord,
   type PaymentModeRecord,
@@ -43,6 +45,8 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.credit_cards.where("_dirty").equals(1).count(),
     db.payment_modes.where("_dirty").equals(1).count(),
     db.notes_and_vouchers.where("_dirty").equals(1).count(),
+    db.months_meta.where("_dirty").equals(1).count(),
+    db.card_payment_logs.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -76,12 +80,22 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
     const clientId = await getSyncClientId();
     const lastSyncedAt = fullSync ? null : await getLastSyncedAt();
 
-    const [dirtyExpenses, dirtyMonthly, dirtyCards, dirtyModes, dirtyNotes] = await Promise.all([
+    const [
+      dirtyExpenses,
+      dirtyMonthly,
+      dirtyCards,
+      dirtyModes,
+      dirtyNotes,
+      dirtyMonthsMeta,
+      dirtyCardLogs,
+    ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
       db.credit_cards.where("_dirty").equals(1).toArray(),
       db.payment_modes.where("_dirty").equals(1).toArray(),
       db.notes_and_vouchers.where("_dirty").equals(1).toArray(),
+      db.months_meta.where("_dirty").equals(1).toArray(),
+      db.card_payment_logs.where("_dirty").equals(1).toArray(),
     ]);
 
     const res = await fetch("/api/sync", {
@@ -96,6 +110,8 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         credit_cards: stripDirty(dirtyCards),
         payment_modes: stripDirty(dirtyModes),
         notes_and_vouchers: stripDirty(dirtyNotes),
+        months_meta: stripDirty(dirtyMonthsMeta),
+        card_payment_logs: stripDirty(dirtyCardLogs),
       }),
     });
 
@@ -110,13 +126,23 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       credit_cards: CreditCardRecord[];
       payment_modes: PaymentModeRecord[];
       notes_and_vouchers: NoteVoucherRecord[];
+      months_meta?: MonthMetaRecord[];
+      card_payment_logs?: CardPaymentLogRecord[];
     } = data.changes;
 
     await db.transaction(
       "rw",
-      [db.expenses, db.monthly_records, db.credit_cards, db.payment_modes, db.notes_and_vouchers, db.sync_meta],
+      [
+        db.expenses,
+        db.monthly_records,
+        db.credit_cards,
+        db.payment_modes,
+        db.notes_and_vouchers,
+        db.months_meta,
+        db.card_payment_logs,
+        db.sync_meta,
+      ],
       async () => {
-        // Mark pushed dirty items clean if server didn't send newer override
         const cleanDirty = async <T extends { id: string; _dirty?: number }>(
           table: { bulkPut: (items: T[]) => Promise<unknown> },
           items: T[]
@@ -132,6 +158,8 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           cleanDirty(db.credit_cards, dirtyCards),
           cleanDirty(db.payment_modes, dirtyModes),
           cleanDirty(db.notes_and_vouchers, dirtyNotes),
+          cleanDirty(db.months_meta, dirtyMonthsMeta),
+          cleanDirty(db.card_payment_logs, dirtyCardLogs),
         ]);
 
         await Promise.all([
@@ -140,6 +168,8 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           mergeIncomingByTimestamp(db.credit_cards, changes.credit_cards),
           mergeIncomingByTimestamp(db.payment_modes, changes.payment_modes),
           mergeIncomingByTimestamp(db.notes_and_vouchers, changes.notes_and_vouchers),
+          mergeIncomingByTimestamp(db.months_meta, changes.months_meta || []),
+          mergeIncomingByTimestamp(db.card_payment_logs, changes.card_payment_logs || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
@@ -157,12 +187,11 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 }
 
 export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" | "server"; synced: boolean }> {
-  const count = await db.expenses.count();
-  if (count === 0) {
+  const [expCount, monthsMetaCount] = await Promise.all([db.expenses.count(), db.months_meta.count()]);
+  if (expCount === 0 || monthsMetaCount === 0) {
     const result = await syncWithServer(true);
     return { source: "server", synced: result.ok };
   }
-  // Background sync if online
   if (typeof navigator !== "undefined" && navigator.onLine) {
     const result = await syncWithServer(false);
     return { source: "indexeddb", synced: result.ok };

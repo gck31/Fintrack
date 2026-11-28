@@ -85,9 +85,43 @@ CREATE TABLE IF NOT EXISTS credit_cards (
     amount_due REAL NOT NULL DEFAULT 0,
     payment_status INTEGER NOT NULL DEFAULT 0,
     payment_date TEXT NOT NULL DEFAULT '',
+    card_visual_theme TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    annual_fee TEXT NOT NULL DEFAULT '',
+    fee_waiver_rule TEXT NOT NULL DEFAULT '',
+    reward_rate_summary TEXT NOT NULL DEFAULT '',
+    key_perks TEXT NOT NULL DEFAULT '[]',
+    fine_print_decoded TEXT NOT NULL DEFAULT '[]',
+    last_fetched_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS card_payment_logs (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    card_name TEXT NOT NULL,
+    amount_paid REAL NOT NULL DEFAULT 0,
+    billing_month TEXT NOT NULL DEFAULT '',
+    paid_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_card_payment_logs_card ON card_payment_logs(card_id);
+
+CREATE TABLE IF NOT EXISTS months_meta (
+    id TEXT PRIMARY KEY,
+    month TEXT NOT NULL UNIQUE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open',
+    settled_at TEXT NOT NULL DEFAULT '',
+    rollover_summary TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_months_meta_sort ON months_meta(sort_order);
 
 CREATE TABLE IF NOT EXISTS payment_modes (
     id TEXT PRIMARY KEY,
@@ -115,9 +149,33 @@ CREATE TABLE IF NOT EXISTS notes_and_vouchers (
     updated_at TEXT NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 """
+
+
+CREDIT_CARD_EXTRA_COLS = [
+    ("card_visual_theme", "TEXT NOT NULL DEFAULT ''"),
+    ("image_url", "TEXT NOT NULL DEFAULT ''"),
+    ("annual_fee", "TEXT NOT NULL DEFAULT ''"),
+    ("fee_waiver_rule", "TEXT NOT NULL DEFAULT ''"),
+    ("reward_rate_summary", "TEXT NOT NULL DEFAULT ''"),
+    ("key_perks", "TEXT NOT NULL DEFAULT '[]'"),
+    ("fine_print_decoded", "TEXT NOT NULL DEFAULT '[]'"),
+    ("last_fetched_at", "TEXT NOT NULL DEFAULT ''"),
+]
 
 
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript(SCHEMA_SQL)
+        existing_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(credit_cards)").fetchall()
+        }
+        for col_name, col_def in CREDIT_CARD_EXTRA_COLS:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE credit_cards ADD COLUMN {col_name} {col_def}")

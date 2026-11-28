@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   CreditCard,
+  Flame,
   LayoutDashboard,
   RefreshCw,
   ShieldCheck,
@@ -14,12 +15,14 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
+import { db } from "@/lib/db";
+import { computeBudgetStreak, getSortedMonthLabels, type BudgetStreakInfo } from "@/lib/finance";
 import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
   { href: "/cards", label: "Cards Vault", shortLabel: "Cards", icon: CreditCard },
-  { href: "/modes", label: "Modes & Optimizer", shortLabel: "Modes", icon: Zap },
+  { href: "/modes", label: "Rewards & Vouchers", shortLabel: "Rewards", icon: Zap },
   { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw },
 ];
 
@@ -30,12 +33,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [streak, setStreak] = useState<BudgetStreakInfo>({
+    streakMonths: 0,
+    currentMonthSpend: 0,
+    isWithinBudget: true,
+    cap: 96810.25,
+  });
 
   const refreshMeta = useCallback(async () => {
     try {
-      const [pending, last] = await Promise.all([getPendingDirtyCount(), getLastSyncedAt()]);
+      const [pending, last, exps, mrs, mMeta] = await Promise.all([
+        getPendingDirtyCount(),
+        getLastSyncedAt(),
+        db.expenses.where("is_deleted").equals(0).toArray(),
+        db.monthly_records.where("is_deleted").equals(0).toArray(),
+        db.months_meta.where("is_deleted").equals(0).toArray(),
+      ]);
       setPendingCount(pending);
       setLastSyncedAt(last);
+      setStreak(computeBudgetStreak(exps, mrs, getSortedMonthLabels(mMeta)));
     } catch {
       // IndexedDB not ready yet
     }
@@ -141,6 +157,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="p-4 border-t border-white/[0.06] space-y-3">
+          {/* Duolingo-style Budget Streak Pill */}
+          <div
+            title={`Consecutive months with Core Active spend ≤ ₹96,810.25`}
+            className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between ${
+              streak.isWithinBudget
+                ? "bg-gradient-to-r from-amber-500/15 via-emerald-500/10 to-[#16161A] border-amber-500/30"
+                : "bg-rose-500/10 border-rose-500/30"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Flame
+                className={`h-4 w-4 ${
+                  streak.isWithinBudget ? "text-amber-400 fill-amber-400/20" : "text-rose-400"
+                }`}
+              />
+              <div>
+                <div className="text-xs font-bold text-white">Budget Streak</div>
+                <div className="text-[10px] text-zinc-400">Core ≤ ₹96,810.25</div>
+              </div>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-mono font-bold ${
+                streak.isWithinBudget
+                  ? "bg-amber-500 text-black"
+                  : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+              }`}
+            >
+              {streak.streakMonths}m
+            </span>
+          </div>
+
           <div className="rounded-xl bg-[#16161A] border border-white/[0.06] p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
@@ -187,17 +234,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </div>
           </div>
-          <button
-            onClick={() => triggerSync(false)}
-            className="flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-200 active:scale-95 transition"
-          >
-            {online ? (
-              <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
-            ) : (
-              <WifiOff className="h-3.5 w-3.5 text-amber-400" />
-            )}
-            <span>{pendingCount > 0 ? `${pendingCount} pending` : online ? "Sync" : "Offline"}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <span
+              title="Consecutive months Core Active ≤ ₹96,810.25"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-mono font-bold border ${
+                streak.isWithinBudget
+                  ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                  : "bg-rose-500/15 border-rose-500/35 text-rose-300"
+              }`}
+            >
+              <Flame className="h-3 w-3 text-amber-400 fill-amber-400/30" />
+              {streak.streakMonths}m
+            </span>
+            <button
+              onClick={() => triggerSync(false)}
+              className="flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-200 active:scale-95 transition"
+            >
+              {online ? (
+                <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
+              ) : (
+                <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+              )}
+              <span>{pendingCount > 0 ? `${pendingCount} pending` : online ? "Sync" : "Offline"}</span>
+            </button>
+          </div>
         </header>
 
         {/* Page Content */}

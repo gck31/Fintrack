@@ -40,6 +40,36 @@ class CreditCardItem(BaseModel):
     amount_due: float = 0.0
     payment_status: int = 0
     payment_date: str = ""
+    card_visual_theme: str = ""
+    image_url: str = ""
+    annual_fee: str = ""
+    fee_waiver_rule: str = ""
+    reward_rate_summary: str = ""
+    key_perks: str = "[]"
+    fine_print_decoded: str = "[]"
+    last_fetched_at: str = ""
+    updated_at: str
+    is_deleted: int = 0
+
+
+class CardPaymentLogItem(BaseModel):
+    id: str
+    card_id: str
+    card_name: str
+    amount_paid: float = 0.0
+    billing_month: str = ""
+    paid_at: str
+    updated_at: str
+    is_deleted: int = 0
+
+
+class MonthMetaItem(BaseModel):
+    id: str
+    month: str
+    sort_order: int = 0
+    status: str = "open"
+    settled_at: str = ""
+    rollover_summary: str = ""
     updated_at: str
     is_deleted: int = 0
 
@@ -80,6 +110,8 @@ class SyncPayload(BaseModel):
     credit_cards: List[CreditCardItem] = Field(default_factory=list)
     payment_modes: List[PaymentModeItem] = Field(default_factory=list)
     notes_and_vouchers: List[NoteVoucherItem] = Field(default_factory=list)
+    months_meta: List[MonthMetaItem] = Field(default_factory=list)
+    card_payment_logs: List[CardPaymentLogItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -96,9 +128,16 @@ class SyncChanges(BaseModel):
     credit_cards: List[CreditCardItem]
     payment_modes: List[PaymentModeItem]
     notes_and_vouchers: List[NoteVoucherItem]
+    months_meta: List[MonthMetaItem] = Field(default_factory=list)
+    card_payment_logs: List[CardPaymentLogItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):
     server_time: str
     stats: SyncStats
     changes: SyncChanges
+
+
+class LanIpSettingRequest(BaseModel):
+    lan_ip: str = ""
+

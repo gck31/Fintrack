@@ -1,4 +1,4 @@
-export const MONTHS_ORDER = [
+export const INITIAL_MONTHS = [
   "Feb-25",
   "Mar-25",
   "Apr-25",
@@ -23,6 +23,34 @@ export const MONTHS_ORDER = [
   "Nov-26",
   "Dec-26",
 ] as const;
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function isValidMonthLabel(label: string): boolean {
+  return /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2}$/i.test(label.trim());
+}
+
+export function monthToSortOrder(monthLabel: string): number {
+  const parts = monthLabel.trim().split("-");
+  if (parts.length !== 2) return 999999;
+  const monIdx = SHORT_MONTHS.findIndex((m) => m.toLowerCase() === parts[0].slice(0, 3).toLowerCase()) + 1;
+  const yr = parseInt(parts[1], 10);
+  if (!monIdx || Number.isNaN(yr)) return 999999;
+  const fullYr = yr < 100 ? 2000 + yr : yr;
+  return fullYr * 100 + monIdx;
+}
+
+export function getNextMonthLabel(monthLabel: string): string {
+  const parts = monthLabel.trim().split("-");
+  if (parts.length !== 2) return "Jan-27";
+  const monIdx = SHORT_MONTHS.findIndex((m) => m.toLowerCase() === parts[0].slice(0, 3).toLowerCase());
+  const yr = parseInt(parts[1], 10);
+  if (monIdx < 0 || Number.isNaN(yr)) return "Jan-27";
+  if (monIdx === 11) {
+    return `Jan-${String((yr + 1) % 100).padStart(2, "0")}`;
+  }
+  return `${SHORT_MONTHS[monIdx + 1]}-${String(yr).padStart(2, "0")}`;
+}
 
 export function nowUtcIso(): string {
   return new Date().toISOString();
@@ -58,6 +86,42 @@ export function ordinalDay(day: number | null | undefined): string {
     default:
       return `${day}th`;
   }
+}
+
+export interface RenewalCountdown {
+  label: string;
+  daysLeft: number | null;
+  tone: "emerald" | "amber" | "rose" | "zinc";
+}
+
+export function parseRenewalCountdown(note: string): RenewalCountdown | null {
+  if (!note || !note.trim()) return null;
+  const match = note.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})/i);
+  if (!match) {
+    return { label: note, daysLeft: null, tone: "amber" };
+  }
+  const day = parseInt(match[1], 10);
+  const monIdx = SHORT_MONTHS.findIndex((m) => m.toLowerCase() === match[2].toLowerCase());
+  const year = parseInt(match[3], 10);
+  if (monIdx < 0) return { label: note, daysLeft: null, tone: "amber" };
+
+  const target = new Date(year, monIdx, day);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+  if (diffDays < 0) {
+    return { label: `${match[1]} ${match[2]} ${match[3]} · Past due`, daysLeft: diffDays, tone: "rose" };
+  }
+  if (diffDays <= 45) {
+    return { label: `${diffDays}d left (${match[1]} ${match[2]})`, daysLeft: diffDays, tone: "amber" };
+  }
+  const monthsApprox = Math.max(1, Math.round(diffDays / 30));
+  return {
+    label: monthsApprox >= 2 ? `~${monthsApprox}mo left (${match[2]} '${match[3].slice(-2)})` : `${diffDays}d left`,
+    daysLeft: diffDays,
+    tone: "emerald",
+  };
 }
 
 export const CATEGORY_COLORS: Record<string, string> = {
@@ -108,9 +172,8 @@ export const ACTIVE_TIER_META: Record<
 export function getDefaultMonth(): string {
   const now = new Date();
   const shortYear = String(now.getFullYear()).slice(-2);
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const candidate = `${months[now.getMonth()]}-${shortYear}`;
-  if ((MONTHS_ORDER as readonly string[]).includes(candidate)) {
+  const candidate = `${SHORT_MONTHS[now.getMonth()]}-${shortYear}`;
+  if (isValidMonthLabel(candidate)) {
     return candidate;
   }
   return "Nov-26";

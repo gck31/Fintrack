@@ -1,5 +1,5 @@
 import Dexie, { type Table } from "dexie";
-import { nowUtcIso } from "./format";
+import { getNextMonthLabel, monthToSortOrder, nowUtcIso } from "./format";
 
 export interface ExpenseRecord {
   id: string;
@@ -41,6 +41,38 @@ export interface CreditCardRecord {
   amount_due: number;
   payment_status: number;
   payment_date: string;
+  card_visual_theme: string;
+  image_url: string;
+  annual_fee: string;
+  fee_waiver_rule: string;
+  reward_rate_summary: string;
+  key_perks: string;
+  fine_print_decoded: string;
+  last_fetched_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface CardPaymentLogRecord {
+  id: string;
+  card_id: string;
+  card_name: string;
+  amount_paid: number;
+  billing_month: string;
+  paid_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface MonthMetaRecord {
+  id: string;
+  month: string;
+  sort_order: number;
+  status: "open" | "settled" | string;
+  settled_at: string;
+  rollover_summary: string;
   updated_at: string;
   is_deleted: number;
   _dirty?: number;
@@ -84,6 +116,8 @@ class FinTrackDB extends Dexie {
   expenses!: Table<ExpenseRecord, string>;
   monthly_records!: Table<MonthlyRecord, string>;
   credit_cards!: Table<CreditCardRecord, string>;
+  card_payment_logs!: Table<CardPaymentLogRecord, string>;
+  months_meta!: Table<MonthMetaRecord, string>;
   payment_modes!: Table<PaymentModeRecord, string>;
   notes_and_vouchers!: Table<NoteVoucherRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
@@ -94,6 +128,16 @@ class FinTrackDB extends Dexie {
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
       monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
       credit_cards: "id, row_order, network, payment_status, updated_at, is_deleted, _dirty",
+      payment_modes: "id, row_order, type, updated_at, is_deleted, _dirty",
+      notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
+      sync_meta: "key",
+    });
+    this.version(2).stores({
+      expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
+      monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
+      credit_cards: "id, row_order, network, payment_status, updated_at, is_deleted, _dirty",
+      card_payment_logs: "id, card_id, billing_month, paid_at, updated_at, is_deleted, _dirty",
+      months_meta: "id, &month, sort_order, status, updated_at, is_deleted, _dirty",
       payment_modes: "id, row_order, type, updated_at, is_deleted, _dirty",
       notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
       sync_meta: "key",
@@ -144,6 +188,172 @@ export async function saveExpenseLocal(item: ExpenseRecord): Promise<void> {
 
 export async function saveCreditCardLocal(item: CreditCardRecord): Promise<void> {
   await db.credit_cards.put({ ...item, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function logCardPaymentLocal(
+  card: CreditCardRecord,
+  amountPaid: number,
+  billingMonth: string
+): Promise<CardPaymentLogRecord> {
+  const ts = nowUtcIso();
+  const todayLabel = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const logEntry: CardPaymentLogRecord = {
+    id: `cpl-${card.id}-${Date.now()}`,
+    card_id: card.id,
+    card_name: card.card,
+    amount_paid: Math.round(amountPaid * 100) / 100,
+    billing_month: billingMonth,
+    paid_at: ts,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+
+  await db.transaction("rw", [db.card_payment_logs, db.credit_cards], async () => {
+    await db.card_payment_logs.put(logEntry);
+    await db.credit_cards.put({
+      ...card,
+      amount_due: 0,
+      payment_status: 1,
+      payment_date: todayLabel,
+      updated_at: ts,
+      _dirty: 1,
+    });
+  });
+
+  return logEntry;
+}
+
+export async function resetCardsBillingCycleLocal(targetCardId?: string): Promise<void> {
+  const ts = nowUtcIso();
+  const cards = targetCardId
+    ? await db.credit_cards.where("id").equals(targetCardId).toArray()
+    : await db.credit_cards.where("is_deleted").equals(0).toArray();
+
+  if (!cards.length) return;
+  await db.credit_cards.bulkPut(
+    cards.map((c) => ({
+      ...c,
+      payment_status: 0,
+      payment_date: "",
+      updated_at: ts,
+      _dirty: 1,
+    }))
+  );
+}
+
+export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<{
+  settledMonth: string;
+  nextMonth: string;
+  createdRecordsCount: number;
+  paidCount: number;
+  pendingCount: number;
+}> {
+  const ts = nowUtcIso();
+  const nextMonth = getNextMonthLabel(activeMonth);
+
+  const [expenses, monthlyRecords, monthsMeta] = await Promise.all([
+    db.expenses.where("is_deleted").equals(0).toArray(),
+    db.monthly_records.where("is_deleted").equals(0).toArray(),
+    db.months_meta.where("is_deleted").equals(0).toArray(),
+  ]);
+
+  const activeExpenses = expenses.filter((e) => e.active === 1 || e.active === 2);
+  const paidIds = new Set(
+    monthlyRecords.filter((r) => r.month === activeMonth && r.is_paid === 1).map((r) => r.expense_id)
+  );
+
+  let paidCount = 0;
+  let pendingCount = 0;
+  let paidAmount = 0;
+  let pendingAmount = 0;
+  for (const exp of activeExpenses) {
+    if (paidIds.has(exp.id)) {
+      paidCount += 1;
+      paidAmount += exp.amount;
+    } else {
+      pendingCount += 1;
+      pendingAmount += exp.amount;
+    }
+  }
+
+  const summaryJson = JSON.stringify({
+    paidCount,
+    pendingCount,
+    paidAmount: Math.round(paidAmount * 100) / 100,
+    pendingAmount: Math.round(pendingAmount * 100) / 100,
+  });
+
+  const existingCurMeta = monthsMeta.find((m) => m.month === activeMonth);
+  const settledMeta: MonthMetaRecord = existingCurMeta
+    ? {
+        ...existingCurMeta,
+        status: "settled",
+        settled_at: ts,
+        rollover_summary: summaryJson,
+        updated_at: ts,
+        _dirty: 1,
+      }
+    : {
+        id: `mm-${activeMonth.toLowerCase()}`,
+        month: activeMonth,
+        sort_order: monthToSortOrder(activeMonth),
+        status: "settled",
+        settled_at: ts,
+        rollover_summary: summaryJson,
+        updated_at: ts,
+        is_deleted: 0,
+        _dirty: 1,
+      };
+
+  const existingNextMeta = monthsMeta.find((m) => m.month === nextMonth);
+  const nextMeta: MonthMetaRecord | null = existingNextMeta
+    ? null
+    : {
+        id: `mm-${nextMonth.toLowerCase()}`,
+        month: nextMonth,
+        sort_order: monthToSortOrder(nextMonth),
+        status: "open",
+        settled_at: "",
+        rollover_summary: "",
+        updated_at: ts,
+        is_deleted: 0,
+        _dirty: 1,
+      };
+
+  const existingNextRecordKeys = new Set(
+    monthlyRecords.filter((r) => r.month === nextMonth).map((r) => r.expense_id)
+  );
+
+  const newRecords: MonthlyRecord[] = [];
+  for (const exp of activeExpenses) {
+    if (!existingNextRecordKeys.has(exp.id)) {
+      newRecords.push({
+        id: `mr-${exp.id}-${nextMonth.toLowerCase()}`,
+        expense_id: exp.id,
+        month: nextMonth,
+        is_paid: 0,
+        status: "Pending",
+        updated_at: ts,
+        is_deleted: 0,
+        _dirty: 1,
+      });
+    }
+  }
+
+  await db.transaction("rw", [db.months_meta, db.monthly_records], async () => {
+    await db.months_meta.put(settledMeta);
+    if (nextMeta) await db.months_meta.put(nextMeta);
+    if (newRecords.length > 0) await db.monthly_records.bulkPut(newRecords);
+  });
+
+  return {
+    settledMonth: activeMonth,
+    nextMonth,
+    createdRecordsCount: newRecords.length,
+    paidCount,
+    pendingCount,
+  };
 }
 
 export async function savePaymentModeLocal(item: PaymentModeRecord): Promise<void> {

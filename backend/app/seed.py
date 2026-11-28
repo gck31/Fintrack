@@ -3,17 +3,19 @@ import os
 from pathlib import Path
 from typing import List
 
+from .card_intel import get_default_card_intel
 from .database import db_session
-from .utils import parse_currency, parse_int_or_none, slugify
+from .utils import month_to_sort_order, now_utc_iso, parse_currency, parse_int_or_none, slugify
 
 SEED_BASELINE_TS = "2025-02-01T00:00:00.000Z"
 
-MONTHS_ORDER: List[str] = [
+INITIAL_SEED_MONTHS: List[str] = [
     "Feb-25", "Mar-25", "Apr-25", "May-25", "Jun-25", "Jul-25",
     "Aug-25", "Sep-25", "Oct-25", "Nov-25", "Dec-25",
     "Jan-26", "Feb-26", "Mar-26", "Apr-26", "May-26", "Jun-26",
     "Jul-26", "Aug-26", "Sep-26", "Oct-26", "Nov-26", "Dec-26",
 ]
+MONTHS_ORDER = INITIAL_SEED_MONTHS
 
 
 def resolve_seed_dir() -> Path:
@@ -142,12 +144,15 @@ def seed_database(force: bool = False) -> dict:
                 pay_raw = row[8].strip().upper() if len(row) > 8 else ""
                 payment_status = 1 if pay_raw == "TRUE" else 0
                 payment_date = row[9].strip() if len(row) > 9 else ""
+                intel = get_default_card_intel(card_name)
 
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO credit_cards
-                    (id, row_order, card, type, network, card_limit, status, statement_gen, bill_due, amount_due, payment_status, payment_date, updated_at, is_deleted)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    (id, row_order, card, type, network, card_limit, status, statement_gen, bill_due, amount_due, payment_status, payment_date,
+                     card_visual_theme, image_url, annual_fee, fee_waiver_rule, reward_rate_summary, key_perks, fine_print_decoded, last_fetched_at,
+                     updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0)
                     """,
                     (
                         card_id,
@@ -162,10 +167,67 @@ def seed_database(force: bool = False) -> dict:
                         amount_due,
                         payment_status,
                         payment_date,
+                        intel["card_visual_theme"],
+                        intel["image_url"],
+                        intel["annual_fee"],
+                        intel["fee_waiver_rule"],
+                        intel["reward_rate_summary"],
+                        intel["key_perks"],
+                        intel["fine_print_decoded"],
                         SEED_BASELINE_TS,
                     ),
                 )
                 seeded_counts["credit_cards"] += 1
+
+        # Backfill rich card intelligence on any existing cards missing metadata
+        existing_cards = conn.execute(
+            "SELECT id, card, reward_rate_summary, card_visual_theme FROM credit_cards WHERE is_deleted = 0"
+        ).fetchall()
+        for c in existing_cards:
+            if not c["reward_rate_summary"] or not c["card_visual_theme"]:
+                intel = get_default_card_intel(c["card"])
+                conn.execute(
+                    """
+                    UPDATE credit_cards SET
+                        card_visual_theme = ?,
+                        annual_fee = ?,
+                        fee_waiver_rule = ?,
+                        reward_rate_summary = ?,
+                        key_perks = ?,
+                        fine_print_decoded = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        intel["card_visual_theme"],
+                        intel["annual_fee"],
+                        intel["fee_waiver_rule"],
+                        intel["reward_rate_summary"],
+                        intel["key_perks"],
+                        intel["fine_print_decoded"],
+                        now_utc_iso(),
+                        c["id"],
+                    ),
+                )
+
+        # Ensure months_meta is seeded dynamically from initial months + any monthly_records
+        mm_count = conn.execute("SELECT COUNT(*) FROM months_meta").fetchone()[0]
+        if mm_count == 0:
+            known_months = list(INITIAL_SEED_MONTHS)
+            mr_months = conn.execute("SELECT DISTINCT month FROM monthly_records WHERE is_deleted = 0").fetchall()
+            for r in mr_months:
+                if r["month"] not in known_months:
+                    known_months.append(r["month"])
+            for m in known_months:
+                mm_id = f"mm-{slugify(m)}"
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO months_meta
+                    (id, month, sort_order, status, settled_at, rollover_summary, updated_at, is_deleted)
+                    VALUES (?, ?, ?, 'open', '', '', ?, 0)
+                    """,
+                    (mm_id, m, month_to_sort_order(m), SEED_BASELINE_TS),
+                )
 
         # 3. Payment Modes (all 13 channels)
         mode_count = conn.execute("SELECT COUNT(*) FROM payment_modes").fetchone()[0]

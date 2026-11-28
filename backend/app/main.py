@@ -1,6 +1,8 @@
 import csv
 import io
 import os
+import re
+import urllib.request
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
@@ -8,10 +10,14 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
+from .card_intel import CARD_OFFICIAL_URLS, get_default_card_intel
 from .database import db_session, init_db
 from .models import (
+    CardPaymentLogItem,
     CreditCardItem,
     ExpenseItem,
+    LanIpSettingRequest,
+    MonthMetaItem,
     MonthlyRecordItem,
     NoteVoucherItem,
     PaymentModeItem,
@@ -20,7 +26,7 @@ from .models import (
     SyncResponse,
     SyncStats,
 )
-from .seed import MONTHS_ORDER, seed_database
+from .seed import INITIAL_SEED_MONTHS, seed_database
 from .utils import discover_lan_ip, generate_qr_data_url, now_utc_iso
 
 
@@ -46,6 +52,13 @@ def rows_to_dicts(rows) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def get_dynamic_months(conn) -> List[str]:
+    rows = conn.execute(
+        "SELECT month FROM months_meta WHERE is_deleted = 0 ORDER BY sort_order ASC"
+    ).fetchall()
+    return [r["month"] for r in rows] if rows else list(INITIAL_SEED_MONTHS)
+
+
 def build_summary(conn) -> dict:
     expenses = rows_to_dicts(
         conn.execute("SELECT * FROM expenses WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
@@ -53,6 +66,7 @@ def build_summary(conn) -> dict:
     cards = rows_to_dicts(
         conn.execute("SELECT * FROM credit_cards WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
     )
+    dynamic_months = get_dynamic_months(conn)
 
     core_active = round(sum(e["amount"] for e in expenses if e["active"] == 1), 2)
     periodic_investment = round(sum(e["amount"] for e in expenses if e["active"] == 2), 2)
@@ -84,7 +98,7 @@ def build_summary(conn) -> dict:
         "categories": sorted(cat_map.values(), key=lambda x: x["total"], reverse=True),
         "cards_total_limit": total_limit,
         "cards_total_due": total_due,
-        "months": MONTHS_ORDER,
+        "months": dynamic_months,
     }
 
 
@@ -111,6 +125,12 @@ def bootstrap():
         notes_and_vouchers = rows_to_dicts(
             conn.execute("SELECT * FROM notes_and_vouchers WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
         )
+        months_meta = rows_to_dicts(
+            conn.execute("SELECT * FROM months_meta WHERE is_deleted = 0 ORDER BY sort_order ASC").fetchall()
+        )
+        card_payment_logs = rows_to_dicts(
+            conn.execute("SELECT * FROM card_payment_logs WHERE is_deleted = 0 ORDER BY paid_at DESC").fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -120,16 +140,20 @@ def bootstrap():
         "credit_cards": credit_cards,
         "payment_modes": payment_modes,
         "notes_and_vouchers": notes_and_vouchers,
+        "months_meta": months_meta,
+        "card_payment_logs": card_payment_logs,
         "summary": summary,
     }
 
 
-@app.get("/api/sync/qr")
-def sync_qr(
-    host: Optional[str] = Query(default=None, description="Optional host IP/domain override"),
-    port: Optional[int] = Query(default=None, description="Frontend port override"),
-):
-    lan_ip, is_bridge = discover_lan_ip(host)
+def get_persisted_lan_ip(conn) -> str:
+    row = conn.execute("SELECT value FROM app_settings WHERE key = 'lan_ip_override'").fetchone()
+    return row["value"].strip() if row and row["value"] else ""
+
+
+def build_qr_payload(host: Optional[str], port: Optional[int], persisted_override: str) -> dict:
+    effective_host = host if (host and host not in ("localhost", "127.0.0.1", "0.0.0.0", "::1")) else (persisted_override or None)
+    lan_ip, is_bridge = discover_lan_ip(effective_host)
     frontend_port = port or int(os.environ.get("FRONTEND_PORT", "3000"))
     backend_port = int(os.environ.get("BACKEND_PORT", "8000"))
     pair_url = f"http://{lan_ip}:{frontend_port}"
@@ -143,6 +167,42 @@ def sync_qr(
         "api_url": api_url,
         "qr_data_url": qr_data_url,
         "is_docker_bridge_guess": is_bridge,
+        "persisted_override": persisted_override,
+    }
+
+
+@app.get("/api/sync/qr")
+def sync_qr(
+    host: Optional[str] = Query(default=None, description="Optional host IP/domain override"),
+    port: Optional[int] = Query(default=None, description="Frontend port override"),
+):
+    with db_session() as conn:
+        persisted_override = get_persisted_lan_ip(conn)
+    return build_qr_payload(host, port, persisted_override)
+
+
+@app.get("/api/settings/lan-ip")
+def get_lan_ip_setting():
+    with db_session() as conn:
+        return {"lan_ip_override": get_persisted_lan_ip(conn)}
+
+
+@app.put("/api/settings/lan-ip")
+def set_lan_ip_setting(body: LanIpSettingRequest):
+    cleaned = body.lan_ip.strip()
+    ts = now_utc_iso()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('lan_ip_override', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (cleaned, ts),
+        )
+    return {
+        "lan_ip_override": cleaned,
+        "qr": build_qr_payload(cleaned or None, None, cleaned),
     }
 
 
@@ -158,7 +218,13 @@ TABLE_CONFIG = {
         "order_by": "id ASC",
     },
     "credit_cards": {
-        "cols": ["id", "row_order", "card", "type", "network", "card_limit", "status", "statement_gen", "bill_due", "amount_due", "payment_status", "payment_date", "updated_at", "is_deleted"],
+        "cols": [
+            "id", "row_order", "card", "type", "network", "card_limit", "status",
+            "statement_gen", "bill_due", "amount_due", "payment_status", "payment_date",
+            "card_visual_theme", "image_url", "annual_fee", "fee_waiver_rule",
+            "reward_rate_summary", "key_perks", "fine_print_decoded", "last_fetched_at",
+            "updated_at", "is_deleted",
+        ],
         "model": CreditCardItem,
         "order_by": "row_order ASC",
     },
@@ -171,6 +237,16 @@ TABLE_CONFIG = {
         "cols": ["id", "row_order", "kind", "title", "content", "total_amount", "used_amount", "remaining_amount", "updated_at", "is_deleted"],
         "model": NoteVoucherItem,
         "order_by": "row_order ASC",
+    },
+    "months_meta": {
+        "cols": ["id", "month", "sort_order", "status", "settled_at", "rollover_summary", "updated_at", "is_deleted"],
+        "model": MonthMetaItem,
+        "order_by": "sort_order ASC",
+    },
+    "card_payment_logs": {
+        "cols": ["id", "card_id", "card_name", "amount_paid", "billing_month", "paid_at", "updated_at", "is_deleted"],
+        "model": CardPaymentLogItem,
+        "order_by": "paid_at DESC",
     },
 }
 
@@ -235,6 +311,8 @@ def sync_bidirectional(payload: SyncPayload):
             credit_cards=merge_table(conn, "credit_cards", payload.credit_cards, payload.last_synced_at, payload.full_sync, stats),
             payment_modes=merge_table(conn, "payment_modes", payload.payment_modes, payload.last_synced_at, payload.full_sync, stats),
             notes_and_vouchers=merge_table(conn, "notes_and_vouchers", payload.notes_and_vouchers, payload.last_synced_at, payload.full_sync, stats),
+            months_meta=merge_table(conn, "months_meta", payload.months_meta, payload.last_synced_at, payload.full_sync, stats),
+            card_payment_logs=merge_table(conn, "card_payment_logs", payload.card_payment_logs, payload.last_synced_at, payload.full_sync, stats),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 
@@ -307,8 +385,18 @@ def upsert_credit_card(card_id: str, item: CreditCardItem):
     with db_session() as conn:
         conn.execute(
             """
-            INSERT INTO credit_cards (id, row_order, card, type, network, card_limit, status, statement_gen, bill_due, amount_due, payment_status, payment_date, updated_at, is_deleted)
-            VALUES (:id, :row_order, :card, :type, :network, :card_limit, :status, :statement_gen, :bill_due, :amount_due, :payment_status, :payment_date, :updated_at, :is_deleted)
+            INSERT INTO credit_cards (
+                id, row_order, card, type, network, card_limit, status, statement_gen, bill_due,
+                amount_due, payment_status, payment_date, card_visual_theme, image_url, annual_fee,
+                fee_waiver_rule, reward_rate_summary, key_perks, fine_print_decoded, last_fetched_at,
+                updated_at, is_deleted
+            )
+            VALUES (
+                :id, :row_order, :card, :type, :network, :card_limit, :status, :statement_gen, :bill_due,
+                :amount_due, :payment_status, :payment_date, :card_visual_theme, :image_url, :annual_fee,
+                :fee_waiver_rule, :reward_rate_summary, :key_perks, :fine_print_decoded, :last_fetched_at,
+                :updated_at, :is_deleted
+            )
             ON CONFLICT(id) DO UPDATE SET
                 row_order=excluded.row_order,
                 card=excluded.card,
@@ -321,12 +409,106 @@ def upsert_credit_card(card_id: str, item: CreditCardItem):
                 amount_due=excluded.amount_due,
                 payment_status=excluded.payment_status,
                 payment_date=excluded.payment_date,
+                card_visual_theme=excluded.card_visual_theme,
+                image_url=excluded.image_url,
+                annual_fee=excluded.annual_fee,
+                fee_waiver_rule=excluded.fee_waiver_rule,
+                reward_rate_summary=excluded.reward_rate_summary,
+                key_perks=excluded.key_perks,
+                fine_print_decoded=excluded.fine_print_decoded,
+                last_fetched_at=excluded.last_fetched_at,
                 updated_at=excluded.updated_at,
                 is_deleted=excluded.is_deleted
             """,
             data,
         )
     return data
+
+
+def _fetch_card_og_image(url: str) -> str:
+    if not url:
+        return ""
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=3.0) as resp:
+        html = resp.read(120_000).decode("utf-8", errors="ignore")
+    m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html, re.I)
+    if not m:
+        m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html, re.I)
+    if m:
+        img = m.group(1).strip()
+        if img.startswith("http"):
+            return img
+    return ""
+
+
+@app.post("/api/cards/refresh-intel")
+def refresh_cards_intel():
+    ts = now_utc_iso()
+    online_fetched = 0
+    refreshed_count = 0
+
+    with db_session() as conn:
+        cards = rows_to_dicts(
+            conn.execute("SELECT * FROM credit_cards WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
+        )
+        for card in cards:
+            intel = get_default_card_intel(card["card"])
+            fetched_image = card.get("image_url") or ""
+            official_url = CARD_OFFICIAL_URLS.get(card["card"], "")
+            if official_url:
+                try:
+                    og_img = _fetch_card_og_image(official_url)
+                    if og_img:
+                        fetched_image = og_img
+                        online_fetched += 1
+                except Exception:
+                    pass
+
+            conn.execute(
+                """
+                UPDATE credit_cards SET
+                    card_visual_theme = ?,
+                    image_url = ?,
+                    annual_fee = ?,
+                    fee_waiver_rule = ?,
+                    reward_rate_summary = ?,
+                    key_perks = ?,
+                    fine_print_decoded = ?,
+                    last_fetched_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    intel["card_visual_theme"],
+                    fetched_image,
+                    intel["annual_fee"],
+                    intel["fee_waiver_rule"],
+                    intel["reward_rate_summary"],
+                    intel["key_perks"],
+                    intel["fine_print_decoded"],
+                    ts,
+                    ts,
+                    card["id"],
+                ),
+            )
+            refreshed_count += 1
+
+        updated_cards = rows_to_dicts(
+            conn.execute("SELECT * FROM credit_cards WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
+        )
+
+    return {
+        "refreshed_count": refreshed_count,
+        "online_fetched": online_fetched,
+        "last_fetched_at": ts,
+        "cards": updated_cards,
+    }
 
 
 @app.put("/api/payment-modes/{mode_id}")
@@ -392,6 +574,7 @@ def export_csv(dataset: str = Query(default="expenses", pattern="^(expenses|card
     writer = csv.writer(buf)
 
     with db_session() as conn:
+        dynamic_months = get_dynamic_months(conn)
         if dataset in ("expenses", "all"):
             if dataset == "all":
                 writer.writerow(["=== EXPENSES & MONTHLY TRACKING ==="])
@@ -401,11 +584,11 @@ def export_csv(dataset: str = Query(default="expenses", pattern="^(expenses|card
             mr_rows = rows_to_dicts(conn.execute("SELECT * FROM monthly_records WHERE is_deleted = 0").fetchall())
             mr_lookup = {(r["expense_id"], r["month"]): r["status"] for r in mr_rows}
 
-            writer.writerow(["Expense", "Category", "Amount", "Mode", "Charges", "Active", "Remarks", "RenewalNote", *MONTHS_ORDER])
+            writer.writerow(["Expense", "Category", "Amount", "Mode", "Charges", "Active", "Remarks", "RenewalNote", *dynamic_months])
             for e in expenses:
                 month_vals = [
                     "Done" if mr_lookup.get((e["id"], m)) == "Done" else ""
-                    for m in MONTHS_ORDER
+                    for m in dynamic_months
                 ]
                 writer.writerow([
                     e["expense"], e["category"], e["amount"], e["mode"],
