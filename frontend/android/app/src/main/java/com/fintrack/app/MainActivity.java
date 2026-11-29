@@ -1,5 +1,146 @@
 package com.fintrack.app;
 
+import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.webkit.CookieManager;
+import android.webkit.URLUtil;
+import android.webkit.WebView;
+import android.widget.Toast;
+
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
+
 import com.getcapacitor.BridgeActivity;
 
-public class MainActivity extends BridgeActivity {}
+import java.io.File;
+
+public class MainActivity extends BridgeActivity {
+    private long activeApkDownloadId = -1L;
+    private boolean receiverRegistered = false;
+
+    private final BroadcastReceiver downloadCompleteReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            long completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+            if (completedId == -1L || completedId != activeApkDownloadId) {
+                return;
+            }
+            activeApkDownloadId = -1L;
+
+            DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return;
+
+            DownloadManager.Query query = new DownloadManager.Query().setFilterById(completedId);
+            try (Cursor cursor = dm.query(query)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                    if (statusIdx >= 0 && cursor.getInt(statusIdx) != DownloadManager.STATUS_SUCCESSFUL) {
+                        Toast.makeText(context, "APK download failed", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+
+                    Uri installUri = dm.getUriForDownloadedFile(completedId);
+                    if (installUri == null) {
+                        int localUriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI);
+                        if (localUriIdx >= 0) {
+                            String localUri = cursor.getString(localUriIdx);
+                            if (localUri != null) {
+                                File file = new File(Uri.parse(localUri).getPath());
+                                installUri = FileProvider.getUriForFile(
+                                    context,
+                                    context.getPackageName() + ".fileprovider",
+                                    file
+                                );
+                            }
+                        }
+                    }
+
+                    if (installUri != null) {
+                        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                        installIntent.setDataAndType(installUri, "application/vnd.android.package-archive");
+                        installIntent.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        );
+                        context.startActivity(installIntent);
+                    }
+                }
+            } catch (Exception e) {
+                Toast.makeText(context, "Unable to open APK installer", Toast.LENGTH_SHORT).show();
+            }
+        }
+    };
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        ContextCompat.registerReceiver(
+            this,
+            downloadCompleteReceiver,
+            new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        );
+        receiverRegistered = true;
+
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                boolean isApk =
+                    (url != null && (url.contains("/api/app/apk") || url.toLowerCase().endsWith(".apk"))) ||
+                    (mimeType != null && mimeType.contains("android.package-archive"));
+
+                String guessedName = URLUtil.guessFileName(
+                    url,
+                    contentDisposition,
+                    isApk ? "application/vnd.android.package-archive" : mimeType
+                );
+                if (isApk && !guessedName.toLowerCase().endsWith(".apk")) {
+                    guessedName = "FinTrack-update.apk";
+                }
+
+                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                request.setMimeType(isApk ? "application/vnd.android.package-archive" : mimeType);
+                String cookies = CookieManager.getInstance().getCookie(url);
+                if (cookies != null) {
+                    request.addRequestHeader("Cookie", cookies);
+                }
+                if (userAgent != null) {
+                    request.addRequestHeader("User-Agent", userAgent);
+                }
+                request.setTitle(guessedName);
+                request.setDescription(isApk ? "Downloading FinTrack APK over Wi-Fi..." : "Downloading file...");
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, guessedName);
+
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) {
+                    long downloadId = dm.enqueue(request);
+                    if (isApk) {
+                        activeApkDownloadId = downloadId;
+                        Toast.makeText(this, "Downloading APK over Wi-Fi...", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(downloadCompleteReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // Already unregistered
+            }
+            receiverRegistered = false;
+        }
+        super.onDestroy();
+    }
+}

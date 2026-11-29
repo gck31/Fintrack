@@ -4,11 +4,13 @@ import os
 import re
 import urllib.request
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 
 from .card_intel import CARD_OFFICIAL_URLS, get_default_card_intel
 from .database import db_session, init_db
@@ -213,12 +215,12 @@ def set_lan_ip_setting(body: LanIpSettingRequest):
 
 TABLE_CONFIG = {
     "expenses": {
-        "cols": ["id", "row_order", "expense", "category", "amount", "mode", "charges", "active", "remarks", "renewal_note", "updated_at", "is_deleted"],
+        "cols": ["id", "row_order", "expense", "category", "amount", "mode", "charges", "active", "remarks", "renewal_note", "ended_from_month", "updated_at", "is_deleted"],
         "model": ExpenseItem,
         "order_by": "row_order ASC",
     },
     "monthly_records": {
-        "cols": ["id", "expense_id", "month", "is_paid", "status", "updated_at", "is_deleted"],
+        "cols": ["id", "expense_id", "month", "is_paid", "status", "amount", "is_archived", "updated_at", "is_deleted"],
         "model": MonthlyRecordItem,
         "order_by": "id ASC",
     },
@@ -348,9 +350,11 @@ def toggle_monthly_status(expense_id: str, month: str, is_paid: Optional[bool] =
             next_paid = 1 if (is_paid is None or is_paid) else 0
             status = "Done" if next_paid else "Pending"
             record_id = f"mr-{expense_id}-{month.lower()}"
+            exp_row = conn.execute("SELECT amount FROM expenses WHERE id = ?", (expense_id,)).fetchone()
+            exp_amt = exp_row["amount"] if exp_row else 0.0
             conn.execute(
-                "INSERT INTO monthly_records (id, expense_id, month, is_paid, status, updated_at, is_deleted) VALUES (?, ?, ?, ?, ?, ?, 0)",
-                (record_id, expense_id, month, next_paid, status, ts),
+                "INSERT INTO monthly_records (id, expense_id, month, is_paid, status, amount, is_archived, updated_at, is_deleted) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0)",
+                (record_id, expense_id, month, next_paid, status, exp_amt, ts),
             )
         updated = dict(conn.execute("SELECT * FROM monthly_records WHERE id = ?", (record_id,)).fetchone())
     return updated
@@ -366,8 +370,8 @@ def upsert_expense(expense_id: str, item: ExpenseItem):
     with db_session() as conn:
         conn.execute(
             """
-            INSERT INTO expenses (id, row_order, expense, category, amount, mode, charges, active, remarks, renewal_note, updated_at, is_deleted)
-            VALUES (:id, :row_order, :expense, :category, :amount, :mode, :charges, :active, :remarks, :renewal_note, :updated_at, :is_deleted)
+            INSERT INTO expenses (id, row_order, expense, category, amount, mode, charges, active, remarks, renewal_note, ended_from_month, updated_at, is_deleted)
+            VALUES (:id, :row_order, :expense, :category, :amount, :mode, :charges, :active, :remarks, :renewal_note, :ended_from_month, :updated_at, :is_deleted)
             ON CONFLICT(id) DO UPDATE SET
                 row_order=excluded.row_order,
                 expense=excluded.expense,
@@ -378,12 +382,61 @@ def upsert_expense(expense_id: str, item: ExpenseItem):
                 active=excluded.active,
                 remarks=excluded.remarks,
                 renewal_note=excluded.renewal_note,
+                ended_from_month=excluded.ended_from_month,
                 updated_at=excluded.updated_at,
                 is_deleted=excluded.is_deleted
             """,
             data,
         )
     return data
+
+
+def _resolve_apk_path() -> Optional[Path]:
+    candidates = [
+        Path("/app/apk_releases/app-debug.apk"),
+        Path("./frontend/android/app/build/outputs/apk/debug/app-debug.apk"),
+        Path("../frontend/android/app/build/outputs/apk/debug/app-debug.apk"),
+    ]
+    for p in candidates:
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
+@app.get("/api/app/version")
+def app_version():
+    latest_version = os.environ.get("FINTRACK_LATEST_APK_VERSION", "1.1.0")
+    apk_path = _resolve_apk_path()
+    if apk_path:
+        stat = apk_path.stat()
+        updated_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "latest_version": latest_version,
+            "apk_available": True,
+            "apk_size_bytes": stat.st_size,
+            "apk_updated_at": updated_at,
+            "download_url": "/api/app/apk",
+        }
+    return {
+        "latest_version": latest_version,
+        "apk_available": False,
+        "apk_size_bytes": 0,
+        "apk_updated_at": "",
+        "download_url": "/api/app/apk",
+    }
+
+
+@app.get("/api/app/apk")
+def download_apk():
+    apk_path = _resolve_apk_path()
+    if not apk_path:
+        raise HTTPException(status_code=404, detail="APK release not found on server")
+    latest_version = os.environ.get("FINTRACK_LATEST_APK_VERSION", "1.1.0")
+    return FileResponse(
+        path=str(apk_path),
+        media_type="application/vnd.android.package-archive",
+        filename=f"FinTrack-v{latest_version}.apk",
+    )
 
 
 @app.put("/api/credit-cards/{card_id}")

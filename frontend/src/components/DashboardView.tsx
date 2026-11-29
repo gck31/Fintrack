@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowRight,
   Calendar,
   CalendarCheck2,
@@ -17,30 +19,39 @@ import {
   Lock,
   Palette,
   PauseCircle,
+  Pencil,
   Plus,
   Search,
   Sparkles,
+  Trash2,
   TrendingUp,
   X,
 } from "lucide-react";
 import {
   db,
+  deleteExpenseForMonthOnlyLocal,
+  deleteExpenseFromMonthOnwardLocal,
   saveExpenseLocal,
   settleAndRolloverMonthLocal,
+  toggleMonthlyArchiveLocal,
   toggleMonthlyPaidLocal,
+  updateMonthlyAmountLocal,
   type ExpenseRecord,
   type MonthMetaRecord,
   type MonthlyRecord,
   type PaymentModeRecord,
+  type RolloverItemOverride,
   type TagColorRecord,
 } from "@/lib/db";
 import { buildTagColorMap, getTagColorHex, getTagPillStyle } from "@/lib/colors";
 import {
   computeDynamicModesForMonth,
+  getEffectiveMonthExpenses,
   getSortedMonthLabels,
   getStoredActiveMonth,
   setStoredActiveMonth,
   syncPaymentModesForMonthInDexie,
+  type EffectiveMonthExpense,
 } from "@/lib/finance";
 import {
   ACTIVE_TIER_META,
@@ -88,15 +99,21 @@ export function DashboardView() {
   const [tierFilter, setTierFilter] = useState<number | "all">("all");
   const [modeFilter, setModeFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "pending">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "pending" | "archived">("all");
   const [groupByCategory, setGroupByCategory] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+
+  // Modals & Inline Edit states
   const [showAddModal, setShowAddModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [showTagColorsModal, setShowTagColorsModal] = useState(false);
   const [settling, setSettling] = useState(false);
+  const [editingAmountId, setEditingAmountId] = useState<string | null>(null);
+  const [editingAmountVal, setEditingAmountVal] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<EffectiveMonthExpense | null>(null);
+  const [rolloverDrafts, setRolloverDrafts] = useState<Record<string, RolloverItemOverride>>({});
   const guide = useSectionGuide("dashboard");
 
   // Add Expense form state
@@ -110,7 +127,7 @@ export function DashboardView() {
   const loadData = useCallback(async () => {
     const [exps, mrs, mMeta, modes, tColors] = await Promise.all([
       db.expenses.where("is_deleted").equals(0).sortBy("row_order"),
-      db.monthly_records.where("is_deleted").equals(0).toArray(),
+      db.monthly_records.toArray(),
       db.months_meta.where("is_deleted").equals(0).toArray(),
       db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
       db.tag_colors.where("is_deleted").equals(0).toArray(),
@@ -149,6 +166,7 @@ export function DashboardView() {
   const selectMonth = (month: string) => {
     setSelectedMonth(month);
     setStoredActiveMonth(month);
+    setEditingAmountId(null);
   };
 
   const categoryOptions = useMemo(() => {
@@ -159,24 +177,30 @@ export function DashboardView() {
     return Array.from(set);
   }, [expenses]);
 
-  const monthStatusMap = useMemo(() => {
-    const map = new Map<string, MonthlyRecord>();
-    for (const r of monthlyRecords) {
-      if (r.month === selectedMonth) {
-        map.set(r.expense_id, r);
-      }
-    }
-    return map;
-  }, [monthlyRecords, selectedMonth]);
+  // Resolved per-month items (applying monthly amount overrides & month-scoped deletions)
+  const effectiveMonthItems = useMemo(
+    () => getEffectiveMonthExpenses(expenses, monthlyRecords, selectedMonth),
+    [expenses, monthlyRecords, selectedMonth]
+  );
+
+  const nonArchivedItems = useMemo(
+    () => effectiveMonthItems.filter((item) => !item.isArchived),
+    [effectiveMonthItems]
+  );
+
+  const archivedItems = useMemo(
+    () => effectiveMonthItems.filter((item) => item.isArchived),
+    [effectiveMonthItems]
+  );
 
   const totals = useMemo(() => {
     let core = 0;
     let periodic = 0;
     let paused = 0;
-    for (const e of expenses) {
-      if (e.active === 1) core += e.amount;
-      else if (e.active === 2) periodic += e.amount;
-      else paused += e.amount;
+    for (const item of nonArchivedItems) {
+      if (item.expense.active === 1) core += item.effectiveAmount;
+      else if (item.expense.active === 2) periodic += item.effectiveAmount;
+      else paused += item.effectiveAmount;
     }
     return {
       core: Math.round(core * 100) / 100,
@@ -184,24 +208,25 @@ export function DashboardView() {
       paused: Math.round(paused * 100) / 100,
       grand: Math.round((core + periodic + paused) * 100) / 100,
     };
-  }, [expenses]);
+  }, [nonArchivedItems]);
 
   const monthProgress = useMemo(() => {
-    const activeItems = expenses.filter((e) => e.active === 1 || e.active === 2);
+    const activeItems = nonArchivedItems.filter(
+      (item) => item.expense.active === 1 || item.expense.active === 2
+    );
     let paidCount = 0;
     let paidAmount = 0;
     let totalActiveAmount = 0;
-    const paidList: ExpenseRecord[] = [];
-    const pendingList: ExpenseRecord[] = [];
-    for (const e of activeItems) {
-      totalActiveAmount += e.amount;
-      const rec = monthStatusMap.get(e.id);
-      if (rec?.is_paid) {
+    const paidList: EffectiveMonthExpense[] = [];
+    const pendingList: EffectiveMonthExpense[] = [];
+    for (const item of activeItems) {
+      totalActiveAmount += item.effectiveAmount;
+      if (item.isPaid) {
         paidCount += 1;
-        paidAmount += e.amount;
-        paidList.push(e);
+        paidAmount += item.effectiveAmount;
+        paidList.push(item);
       } else {
-        pendingList.push(e);
+        pendingList.push(item);
       }
     }
     return {
@@ -213,31 +238,38 @@ export function DashboardView() {
       totalActiveAmount: Math.round(totalActiveAmount * 100) / 100,
       paidList,
       pendingList,
+      activeItems,
       pct: activeItems.length > 0 ? Math.round((paidCount / activeItems.length) * 100) : 0,
     };
-  }, [expenses, monthStatusMap]);
+  }, [nonArchivedItems]);
 
   const categorySlices: CategorySlice[] = useMemo(() => {
-    const base = tierFilter === "all" ? expenses : expenses.filter((e) => e.active === tierFilter);
+    const base =
+      tierFilter === "all"
+        ? nonArchivedItems
+        : nonArchivedItems.filter((item) => item.expense.active === tierFilter);
     const map = new Map<string, CategorySlice>();
-    for (const e of base) {
-      const cat = e.category || "Other";
+    for (const item of base) {
+      const cat = item.expense.category || "Other";
       const existing = map.get(cat) || { category: cat, total: 0, count: 0 };
-      existing.total = Math.round((existing.total + e.amount) * 100) / 100;
+      existing.total = Math.round((existing.total + item.effectiveAmount) * 100) / 100;
       existing.count += 1;
       map.set(cat, existing);
     }
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [expenses, tierFilter]);
+  }, [nonArchivedItems, tierFilter]);
 
   const dynamicModes = useMemo(
     () => computeDynamicModesForMonth(paymentModes, expenses, monthlyRecords, selectedMonth),
     [paymentModes, expenses, monthlyRecords, selectedMonth]
   );
 
-  const filteredExpenses = useMemo(() => {
+  const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return expenses.filter((e) => {
+    const pool = statusFilter === "archived" ? archivedItems : nonArchivedItems;
+
+    return pool.filter((item) => {
+      const e = item.expense;
       if (tierFilter !== "all" && e.active !== tierFilter) return false;
       if (categoryFilter && e.category !== categoryFilter) return false;
       if (modeFilter !== "all") {
@@ -249,51 +281,75 @@ export function DashboardView() {
           return false;
         }
       }
-      const rec = monthStatusMap.get(e.id);
-      const isPaid = Boolean(rec?.is_paid);
-      if (statusFilter === "paid" && !isPaid) return false;
-      if (statusFilter === "pending" && isPaid) return false;
+      if (statusFilter === "paid" && !item.isPaid) return false;
+      if (statusFilter === "pending" && item.isPaid) return false;
       if (q) {
         const hay = `${e.expense} ${e.category} ${e.mode} ${e.remarks} ${e.renewal_note}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [expenses, tierFilter, categoryFilter, modeFilter, statusFilter, search, monthStatusMap]);
+  }, [archivedItems, nonArchivedItems, tierFilter, categoryFilter, modeFilter, statusFilter, search]);
 
-  const groupedExpenses = useMemo(() => {
-    const map = new Map<string, { category: string; items: ExpenseRecord[]; subtotal: number }>();
-    for (const item of filteredExpenses) {
-      const cat = item.category || "Other";
+  const groupedItems = useMemo(() => {
+    const map = new Map<string, { category: string; items: EffectiveMonthExpense[]; subtotal: number }>();
+    for (const item of filteredItems) {
+      const cat = item.expense.category || "Other";
       let group = map.get(cat);
       if (!group) {
         group = { category: cat, items: [], subtotal: 0 };
         map.set(cat, group);
       }
       group.items.push(item);
-      group.subtotal = Math.round((group.subtotal + item.amount) * 100) / 100;
+      group.subtotal = Math.round((group.subtotal + item.effectiveAmount) * 100) / 100;
     }
     return Array.from(map.values()).sort((a, b) => b.subtotal - a.subtotal);
-  }, [filteredExpenses]);
+  }, [filteredItems]);
 
-  const handleTogglePaid = async (expenseId: string) => {
-    const updated = await toggleMonthlyPaidLocal(expenseId, selectedMonth);
-    setMonthlyRecords((prev) => {
-      const idx = prev.findIndex((r) => r.expense_id === expenseId && r.month === selectedMonth);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = updated;
-        return copy;
-      }
-      return [...prev, updated];
-    });
+  const notifyAndSync = async () => {
     await syncPaymentModesForMonthInDexie(selectedMonth);
-    const refreshedModes = await db.payment_modes.where("is_deleted").equals(0).sortBy("row_order");
-    setPaymentModes(refreshedModes);
+    await loadData();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
     if (navigator.onLine) {
       syncWithServer(false).catch(() => {});
     }
+  };
+
+  const handleTogglePaid = async (item: EffectiveMonthExpense) => {
+    await toggleMonthlyPaidLocal(item.expense.id, selectedMonth, item.effectiveAmount);
+    await notifyAndSync();
+  };
+
+  const handleStartEditAmount = (item: EffectiveMonthExpense) => {
+    setEditingAmountId(item.expense.id);
+    setEditingAmountVal(String(item.effectiveAmount));
+  };
+
+  const handleCommitAmount = async (item: EffectiveMonthExpense) => {
+    const parsed = parseFloat(editingAmountVal);
+    setEditingAmountId(null);
+    if (Number.isNaN(parsed) || parsed < 0 || parsed === item.effectiveAmount) return;
+    await updateMonthlyAmountLocal(item.expense, selectedMonth, parsed);
+    await notifyAndSync();
+  };
+
+  const handleToggleArchive = async (item: EffectiveMonthExpense) => {
+    await toggleMonthlyArchiveLocal(item.expense, selectedMonth, !item.isArchived);
+    await notifyAndSync();
+  };
+
+  const handleDeleteMonthOnly = async () => {
+    if (!deleteTarget) return;
+    await deleteExpenseForMonthOnlyLocal(deleteTarget.expense, selectedMonth);
+    setDeleteTarget(null);
+    await notifyAndSync();
+  };
+
+  const handleDeleteMonthAndFuture = async () => {
+    if (!deleteTarget) return;
+    await deleteExpenseFromMonthOnwardLocal(deleteTarget.expense, selectedMonth);
+    setDeleteTarget(null);
+    await notifyAndSync();
   };
 
   const handleCycleActive = async (item: ExpenseRecord) => {
@@ -322,6 +378,7 @@ export function DashboardView() {
       active: newActive,
       remarks: newRemarks.trim(),
       renewal_note: "",
+      ended_from_month: "",
       updated_at: nowUtcIso(),
       is_deleted: 0,
       _dirty: 1,
@@ -338,11 +395,25 @@ export function DashboardView() {
     }
   };
 
+  const openSettleModal = () => {
+    const initialDrafts: Record<string, RolloverItemOverride> = {};
+    for (const item of effectiveMonthItems) {
+      if (item.expense.active === 1 || item.expense.active === 2) {
+        initialDrafts[item.expense.id] = {
+          amount: item.effectiveAmount,
+          isArchived: item.isArchived,
+        };
+      }
+    }
+    setRolloverDrafts(initialDrafts);
+    setShowSettleModal(true);
+  };
+
   const handleConfirmSettleRollover = async () => {
     if (settling) return;
     setSettling(true);
     try {
-      const res = await settleAndRolloverMonthLocal(selectedMonth);
+      const res = await settleAndRolloverMonthLocal(selectedMonth, rolloverDrafts);
       await loadData();
       selectMonth(res.nextMonth);
       setShowSettleModal(false);
@@ -364,13 +435,24 @@ export function DashboardView() {
 
   const activeMonthMeta = monthMetaMap.get(selectedMonth);
   const nextMonthCandidate = getNextMonthLabel(selectedMonth);
+  const rolloverReviewItems = useMemo(
+    () =>
+      effectiveMonthItems.filter(
+        (item) => item.expense.active === 1 || item.expense.active === 2
+      ),
+    [effectiveMonthItems]
+  );
 
-  const renderExpenseRow = (item: ExpenseRecord) => {
-    const rec = monthStatusMap.get(item.id);
-    const isPaid = Boolean(rec?.is_paid);
+  const renderExpenseRow = (resolved: EffectiveMonthExpense) => {
+    const item = resolved.expense;
+    const isPaid = resolved.isPaid;
+    const isArchived = resolved.isArchived;
+    const effectiveAmount = resolved.effectiveAmount;
+    const isOverridden = effectiveAmount !== item.amount;
     const tier = ACTIVE_TIER_META[item.active] || ACTIVE_TIER_META[1];
     const catColor = getCategoryColor(item.category);
     const renewal = parseRenewalCountdown(item.renewal_note);
+    const isEditingThis = editingAmountId === item.id;
 
     return (
       <div key={item.id}>
@@ -383,7 +465,7 @@ export function DashboardView() {
           <div className="flex items-center gap-3.5 min-w-0 pl-2 flex-1">
             <motion.button
               whileTap={{ scale: 0.88 }}
-              onClick={() => handleTogglePaid(item.id)}
+              onClick={() => handleTogglePaid(resolved)}
               className={`shrink-0 h-9 w-9 rounded-xl flex items-center justify-center border transition-all ${
                 isPaid
                   ? "bg-emerald-500 border-emerald-400 text-black shadow-md shadow-emerald-500/20"
@@ -459,18 +541,74 @@ export function DashboardView() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div className="text-right">
-              <div className="text-base font-bold font-mono tabular-nums text-white">
-                {formatINR(item.amount)}
-              </div>
+              {isEditingThis ? (
+                <div className="flex items-center gap-1">
+                  <span className="text-xs font-mono text-zinc-400">₹</span>
+                  <input
+                    autoFocus
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    value={editingAmountVal}
+                    onChange={(e) => setEditingAmountVal(e.target.value)}
+                    onBlur={() => handleCommitAmount(resolved)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleCommitAmount(resolved);
+                      if (e.key === "Escape") setEditingAmountId(null);
+                    }}
+                    className="w-24 rounded-lg bg-[#0D0D0F] border border-emerald-500/60 px-2 py-1 text-right text-sm font-bold font-mono text-white focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleStartEditAmount(resolved)}
+                  title={`Edit ${selectedMonth} amount only`}
+                  className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-white/[0.06] transition"
+                >
+                  <Pencil className="h-3 w-3 text-zinc-500 opacity-0 group-hover:opacity-100 transition" />
+                  <span className="text-base font-bold font-mono tabular-nums text-white">
+                    {formatINR(effectiveAmount)}
+                  </span>
+                </button>
+              )}
               <div className="text-[10px] text-zinc-500 font-mono">
-                {item.charges > 0 ? `+${formatINR(item.charges)} fee` : selectedMonth}
+                {isOverridden
+                  ? `Custom ${selectedMonth} (base ${formatINR(item.amount)})`
+                  : item.charges > 0
+                  ? `+${formatINR(item.charges)} fee`
+                  : selectedMonth}
               </div>
             </div>
+
             <button
-              onClick={() => handleTogglePaid(item.id)}
-              className={`min-w-[82px] rounded-xl px-3 py-1.5 text-xs font-semibold border transition active:scale-95 ${
+              type="button"
+              onClick={() => handleToggleArchive(resolved)}
+              title={isArchived ? `Unarchive in ${selectedMonth}` : `Archive for ${selectedMonth}`}
+              className={`p-2 rounded-xl border transition ${
+                isArchived
+                  ? "bg-amber-500/20 border-amber-500/35 text-amber-300"
+                  : "bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-amber-300"
+              }`}
+            >
+              {isArchived ? <ArchiveRestore className="h-3.5 w-3.5" /> : <Archive className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(resolved)}
+              title="Delete expense"
+              className="p-2 rounded-xl bg-white/[0.03] border border-white/[0.08] text-zinc-400 hover:text-rose-400 hover:border-rose-500/35 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={() => handleTogglePaid(resolved)}
+              className={`min-w-[78px] rounded-xl px-3 py-1.5 text-xs font-semibold border transition active:scale-95 ${
                 isPaid
                   ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
                   : "bg-white/[0.04] border-white/[0.1] text-zinc-400 hover:text-white"
@@ -529,15 +667,59 @@ export function DashboardView() {
                   )}
                 </div>
               )}
+
+              {/* Mobile Quick Actions: Archive & Delete */}
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleArchive(resolved)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.04] border border-white/[0.08] px-2 py-1 text-[11px] text-zinc-300"
+                >
+                  {isArchived ? <ArchiveRestore className="h-3 w-3 text-amber-300" /> : <Archive className="h-3 w-3 text-zinc-400" />}
+                  {isArchived ? "Unarchive" : "Archive"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(resolved)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.04] border border-white/[0.08] px-2 py-1 text-[11px] text-zinc-400 hover:text-rose-300"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Delete
+                </button>
+              </div>
             </div>
 
             <div className="text-right shrink-0 flex flex-col items-end gap-2">
-              <div className="text-base font-bold font-mono tabular-nums text-white">
-                {formatINR(item.amount)}
-              </div>
+              {isEditingThis ? (
+                <input
+                  autoFocus
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0"
+                  value={editingAmountVal}
+                  onChange={(e) => setEditingAmountVal(e.target.value)}
+                  onBlur={() => handleCommitAmount(resolved)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleCommitAmount(resolved);
+                    if (e.key === "Escape") setEditingAmountId(null);
+                  }}
+                  className="w-24 rounded-lg bg-[#16161A] border border-emerald-500/60 px-2 py-1 text-right text-sm font-bold font-mono text-white focus:outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleStartEditAmount(resolved)}
+                  className="inline-flex items-center gap-1 text-base font-bold font-mono tabular-nums text-white"
+                >
+                  <Pencil className="h-3 w-3 text-zinc-500" />
+                  {formatINR(effectiveAmount)}
+                </button>
+              )}
+
               <motion.button
                 whileTap={{ scale: 0.9 }}
-                onClick={() => handleTogglePaid(item.id)}
+                onClick={() => handleTogglePaid(resolved)}
                 className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition ${
                   isPaid
                     ? "bg-emerald-500 border-emerald-400 text-black"
@@ -574,7 +756,7 @@ export function DashboardView() {
               <span className="text-zinc-400">All: </span>
               <span className="font-mono font-bold text-white">{formatINR(totals.grand, true)}</span>
             </div>
-            <HelpTip text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers." />
+            <HelpTip text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers for the selected month." />
           </div>
           <button
             onClick={() => setShowAddModal(true)}
@@ -592,8 +774,8 @@ export function DashboardView() {
         heading="Dashboard Quick Guide"
         items={[
           {
-            title: "Expense Tiers (1 · 2 · 0)",
-            desc: "Core Active (Tier 1) = essential monthly bills & EMIs. Periodic / Investment (Tier 2) = gold, silver, chit & household outlays. Paused (Tier 0) = optional or on-hold items.",
+            title: "Per-Month Amounts & Archive",
+            desc: "Tap any ₹ amount to customize it for that month only. Archive hides an item from the selected month without touching other months.",
           },
           {
             title: "Budget Streak",
@@ -601,7 +783,7 @@ export function DashboardView() {
           },
           {
             title: "Settle & Rollover Month",
-            desc: "Closes the active month with a Paid vs. Pending summary and automatically creates the next month (e.g. Jan-27) with fresh Pending rows for all active expenses.",
+            desc: "Review & adjust next month's amounts, close the active month, and carry active items forward into the next month.",
           },
         ]}
       />
@@ -620,7 +802,7 @@ export function DashboardView() {
               <TrendingUp className="h-3 w-3" /> Core Active
             </span>
             <span className="text-xs text-zinc-500 font-mono">
-              {expenses.filter((e) => e.active === 1).length} items
+              {nonArchivedItems.filter((i) => i.expense.active === 1).length} items
             </span>
           </div>
           <div className="mt-3 text-2xl sm:text-3xl font-bold font-mono text-white">
@@ -643,7 +825,7 @@ export function DashboardView() {
               <Sparkles className="h-3 w-3" /> Periodic / Investment
             </span>
             <span className="text-xs text-zinc-500 font-mono">
-              {expenses.filter((e) => e.active === 2).length} items
+              {nonArchivedItems.filter((i) => i.expense.active === 2).length} items
             </span>
           </div>
           <div className="mt-3 text-2xl sm:text-3xl font-bold font-mono text-white">
@@ -666,7 +848,7 @@ export function DashboardView() {
               <PauseCircle className="h-3 w-3" /> Paused
             </span>
             <span className="text-xs text-zinc-500 font-mono">
-              {expenses.filter((e) => e.active === 0).length} items
+              {nonArchivedItems.filter((i) => i.expense.active === 0).length} items
             </span>
           </div>
           <div className="mt-3 text-2xl sm:text-3xl font-bold font-mono text-zinc-200">
@@ -705,7 +887,7 @@ export function DashboardView() {
             </div>
 
             <button
-              onClick={() => setShowSettleModal(true)}
+              onClick={openSettleModal}
               className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-1.5 text-xs font-semibold text-amber-300 transition active:scale-95"
             >
               <CalendarCheck2 className="h-3.5 w-3.5" />
@@ -846,10 +1028,21 @@ export function DashboardView() {
                 {st}
               </button>
             ))}
+
+            <button
+              onClick={() => setStatusFilter(statusFilter === "archived" ? "all" : "archived")}
+              className={`shrink-0 min-h-[36px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition border ${
+                statusFilter === "archived"
+                  ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
+                  : "bg-white/[0.03] text-zinc-400 border-transparent hover:text-zinc-200"
+              }`}
+            >
+              <Archive className="h-3 w-3" />
+              Archived ({archivedItems.length})
+            </button>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-            {/* Group by Category Toggle */}
             <button
               onClick={() => setGroupByCategory((v) => !v)}
               className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border transition ${
@@ -862,7 +1055,6 @@ export function DashboardView() {
               {groupByCategory ? "Grouped" : "Flat"}
             </button>
 
-            {/* Tag Colors Customizer Button */}
             <button
               type="button"
               onClick={() => setShowTagColorsModal(true)}
@@ -926,13 +1118,15 @@ export function DashboardView() {
 
         {loading ? (
           <div className="py-12 text-center text-sm text-zinc-500">Loading local ledger...</div>
-        ) : filteredExpenses.length === 0 ? (
+        ) : filteredItems.length === 0 ? (
           <div className="py-12 text-center text-sm text-zinc-500">
-            No expenses match the current filters.
+            {statusFilter === "archived"
+              ? `No archived items in ${selectedMonth}.`
+              : "No expenses match the current filters."}
           </div>
         ) : groupByCategory ? (
           <div className="space-y-4">
-            {groupedExpenses.map((group) => {
+            {groupedItems.map((group) => {
               const collapsed = Boolean(collapsedCategories[group.category]);
               const catColor = getCategoryColor(group.category);
               return (
@@ -978,25 +1172,25 @@ export function DashboardView() {
           </div>
         ) : (
           <div className="space-y-2 md:space-y-0 md:divide-y md:divide-white/[0.05]">
-            {filteredExpenses.map(renderExpenseRow)}
+            {filteredItems.map(renderExpenseRow)}
           </div>
         )}
       </div>
 
-      {/* Settle & Rollover Month Modal */}
+      {/* Settle & Rollover Month Modal with Pre-Rollover Review */}
       <AnimatePresence>
         {showSettleModal && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <motion.div
               initial={{ y: 30, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 30, opacity: 0 }}
-              className="w-full max-w-lg obsidian-card rounded-2xl p-6 space-y-5"
+              className="w-full max-w-2xl max-h-[90vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -1009,7 +1203,7 @@ export function DashboardView() {
                 </div>
                 <button
                   onClick={() => setShowSettleModal(false)}
-                  className="p-1 text-zinc-400 hover:text-white"
+                  className="p-1.5 rounded-full bg-white/[0.06] text-zinc-400 hover:text-white"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -1036,26 +1230,91 @@ export function DashboardView() {
                 </div>
               </div>
 
-              {monthProgress.pendingList.length > 0 && (
-                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 max-h-40 overflow-y-auto space-y-1.5">
-                  <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">
-                    Pending Items Summary
+              {/* Pre-Rollover Review & Adjust List */}
+              <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                    Review &amp; Adjust Items for {nextMonthCandidate}
                   </div>
-                  {monthProgress.pendingList.map((p) => (
-                    <div key={p.id} className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">{p.expense}</span>
-                      <span className="font-mono text-amber-300">{formatINR(p.amount)}</span>
-                    </div>
-                  ))}
+                  <span className="text-[11px] text-zinc-500 font-mono">
+                    {rolloverReviewItems.length} active
+                  </span>
                 </div>
-              )}
+                <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                  {rolloverReviewItems.map((item) => {
+                    const draft = rolloverDrafts[item.expense.id] || {
+                      amount: item.effectiveAmount,
+                      isArchived: item.isArchived,
+                    };
+                    return (
+                      <div
+                        key={item.expense.id}
+                        className={`rounded-xl border p-2.5 flex items-center justify-between gap-2.5 ${
+                          draft.isArchived
+                            ? "bg-white/[0.02] border-white/[0.05] opacity-55"
+                            : "bg-[#16161A] border-white/[0.08]"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {item.expense.expense}
+                          </div>
+                          <div className="text-[10px] text-zinc-500">
+                            {item.expense.category} · {item.expense.mode || "Unassigned"}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center rounded-lg bg-[#0D0D0F] border border-white/15 px-2 py-1">
+                            <span className="text-xs font-mono text-zinc-400 mr-1">₹</span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.01"
+                              min="0"
+                              value={draft.amount}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                setRolloverDrafts((prev) => ({
+                                  ...prev,
+                                  [item.expense.id]: {
+                                    ...draft,
+                                    amount: Number.isNaN(val) ? 0 : val,
+                                  },
+                                }));
+                              }}
+                              className="w-20 bg-transparent text-xs font-mono font-bold text-white text-right focus:outline-none"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRolloverDrafts((prev) => ({
+                                ...prev,
+                                [item.expense.id]: { ...draft, isArchived: !draft.isArchived },
+                              }))
+                            }
+                            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold border transition ${
+                              draft.isArchived
+                                ? "bg-amber-500/20 border-amber-500/40 text-amber-300"
+                                : "bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            {draft.isArchived ? "Skipped" : "Archive"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
               <p className="text-xs text-zinc-400 leading-relaxed">
-                This will mark <strong className="text-white">{selectedMonth}</strong> as{" "}
-                <span className="text-emerald-400 font-semibold">settled</span>, generate{" "}
-                <strong className="text-white">{nextMonthCandidate}</strong> if needed, and create
-                fresh <code className="font-mono text-zinc-300">Pending</code> tracking entries for all{" "}
-                {monthProgress.totalItems} active expenses.
+                Settling marks <strong className="text-white">{selectedMonth}</strong> closed and
+                carries unarchived items forward into{" "}
+                <strong className="text-emerald-400">{nextMonthCandidate}</strong> with the amounts
+                above.
               </p>
 
               <div className="flex gap-2.5 justify-end">
@@ -1071,6 +1330,80 @@ export function DashboardView() {
                   className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition active:scale-95 disabled:opacity-50"
                 >
                   {settling ? "Rolling over..." : `Settle & Open ${nextMonthCandidate}`}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Scoped Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setDeleteTarget(null)}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ y: 24, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 24, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md obsidian-card rounded-2xl p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
+                    Scoped Delete
+                  </span>
+                  <h3 className="text-base font-bold text-white mt-0.5">
+                    Remove &ldquo;{deleteTarget.expense.expense}&rdquo;?
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setDeleteTarget(null)}
+                  className="p-1 text-zinc-400 hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Choose whether to remove this expense only for{" "}
+                <strong className="text-white">{selectedMonth}</strong> or end it from{" "}
+                <strong className="text-white">{selectedMonth}</strong> onward while preserving
+                earlier historical months.
+              </p>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleDeleteMonthOnly}
+                  className="w-full text-left rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] p-3.5 transition"
+                >
+                  <div className="text-xs font-bold text-white">
+                    Delete only in {selectedMonth}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 mt-0.5">
+                    Cleans up {selectedMonth} only; other past and future months remain untouched.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDeleteMonthAndFuture}
+                  className="w-full text-left rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 p-3.5 transition"
+                >
+                  <div className="text-xs font-bold text-rose-300">
+                    Delete in {selectedMonth} &amp; Future Months
+                  </div>
+                  <div className="text-[11px] text-rose-200/75 mt-0.5">
+                    Removes from {selectedMonth} onward and excludes from future rollovers; earlier
+                    history stays intact.
+                  </div>
                 </button>
               </div>
             </motion.div>
@@ -1121,6 +1454,7 @@ export function DashboardView() {
                     <input
                       required
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       placeholder="0.00"
                       value={newAmount}

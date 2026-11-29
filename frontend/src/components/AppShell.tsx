@@ -46,7 +46,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         getPendingDirtyCount(),
         getLastSyncedAt(),
         db.expenses.where("is_deleted").equals(0).toArray(),
-        db.monthly_records.where("is_deleted").equals(0).toArray(),
+        db.monthly_records.toArray(),
         db.months_meta.where("is_deleted").equals(0).toArray(),
       ]);
       setPendingCount(pending);

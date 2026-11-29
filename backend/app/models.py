@@ -13,6 +13,7 @@ class ExpenseItem(BaseModel):
     active: int = 1
     remarks: str = ""
     renewal_note: str = ""
+    ended_from_month: str = ""
     updated_at: str
     is_deleted: int = 0
 
@@ -23,6 +24,8 @@ class MonthlyRecordItem(BaseModel):
     month: str
     is_paid: int = 0
     status: str = "Pending"
+    amount: Optional[float] = None
+    is_archived: int = 0
     updated_at: str
     is_deleted: int = 0
 

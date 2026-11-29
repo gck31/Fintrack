@@ -53,7 +53,7 @@ export function ModesOptimizerView() {
     const [m, exps, mrs, mMeta, nv, tColors] = await Promise.all([
       db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
       db.expenses.where("is_deleted").equals(0).toArray(),
-      db.monthly_records.where("is_deleted").equals(0).toArray(),
+      db.monthly_records.toArray(),
       db.months_meta.where("is_deleted").equals(0).toArray(),
       db.notes_and_vouchers.where("is_deleted").equals(0).sortBy("row_order"),
       db.tag_colors.where("is_deleted").equals(0).toArray(),

@@ -7,3 +7,4 @@ __pycache__/
 .env
 z.rough
 .venv
+.vscode

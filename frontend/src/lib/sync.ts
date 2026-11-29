@@ -197,12 +197,14 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 }
 
 export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" | "server"; synced: boolean }> {
-  const [expCount, monthsMetaCount, tagColorsCount] = await Promise.all([
+  const [expCount, monthsMetaCount, tagColorsCount, sampleMr] = await Promise.all([
     db.expenses.count(),
     db.months_meta.count(),
     db.tag_colors.count(),
+    db.monthly_records.limit(1).first(),
   ]);
-  if (expCount === 0 || monthsMetaCount === 0 || tagColorsCount === 0) {
+  const needsAmountBackfill = Boolean(sampleMr && sampleMr.amount === undefined);
+  if (expCount === 0 || monthsMetaCount === 0 || tagColorsCount === 0 || needsAmountBackfill) {
     const result = await syncWithServer(true);
     return { source: "server", synced: result.ok };
   }

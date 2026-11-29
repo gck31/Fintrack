@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     active INTEGER NOT NULL DEFAULT 1,
     remarks TEXT NOT NULL DEFAULT '',
     renewal_note TEXT NOT NULL DEFAULT '',
+    ended_from_month TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0
 );
@@ -64,6 +65,8 @@ CREATE TABLE IF NOT EXISTS monthly_records (
     month TEXT NOT NULL,
     is_paid INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'Pending',
+    amount REAL,
+    is_archived INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0,
     UNIQUE(expense_id, month)
@@ -179,12 +182,36 @@ CREDIT_CARD_EXTRA_COLS = [
 ]
 
 
+EXPENSE_EXTRA_COLS = [
+    ("ended_from_month", "TEXT NOT NULL DEFAULT ''"),
+]
+
+MONTHLY_RECORD_EXTRA_COLS = [
+    ("amount", "REAL"),
+    ("is_archived", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def _ensure_columns(conn: sqlite3.Connection, table_name: str, extra_cols: list) -> None:
+    existing_cols = {
+        row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
+    for col_name, col_def in extra_cols:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
+
+
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript(SCHEMA_SQL)
-        existing_cols = {
-            row["name"] for row in conn.execute("PRAGMA table_info(credit_cards)").fetchall()
-        }
-        for col_name, col_def in CREDIT_CARD_EXTRA_COLS:
-            if col_name not in existing_cols:
-                conn.execute(f"ALTER TABLE credit_cards ADD COLUMN {col_name} {col_def}")
+        _ensure_columns(conn, "credit_cards", CREDIT_CARD_EXTRA_COLS)
+        _ensure_columns(conn, "expenses", EXPENSE_EXTRA_COLS)
+        _ensure_columns(conn, "monthly_records", MONTHLY_RECORD_EXTRA_COLS)
+        # Backfill NULL monthly_records.amount from parent expenses.amount
+        conn.execute(
+            """
+            UPDATE monthly_records
+            SET amount = (SELECT amount FROM expenses WHERE expenses.id = monthly_records.expense_id)
+            WHERE amount IS NULL
+            """
+        )

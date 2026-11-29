@@ -44,6 +44,49 @@ function round2(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
+export interface EffectiveMonthExpense {
+  expense: ExpenseRecord;
+  record: MonthlyRecord | undefined;
+  effectiveAmount: number;
+  isArchived: boolean;
+  isPaid: boolean;
+}
+
+export function getEffectiveMonthExpenses(
+  expenses: ExpenseRecord[],
+  monthlyRecords: MonthlyRecord[],
+  month: string
+): EffectiveMonthExpense[] {
+  const monthSort = monthToSortOrder(month);
+  const recMap = new Map<string, MonthlyRecord>();
+  for (const r of monthlyRecords) {
+    if (r.month === month) {
+      recMap.set(r.expense_id, r);
+    }
+  }
+
+  const resolved: EffectiveMonthExpense[] = [];
+  for (const exp of expenses) {
+    if (exp.is_deleted === 1) continue;
+    if (exp.ended_from_month && monthSort >= monthToSortOrder(exp.ended_from_month)) {
+      continue;
+    }
+    const rec = recMap.get(exp.id);
+    if (rec && rec.is_deleted === 1) continue;
+
+    const effectiveAmount =
+      rec && rec.amount !== null && rec.amount !== undefined ? rec.amount : exp.amount;
+    resolved.push({
+      expense: exp,
+      record: rec,
+      effectiveAmount: round2(effectiveAmount),
+      isArchived: Boolean(rec?.is_archived),
+      isPaid: Boolean(rec?.is_paid),
+    });
+  }
+  return resolved;
+}
+
 export function expenseMatchesMode(expense: ExpenseRecord, modeName: string): boolean {
   const target = modeName.trim().toLowerCase();
   const expMode = (expense.mode || "").trim().toLowerCase();
@@ -86,24 +129,24 @@ export function computeDynamicModesForMonth(
 ): DynamicModeResult {
   const monthRows = monthlyRecords.filter((r) => r.month === month && r.is_deleted === 0);
   const hasUserToggles = monthRows.some((r) => r.updated_at > SEED_BASELINE_TS);
+  const effectiveItems = getEffectiveMonthExpenses(expenses, monthlyRecords, month).filter(
+    (item) => !item.isArchived && item.isPaid
+  );
 
   if (!hasUserToggles) {
     return {
       modes,
       isDynamic: false,
-      paidExpenseCount: monthRows.filter((r) => r.is_paid === 1).length,
+      paidExpenseCount: effectiveItems.length,
     };
   }
-
-  const paidExpenseIds = new Set(monthRows.filter((r) => r.is_paid === 1).map((r) => r.expense_id));
-  const paidExpenses = expenses.filter((e) => e.is_deleted === 0 && paidExpenseIds.has(e.id));
 
   const computed = modes.map((mode) => {
     let used = 0;
     let count = 0;
-    for (const exp of paidExpenses) {
-      if (expenseMatchesMode(exp, mode.name)) {
-        used += exp.amount;
+    for (const item of effectiveItems) {
+      if (expenseMatchesMode(item.expense, mode.name)) {
+        used += item.effectiveAmount;
         count += 1;
       }
     }
@@ -123,7 +166,7 @@ export function computeDynamicModesForMonth(
   return {
     modes: computed,
     isDynamic: true,
-    paidExpenseCount: paidExpenses.length,
+    paidExpenseCount: effectiveItems.length,
   };
 }
 
@@ -131,7 +174,7 @@ export async function syncPaymentModesForMonthInDexie(month: string): Promise<vo
   const [modes, expenses, monthlyRecords] = await Promise.all([
     db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
     db.expenses.where("is_deleted").equals(0).toArray(),
-    db.monthly_records.where("is_deleted").equals(0).toArray(),
+    db.monthly_records.toArray(),
   ]);
 
   const result = computeDynamicModesForMonth(modes, expenses, monthlyRecords, month);
@@ -168,30 +211,17 @@ export function computeBudgetStreak(
   orderedMonths?: string[]
 ): BudgetStreakInfo {
   const months = orderedMonths && orderedMonths.length ? orderedMonths : [...INITIAL_MONTHS];
-  const coreExpenses = expenses.filter((e) => e.is_deleted === 0 && e.active === 1);
-  const paidByMonth = new Map<string, Set<string>>();
-
-  for (const rec of monthlyRecords) {
-    if (rec.is_deleted === 0 && rec.is_paid === 1) {
-      let set = paidByMonth.get(rec.month);
-      if (!set) {
-        set = new Set<string>();
-        paidByMonth.set(rec.month, set);
-      }
-      set.add(rec.expense_id);
-    }
-  }
-
   const defaultMonth = getDefaultMonth();
   const defaultIdx = months.indexOf(defaultMonth);
   const endIdx = defaultIdx >= 0 ? defaultIdx : months.length - 1;
 
   const coreSpendForMonth = (month: string): number => {
-    const paidIds = paidByMonth.get(month);
-    if (!paidIds) return 0;
+    const items = getEffectiveMonthExpenses(expenses, monthlyRecords, month);
     let sum = 0;
-    for (const exp of coreExpenses) {
-      if (paidIds.has(exp.id)) sum += exp.amount;
+    for (const item of items) {
+      if (!item.isArchived && item.isPaid && item.expense.active === 1) {
+        sum += item.effectiveAmount;
+      }
     }
     return round2(sum);
   };

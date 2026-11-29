@@ -12,6 +12,7 @@ export interface ExpenseRecord {
   active: number; // 0=Paused, 1=Core Active, 2=Periodic/Investment
   remarks: string;
   renewal_note: string;
+  ended_from_month?: string;
   updated_at: string;
   is_deleted: number;
   _dirty?: number;
@@ -23,6 +24,8 @@ export interface MonthlyRecord {
   month: string;
   is_paid: number;
   status: string;
+  amount?: number | null;
+  is_archived?: number;
   updated_at: string;
   is_deleted: number;
   _dirty?: number;
@@ -135,6 +138,17 @@ class FinTrackDB extends Dexie {
 
   constructor() {
     super("fintrack_local_db");
+    const storesV3 = {
+      expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
+      monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
+      credit_cards: "id, row_order, network, payment_status, updated_at, is_deleted, _dirty",
+      card_payment_logs: "id, card_id, billing_month, paid_at, updated_at, is_deleted, _dirty",
+      months_meta: "id, &month, sort_order, status, updated_at, is_deleted, _dirty",
+      payment_modes: "id, row_order, type, updated_at, is_deleted, _dirty",
+      notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
+      tag_colors: "id, &tag_name, tag_type, updated_at, is_deleted, _dirty",
+      sync_meta: "key",
+    };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
       monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
@@ -153,23 +167,22 @@ class FinTrackDB extends Dexie {
       notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
       sync_meta: "key",
     });
-    this.version(3).stores({
-      expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
-      monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
-      credit_cards: "id, row_order, network, payment_status, updated_at, is_deleted, _dirty",
-      card_payment_logs: "id, card_id, billing_month, paid_at, updated_at, is_deleted, _dirty",
-      months_meta: "id, &month, sort_order, status, updated_at, is_deleted, _dirty",
-      payment_modes: "id, row_order, type, updated_at, is_deleted, _dirty",
-      notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
-      tag_colors: "id, &tag_name, tag_type, updated_at, is_deleted, _dirty",
-      sync_meta: "key",
-    });
+    this.version(3).stores(storesV3);
+    this.version(4).stores(storesV3);
   }
 }
 
 export const db = new FinTrackDB();
 
-export async function toggleMonthlyPaidLocal(expenseId: string, month: string): Promise<MonthlyRecord> {
+function round2(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
+export async function toggleMonthlyPaidLocal(
+  expenseId: string,
+  month: string,
+  fallbackAmount = 0
+): Promise<MonthlyRecord> {
   const existing = await db.monthly_records
     .where("[expense_id+month]")
     .equals([expenseId, month])
@@ -182,6 +195,8 @@ export async function toggleMonthlyPaidLocal(expenseId: string, month: string): 
       ...existing,
       is_paid: nextPaid,
       status: nextPaid ? "Done" : "Pending",
+      amount: existing.amount ?? fallbackAmount,
+      is_archived: existing.is_archived ?? 0,
       updated_at: ts,
       is_deleted: 0,
       _dirty: 1,
@@ -196,6 +211,8 @@ export async function toggleMonthlyPaidLocal(expenseId: string, month: string): 
     month,
     is_paid: 1,
     status: "Done",
+    amount: round2(fallbackAmount),
+    is_archived: 0,
     updated_at: ts,
     is_deleted: 0,
     _dirty: 1,
@@ -204,8 +221,178 @@ export async function toggleMonthlyPaidLocal(expenseId: string, month: string): 
   return created;
 }
 
+export async function updateMonthlyAmountLocal(
+  expense: ExpenseRecord,
+  month: string,
+  newAmount: number
+): Promise<MonthlyRecord> {
+  const existing = await db.monthly_records
+    .where("[expense_id+month]")
+    .equals([expense.id, month])
+    .first();
+
+  const ts = nowUtcIso();
+  const cleanAmount = Math.max(0, round2(newAmount));
+  if (existing) {
+    const updated: MonthlyRecord = {
+      ...existing,
+      amount: cleanAmount,
+      is_archived: existing.is_archived ?? 0,
+      updated_at: ts,
+      is_deleted: 0,
+      _dirty: 1,
+    };
+    await db.monthly_records.put(updated);
+    return updated;
+  }
+
+  const created: MonthlyRecord = {
+    id: `mr-${expense.id}-${month.toLowerCase()}`,
+    expense_id: expense.id,
+    month,
+    is_paid: 0,
+    status: "Pending",
+    amount: cleanAmount,
+    is_archived: 0,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  await db.monthly_records.put(created);
+  return created;
+}
+
+export async function toggleMonthlyArchiveLocal(
+  expense: ExpenseRecord,
+  month: string,
+  archived: boolean
+): Promise<MonthlyRecord> {
+  const existing = await db.monthly_records
+    .where("[expense_id+month]")
+    .equals([expense.id, month])
+    .first();
+
+  const ts = nowUtcIso();
+  if (existing) {
+    const updated: MonthlyRecord = {
+      ...existing,
+      amount: existing.amount ?? expense.amount,
+      is_archived: archived ? 1 : 0,
+      updated_at: ts,
+      is_deleted: 0,
+      _dirty: 1,
+    };
+    await db.monthly_records.put(updated);
+    return updated;
+  }
+
+  const created: MonthlyRecord = {
+    id: `mr-${expense.id}-${month.toLowerCase()}`,
+    expense_id: expense.id,
+    month,
+    is_paid: 0,
+    status: "Pending",
+    amount: expense.amount,
+    is_archived: archived ? 1 : 0,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  await db.monthly_records.put(created);
+  return created;
+}
+
+export async function deleteExpenseForMonthOnlyLocal(
+  expense: ExpenseRecord,
+  month: string
+): Promise<void> {
+  const existing = await db.monthly_records
+    .where("[expense_id+month]")
+    .equals([expense.id, month])
+    .first();
+  const ts = nowUtcIso();
+  if (existing) {
+    await db.monthly_records.put({
+      ...existing,
+      is_deleted: 1,
+      updated_at: ts,
+      _dirty: 1,
+    });
+    return;
+  }
+  await db.monthly_records.put({
+    id: `mr-${expense.id}-${month.toLowerCase()}`,
+    expense_id: expense.id,
+    month,
+    is_paid: 0,
+    status: "Pending",
+    amount: expense.amount,
+    is_archived: 0,
+    updated_at: ts,
+    is_deleted: 1,
+    _dirty: 1,
+  });
+}
+
+export async function deleteExpenseFromMonthOnwardLocal(
+  expense: ExpenseRecord,
+  fromMonth: string
+): Promise<void> {
+  const ts = nowUtcIso();
+  const cutoffSort = monthToSortOrder(fromMonth);
+  const existingRecords = await db.monthly_records
+    .where("expense_id")
+    .equals(expense.id)
+    .toArray();
+
+  const toDelete: MonthlyRecord[] = [];
+  let hasSelectedMonthRow = false;
+  for (const r of existingRecords) {
+    if (r.month === fromMonth) hasSelectedMonthRow = true;
+    if (monthToSortOrder(r.month) >= cutoffSort && r.is_deleted === 0) {
+      toDelete.push({
+        ...r,
+        is_deleted: 1,
+        updated_at: ts,
+        _dirty: 1,
+      });
+    }
+  }
+  if (!hasSelectedMonthRow) {
+    toDelete.push({
+      id: `mr-${expense.id}-${fromMonth.toLowerCase()}`,
+      expense_id: expense.id,
+      month: fromMonth,
+      is_paid: 0,
+      status: "Pending",
+      amount: expense.amount,
+      is_archived: 0,
+      updated_at: ts,
+      is_deleted: 1,
+      _dirty: 1,
+    });
+  }
+
+  await db.transaction("rw", [db.expenses, db.monthly_records], async () => {
+    await db.expenses.put({
+      ...expense,
+      ended_from_month: fromMonth,
+      updated_at: ts,
+      _dirty: 1,
+    });
+    if (toDelete.length > 0) {
+      await db.monthly_records.bulkPut(toDelete);
+    }
+  });
+}
+
 export async function saveExpenseLocal(item: ExpenseRecord): Promise<void> {
-  await db.expenses.put({ ...item, updated_at: nowUtcIso(), _dirty: 1 });
+  await db.expenses.put({
+    ...item,
+    ended_from_month: item.ended_from_month || "",
+    updated_at: nowUtcIso(),
+    _dirty: 1,
+  });
 }
 
 export async function saveCreditCardLocal(item: CreditCardRecord): Promise<void> {
@@ -223,7 +410,7 @@ export async function logCardPaymentLocal(
     id: `cpl-${card.id}-${Date.now()}`,
     card_id: card.id,
     card_name: card.card,
-    amount_paid: Math.round(amountPaid * 100) / 100,
+    amount_paid: round2(amountPaid),
     billing_month: billingMonth,
     paid_at: ts,
     updated_at: ts,
@@ -264,7 +451,15 @@ export async function resetCardsBillingCycleLocal(targetCardId?: string): Promis
   );
 }
 
-export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<{
+export interface RolloverItemOverride {
+  amount: number;
+  isArchived: boolean;
+}
+
+export async function settleAndRolloverMonthLocal(
+  activeMonth: string,
+  rolloverOverrides?: Record<string, RolloverItemOverride>
+): Promise<{
   settledMonth: string;
   nextMonth: string;
   createdRecordsCount: number;
@@ -273,37 +468,50 @@ export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<
 }> {
   const ts = nowUtcIso();
   const nextMonth = getNextMonthLabel(activeMonth);
+  const activeSort = monthToSortOrder(activeMonth);
+  const nextSort = monthToSortOrder(nextMonth);
 
   const [expenses, monthlyRecords, monthsMeta] = await Promise.all([
     db.expenses.where("is_deleted").equals(0).toArray(),
-    db.monthly_records.where("is_deleted").equals(0).toArray(),
+    db.monthly_records.toArray(),
     db.months_meta.where("is_deleted").equals(0).toArray(),
   ]);
 
-  const activeExpenses = expenses.filter((e) => e.active === 1 || e.active === 2);
-  const paidIds = new Set(
-    monthlyRecords.filter((r) => r.month === activeMonth && r.is_paid === 1).map((r) => r.expense_id)
-  );
+  const activeMap = new Map<string, MonthlyRecord>();
+  const nextMap = new Map<string, MonthlyRecord>();
+  for (const r of monthlyRecords) {
+    if (r.month === activeMonth) activeMap.set(r.expense_id, r);
+    if (r.month === nextMonth) nextMap.set(r.expense_id, r);
+  }
 
   let paidCount = 0;
   let pendingCount = 0;
   let paidAmount = 0;
   let pendingAmount = 0;
-  for (const exp of activeExpenses) {
-    if (paidIds.has(exp.id)) {
+
+  const activeTierExpenses = expenses.filter((e) => e.active === 1 || e.active === 2);
+
+  for (const exp of activeTierExpenses) {
+    if (exp.ended_from_month && activeSort >= monthToSortOrder(exp.ended_from_month)) {
+      continue;
+    }
+    const rec = activeMap.get(exp.id);
+    if (rec?.is_deleted === 1 || rec?.is_archived === 1) continue;
+    const effAmt = rec?.amount !== null && rec?.amount !== undefined ? rec.amount : exp.amount;
+    if (rec?.is_paid === 1) {
       paidCount += 1;
-      paidAmount += exp.amount;
+      paidAmount += effAmt;
     } else {
       pendingCount += 1;
-      pendingAmount += exp.amount;
+      pendingAmount += effAmt;
     }
   }
 
   const summaryJson = JSON.stringify({
     paidCount,
     pendingCount,
-    paidAmount: Math.round(paidAmount * 100) / 100,
-    pendingAmount: Math.round(pendingAmount * 100) / 100,
+    paidAmount: round2(paidAmount),
+    pendingAmount: round2(pendingAmount),
   });
 
   const existingCurMeta = monthsMeta.find((m) => m.month === activeMonth);
@@ -319,7 +527,7 @@ export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<
     : {
         id: `mm-${activeMonth.toLowerCase()}`,
         month: activeMonth,
-        sort_order: monthToSortOrder(activeMonth),
+        sort_order: activeSort,
         status: "settled",
         settled_at: ts,
         rollover_summary: summaryJson,
@@ -334,7 +542,7 @@ export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<
     : {
         id: `mm-${nextMonth.toLowerCase()}`,
         month: nextMonth,
-        sort_order: monthToSortOrder(nextMonth),
+        sort_order: nextSort,
         status: "open",
         settled_at: "",
         rollover_summary: "",
@@ -343,21 +551,55 @@ export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<
         _dirty: 1,
       };
 
-  const existingNextRecordKeys = new Set(
-    monthlyRecords.filter((r) => r.month === nextMonth).map((r) => r.expense_id)
-  );
+  const nextRecordsToWrite: MonthlyRecord[] = [];
+  for (const exp of activeTierExpenses) {
+    if (exp.ended_from_month && nextSort >= monthToSortOrder(exp.ended_from_month)) {
+      continue;
+    }
+    const curRec = activeMap.get(exp.id);
+    if (curRec?.is_deleted === 1) continue;
 
-  const newRecords: MonthlyRecord[] = [];
-  for (const exp of activeExpenses) {
-    if (!existingNextRecordKeys.has(exp.id)) {
-      newRecords.push({
+    const override = rolloverOverrides?.[exp.id];
+    const carryAmount = override
+      ? round2(override.amount)
+      : curRec?.amount !== null && curRec?.amount !== undefined
+      ? curRec.amount
+      : exp.amount;
+    const skipArchived = override ? override.isArchived : Boolean(curRec?.is_archived);
+    const existingNext = nextMap.get(exp.id);
+
+    if (skipArchived) {
+      if (existingNext && existingNext.is_deleted === 0) {
+        nextRecordsToWrite.push({
+          ...existingNext,
+          amount: carryAmount,
+          is_archived: 1,
+          updated_at: ts,
+          _dirty: 1,
+        });
+      }
+      continue;
+    }
+
+    if (!existingNext) {
+      nextRecordsToWrite.push({
         id: `mr-${exp.id}-${nextMonth.toLowerCase()}`,
         expense_id: exp.id,
         month: nextMonth,
         is_paid: 0,
         status: "Pending",
+        amount: carryAmount,
+        is_archived: 0,
         updated_at: ts,
         is_deleted: 0,
+        _dirty: 1,
+      });
+    } else if (existingNext.is_deleted === 0) {
+      nextRecordsToWrite.push({
+        ...existingNext,
+        amount: carryAmount,
+        is_archived: 0,
+        updated_at: ts,
         _dirty: 1,
       });
     }
@@ -366,13 +608,13 @@ export async function settleAndRolloverMonthLocal(activeMonth: string): Promise<
   await db.transaction("rw", [db.months_meta, db.monthly_records], async () => {
     await db.months_meta.put(settledMeta);
     if (nextMeta) await db.months_meta.put(nextMeta);
-    if (newRecords.length > 0) await db.monthly_records.bulkPut(newRecords);
+    if (nextRecordsToWrite.length > 0) await db.monthly_records.bulkPut(nextRecordsToWrite);
   });
 
   return {
     settledMonth: activeMonth,
     nextMonth,
-    createdRecordsCount: newRecords.length,
+    createdRecordsCount: nextRecordsToWrite.length,
     paidCount,
     pendingCount,
   };

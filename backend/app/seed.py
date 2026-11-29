@@ -88,8 +88,8 @@ def seed_database(force: bool = False) -> dict:
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO expenses
-                    (id, row_order, expense, category, amount, mode, charges, active, remarks, renewal_note, updated_at, is_deleted)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    (id, row_order, expense, category, amount, mode, charges, active, remarks, renewal_note, ended_from_month, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0)
                     """,
                     (
                         exp_id,
@@ -115,10 +115,10 @@ def seed_database(force: bool = False) -> dict:
                     conn.execute(
                         """
                         INSERT OR IGNORE INTO monthly_records
-                        (id, expense_id, month, is_paid, status, updated_at, is_deleted)
-                        VALUES (?, ?, ?, ?, ?, ?, 0)
+                        (id, expense_id, month, is_paid, status, amount, is_archived, updated_at, is_deleted)
+                        VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0)
                         """,
-                        (mr_id, exp_id, month_label, is_paid, status, SEED_BASELINE_TS),
+                        (mr_id, exp_id, month_label, is_paid, status, amount, SEED_BASELINE_TS),
                     )
                     seeded_counts["monthly_records"] += 1
 
