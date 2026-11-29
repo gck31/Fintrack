@@ -167,6 +167,46 @@ CREATE TABLE IF NOT EXISTS tag_colors (
     updated_at TEXT NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS loan_profiles (
+    id TEXT PRIMARY KEY,
+    row_order INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    principal REAL NOT NULL DEFAULT 0,
+    annual_rate REAL NOT NULL DEFAULT 0,
+    tenure_months INTEGER NOT NULL DEFAULT 240,
+    schedule_view TEXT NOT NULL DEFAULT 'yearly',
+    parked_pool_amount REAL NOT NULL DEFAULT 0,
+    expected_park_return_pct REAL NOT NULL DEFAULT 0,
+    custom_prepayments TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS goal_profiles (
+    id TEXT PRIMARY KEY,
+    row_order INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS goals (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    row_order INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    target_amount REAL NOT NULL DEFAULT 0,
+    current_value REAL NOT NULL DEFAULT 0,
+    target_years INTEGER NOT NULL DEFAULT 5,
+    is_actively_investing INTEGER NOT NULL DEFAULT 0,
+    monthly_sip REAL NOT NULL DEFAULT 0,
+    value_logs TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_goals_profile ON goals(profile_id);
 """
 
 

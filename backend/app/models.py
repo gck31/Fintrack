@@ -113,6 +113,44 @@ class NoteVoucherItem(BaseModel):
     is_deleted: int = 0
 
 
+class LoanProfileItem(BaseModel):
+    id: str
+    row_order: int = 0
+    name: str
+    principal: float = 0.0
+    annual_rate: float = 0.0
+    tenure_months: int = 240
+    schedule_view: str = "yearly"
+    parked_pool_amount: float = 0.0
+    expected_park_return_pct: float = 0.0
+    custom_prepayments: str = "[]"
+    updated_at: str
+    is_deleted: int = 0
+
+
+class GoalProfileItem(BaseModel):
+    id: str
+    row_order: int = 0
+    name: str
+    updated_at: str
+    is_deleted: int = 0
+
+
+class GoalItem(BaseModel):
+    id: str
+    profile_id: str
+    row_order: int = 0
+    title: str
+    target_amount: float = 0.0
+    current_value: float = 0.0
+    target_years: int = 5
+    is_actively_investing: bool = False
+    monthly_sip: float = 0.0
+    value_logs: str = "[]"
+    updated_at: str
+    is_deleted: int = 0
+
+
 class SyncPayload(BaseModel):
     client_id: str = "browser"
     last_synced_at: Optional[str] = None
@@ -125,6 +163,9 @@ class SyncPayload(BaseModel):
     months_meta: List[MonthMetaItem] = Field(default_factory=list)
     card_payment_logs: List[CardPaymentLogItem] = Field(default_factory=list)
     tag_colors: List[TagColorItem] = Field(default_factory=list)
+    loan_profiles: List[LoanProfileItem] = Field(default_factory=list)
+    goal_profiles: List[GoalProfileItem] = Field(default_factory=list)
+    goals: List[GoalItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -144,6 +185,9 @@ class SyncChanges(BaseModel):
     months_meta: List[MonthMetaItem] = Field(default_factory=list)
     card_payment_logs: List[CardPaymentLogItem] = Field(default_factory=list)
     tag_colors: List[TagColorItem] = Field(default_factory=list)
+    loan_profiles: List[LoanProfileItem] = Field(default_factory=list)
+    goal_profiles: List[GoalProfileItem] = Field(default_factory=list)
+    goals: List[GoalItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):

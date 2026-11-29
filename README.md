@@ -62,6 +62,9 @@ flowchart LR
 - **Finance Tools (`/tools`)**:
   - **EMI Calculator**: Principal (`₹`), interest rate (`%`), `Years`/`Months` toggle, optional monthly prepayment (`₹`), months & interest saved, principal vs. interest split bar, and collapsible year-by-year amortization schedule.
   - **SIP / Step-Up SIP / Lumpsum Calculator**: Mode tabs, annual step-up (`%`), expected return (`%`), time horizon, optional **Inflation-Adjusted (Real Value)** toggle, Indian `₹` Lakh/Crore formatting, and year-by-year compounding projection.
+  - **SWP (Systematic Withdrawal Plan)**: Initial corpus (`₹`), monthly withdrawal (`₹`), expected return (`%`), horizon (years), months sustainable, total withdrawn, final remaining corpus, and year-by-year withdrawal table.
+  - **Prepayment vs. Investing Comparison**: Side-by-side comparison of debt interest saved vs. projected investment maturity and net gain for extra monthly cash over a chosen horizon.
+  - **Goal Target Planner**: Reverse-calculates required Monthly SIP and required One-Time Lumpsum today to reach any `₹` target corpus.
 - **Wi-Fi Sync, QR Pairing & Safe CSV Backup (`/sync`)**:
   - Bidirectional `updated_at` timestamp conflict resolution between mobile IndexedDB and host SQLite.
   - Persistent LAN IP override & QR code pairing, formula-injection-safe CSV exports (`all`, `expenses`, `cards`, `modes`, `notes`), and over-the-air Wi-Fi APK updates.

@@ -120,6 +120,58 @@ export interface TagColorRecord {
   _dirty?: number;
 }
 
+export interface CustomPrepaymentItem {
+  month: number;
+  amount: number;
+}
+
+export interface LoanProfileRecord {
+  id: string;
+  row_order: number;
+  name: string;
+  principal: number;
+  annual_rate: number;
+  tenure_months: number;
+  schedule_view: "monthly" | "yearly" | string;
+  parked_pool_amount: number;
+  expected_park_return_pct: number;
+  custom_prepayments: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface GoalProfileRecord {
+  id: string;
+  row_order: number;
+  name: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface GoalValueLogItem {
+  yearLabel: string;
+  value: number;
+  updatedAt: string;
+}
+
+export interface GoalRecord {
+  id: string;
+  profile_id: string;
+  row_order: number;
+  title: string;
+  target_amount: number;
+  current_value: number;
+  target_years: number;
+  is_actively_investing: boolean;
+  monthly_sip: number;
+  value_logs: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
 export interface SyncMetaRecord {
   key: string;
   value: string;
@@ -134,6 +186,9 @@ class FinTrackDB extends Dexie {
   payment_modes!: Table<PaymentModeRecord, string>;
   notes_and_vouchers!: Table<NoteVoucherRecord, string>;
   tag_colors!: Table<TagColorRecord, string>;
+  loan_profiles!: Table<LoanProfileRecord, string>;
+  goal_profiles!: Table<GoalProfileRecord, string>;
+  goals!: Table<GoalRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
 
   constructor() {
@@ -148,6 +203,12 @@ class FinTrackDB extends Dexie {
       notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
       tag_colors: "id, &tag_name, tag_type, updated_at, is_deleted, _dirty",
       sync_meta: "key",
+    };
+    const storesV5 = {
+      ...storesV3,
+      loan_profiles: "id, row_order, name, updated_at, is_deleted, _dirty",
+      goal_profiles: "id, row_order, name, updated_at, is_deleted, _dirty",
+      goals: "id, profile_id, row_order, updated_at, is_deleted, _dirty",
     };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
@@ -169,6 +230,7 @@ class FinTrackDB extends Dexie {
     });
     this.version(3).stores(storesV3);
     this.version(4).stores(storesV3);
+    this.version(5).stores(storesV5);
   }
 }
 
@@ -656,4 +718,37 @@ export async function saveTagColorLocal(
       };
   await db.tag_colors.put(record);
   return record;
+}
+
+export async function saveLoanProfileLocal(item: LoanProfileRecord): Promise<void> {
+  await db.loan_profiles.put({ ...item, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function deleteLoanProfileLocal(item: LoanProfileRecord): Promise<void> {
+  await db.loan_profiles.put({ ...item, is_deleted: 1, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function saveGoalProfileLocal(item: GoalProfileRecord): Promise<void> {
+  await db.goal_profiles.put({ ...item, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function deleteGoalProfileLocal(profile: GoalProfileRecord): Promise<void> {
+  const ts = nowUtcIso();
+  const childGoals = await db.goals.where("profile_id").equals(profile.id).toArray();
+  await db.transaction("rw", [db.goal_profiles, db.goals], async () => {
+    await db.goal_profiles.put({ ...profile, is_deleted: 1, updated_at: ts, _dirty: 1 });
+    if (childGoals.length > 0) {
+      await db.goals.bulkPut(
+        childGoals.map((g) => ({ ...g, is_deleted: 1, updated_at: ts, _dirty: 1 }))
+      );
+    }
+  });
+}
+
+export async function saveGoalLocal(item: GoalRecord): Promise<void> {
+  await db.goals.put({ ...item, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function deleteGoalLocal(item: GoalRecord): Promise<void> {
+  await db.goals.put({ ...item, is_deleted: 1, updated_at: nowUtcIso(), _dirty: 1 });
 }

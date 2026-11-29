@@ -53,6 +53,9 @@ def seed_database(force: bool = False) -> dict:
             conn.execute("DELETE FROM credit_cards")
             conn.execute("DELETE FROM payment_modes")
             conn.execute("DELETE FROM notes_and_vouchers")
+            conn.execute("DELETE FROM goals")
+            conn.execute("DELETE FROM goal_profiles")
+            conn.execute("DELETE FROM loan_profiles")
 
         # 1. Expenses + Monthly Records (rows 0..33 after header)
         exp_count = conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0]
@@ -368,6 +371,42 @@ def seed_database(force: bool = False) -> dict:
                     VALUES (?, ?, ?, ?, ?, 0)
                     """,
                     (tc_id, tag_name, tag_type, color_hex, SEED_BASELINE_TS),
+                )
+
+        # 6. Starter Goal Profiles & Example Goals
+        gp_count = conn.execute("SELECT COUNT(*) FROM goal_profiles").fetchone()[0]
+        if gp_count == 0:
+            starter_profiles = [
+                ("gp-personal", 0, "Personal"),
+                ("gp-retirement", 1, "Retirement"),
+                ("gp-future-events", 2, "Future Events"),
+            ]
+            for gp_id, order_idx, name in starter_profiles:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO goal_profiles
+                    (id, row_order, name, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    (gp_id, order_idx, name, SEED_BASELINE_TS),
+                )
+
+            starter_goals = [
+                ("goal-upskill-learning", "gp-personal", 0, "Upskill / Learning", 200000.0, 50000.0, 2, 1, 6000.0),
+                ("goal-car-bike", "gp-personal", 1, "Car / Bike", 1200000.0, 250000.0, 4, 1, 15000.0),
+                ("goal-home", "gp-personal", 2, "Home", 8000000.0, 1200000.0, 8, 1, 45000.0),
+                ("goal-misc", "gp-retirement", 0, "Misc.", 25000000.0, 2500000.0, 20, 1, 30000.0),
+                ("goal-marriage", "gp-future-events", 0, "Marriage — Goal", 2500000.0, 400000.0, 5, 1, 25000.0),
+                ("goal-function-hall", "gp-future-events", 1, "Function Hall", 600000.0, 100000.0, 3, 0, 0.0),
+            ]
+            for gid, pid, order_idx, title, target, current, yrs, active_inv, sip in starter_goals:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO goals
+                    (id, profile_id, row_order, title, target_amount, current_value, target_years, is_actively_investing, monthly_sip, value_logs, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 0)
+                    """,
+                    (gid, pid, order_idx, title, target, current, yrs, active_inv, sip, SEED_BASELINE_TS),
                 )
 
     return seeded_counts

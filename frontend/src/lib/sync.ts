@@ -4,6 +4,9 @@ import {
   type CardPaymentLogRecord,
   type CreditCardRecord,
   type ExpenseRecord,
+  type GoalProfileRecord,
+  type GoalRecord,
+  type LoanProfileRecord,
   type MonthMetaRecord,
   type MonthlyRecord,
   type NoteVoucherRecord,
@@ -50,6 +53,9 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.months_meta.where("_dirty").equals(1).count(),
     db.card_payment_logs.where("_dirty").equals(1).count(),
     db.tag_colors.where("_dirty").equals(1).count(),
+    db.loan_profiles.where("_dirty").equals(1).count(),
+    db.goal_profiles.where("_dirty").equals(1).count(),
+    db.goals.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -92,6 +98,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       dirtyMonthsMeta,
       dirtyCardLogs,
       dirtyTagColors,
+      dirtyLoanProfiles,
+      dirtyGoalProfiles,
+      dirtyGoals,
     ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
@@ -101,6 +110,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       db.months_meta.where("_dirty").equals(1).toArray(),
       db.card_payment_logs.where("_dirty").equals(1).toArray(),
       db.tag_colors.where("_dirty").equals(1).toArray(),
+      db.loan_profiles.where("_dirty").equals(1).toArray(),
+      db.goal_profiles.where("_dirty").equals(1).toArray(),
+      db.goals.where("_dirty").equals(1).toArray(),
     ]);
 
     const res = await fetch(resolveApiUrl("/api/sync"), {
@@ -118,6 +130,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         months_meta: stripDirty(dirtyMonthsMeta),
         card_payment_logs: stripDirty(dirtyCardLogs),
         tag_colors: stripDirty(dirtyTagColors),
+        loan_profiles: stripDirty(dirtyLoanProfiles),
+        goal_profiles: stripDirty(dirtyGoalProfiles),
+        goals: stripDirty(dirtyGoals),
       }),
     });
 
@@ -135,6 +150,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       months_meta?: MonthMetaRecord[];
       card_payment_logs?: CardPaymentLogRecord[];
       tag_colors?: TagColorRecord[];
+      loan_profiles?: LoanProfileRecord[];
+      goal_profiles?: GoalProfileRecord[];
+      goals?: GoalRecord[];
     } = data.changes;
 
     await db.transaction(
@@ -148,6 +166,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         db.months_meta,
         db.card_payment_logs,
         db.tag_colors,
+        db.loan_profiles,
+        db.goal_profiles,
+        db.goals,
         db.sync_meta,
       ],
       async () => {
@@ -169,6 +190,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           cleanDirty(db.months_meta, dirtyMonthsMeta),
           cleanDirty(db.card_payment_logs, dirtyCardLogs),
           cleanDirty(db.tag_colors, dirtyTagColors),
+          cleanDirty(db.loan_profiles, dirtyLoanProfiles),
+          cleanDirty(db.goal_profiles, dirtyGoalProfiles),
+          cleanDirty(db.goals, dirtyGoals),
         ]);
 
         await Promise.all([
@@ -180,6 +204,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           mergeIncomingByTimestamp(db.months_meta, changes.months_meta || []),
           mergeIncomingByTimestamp(db.card_payment_logs, changes.card_payment_logs || []),
           mergeIncomingByTimestamp(db.tag_colors, changes.tag_colors || []),
+          mergeIncomingByTimestamp(db.loan_profiles, changes.loan_profiles || []),
+          mergeIncomingByTimestamp(db.goal_profiles, changes.goal_profiles || []),
+          mergeIncomingByTimestamp(db.goals, changes.goals || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
@@ -197,14 +224,21 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 }
 
 export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" | "server"; synced: boolean }> {
-  const [expCount, monthsMetaCount, tagColorsCount, sampleMr] = await Promise.all([
+  const [expCount, monthsMetaCount, tagColorsCount, goalProfilesCount, sampleMr] = await Promise.all([
     db.expenses.count(),
     db.months_meta.count(),
     db.tag_colors.count(),
+    db.goal_profiles.count(),
     db.monthly_records.limit(1).first(),
   ]);
   const needsAmountBackfill = Boolean(sampleMr && sampleMr.amount === undefined);
-  if (expCount === 0 || monthsMetaCount === 0 || tagColorsCount === 0 || needsAmountBackfill) {
+  if (
+    expCount === 0 ||
+    monthsMetaCount === 0 ||
+    tagColorsCount === 0 ||
+    goalProfilesCount === 0 ||
+    needsAmountBackfill
+  ) {
     const result = await syncWithServer(true);
     return { source: "server", synced: result.ok };
   }

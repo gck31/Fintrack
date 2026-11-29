@@ -18,7 +18,10 @@ from .models import (
     CardPaymentLogItem,
     CreditCardItem,
     ExpenseItem,
+    GoalItem,
+    GoalProfileItem,
     LanIpSettingRequest,
+    LoanProfileItem,
     MonthMetaItem,
     MonthlyRecordItem,
     NoteVoucherItem,
@@ -143,6 +146,15 @@ def bootstrap():
         tag_colors = rows_to_dicts(
             conn.execute("SELECT * FROM tag_colors WHERE is_deleted = 0 ORDER BY tag_type ASC, tag_name ASC").fetchall()
         )
+        loan_profiles = rows_to_dicts(
+            conn.execute("SELECT * FROM loan_profiles WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
+        )
+        goal_profiles = rows_to_dicts(
+            conn.execute("SELECT * FROM goal_profiles WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
+        )
+        goals = rows_to_dicts(
+            conn.execute("SELECT * FROM goals WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -155,6 +167,9 @@ def bootstrap():
         "months_meta": months_meta,
         "card_payment_logs": card_payment_logs,
         "tag_colors": tag_colors,
+        "loan_profiles": loan_profiles,
+        "goal_profiles": goal_profiles,
+        "goals": goals,
         "summary": summary,
     }
 
@@ -284,6 +299,29 @@ TABLE_CONFIG = {
         "model": TagColorItem,
         "order_by": "tag_type ASC, tag_name ASC",
     },
+    "loan_profiles": {
+        "cols": [
+            "id", "row_order", "name", "principal", "annual_rate", "tenure_months",
+            "schedule_view", "parked_pool_amount", "expected_park_return_pct",
+            "custom_prepayments", "updated_at", "is_deleted",
+        ],
+        "model": LoanProfileItem,
+        "order_by": "row_order ASC",
+    },
+    "goal_profiles": {
+        "cols": ["id", "row_order", "name", "updated_at", "is_deleted"],
+        "model": GoalProfileItem,
+        "order_by": "row_order ASC",
+    },
+    "goals": {
+        "cols": [
+            "id", "profile_id", "row_order", "title", "target_amount", "current_value",
+            "target_years", "is_actively_investing", "monthly_sip", "value_logs",
+            "updated_at", "is_deleted",
+        ],
+        "model": GoalItem,
+        "order_by": "row_order ASC",
+    },
 }
 
 
@@ -352,6 +390,9 @@ def sync_bidirectional(payload: SyncPayload):
             months_meta=merge_table(conn, "months_meta", payload.months_meta, payload.last_synced_at, payload.full_sync, stats),
             card_payment_logs=merge_table(conn, "card_payment_logs", payload.card_payment_logs, payload.last_synced_at, payload.full_sync, stats),
             tag_colors=merge_table(conn, "tag_colors", payload.tag_colors, payload.last_synced_at, payload.full_sync, stats),
+            loan_profiles=merge_table(conn, "loan_profiles", payload.loan_profiles, payload.last_synced_at, payload.full_sync, stats),
+            goal_profiles=merge_table(conn, "goal_profiles", payload.goal_profiles, payload.last_synced_at, payload.full_sync, stats),
+            goals=merge_table(conn, "goals", payload.goals, payload.last_synced_at, payload.full_sync, stats),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 
