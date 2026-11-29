@@ -53,7 +53,7 @@ export function HelpTip({ text, label = "More info" }: HelpTipProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.96 }}
             onClick={(e) => e.stopPropagation()}
-            className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 z-50 w-64 rounded-xl bg-[#1C1C22] border border-emerald-500/30 p-3 text-[11px] leading-relaxed text-zinc-200 shadow-2xl"
+            className="absolute right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 bottom-full mb-2 z-50 w-56 sm:w-64 max-w-[82vw] rounded-xl bg-[#1C1C22] border border-emerald-500/30 p-3 text-[11px] leading-relaxed text-zinc-200 shadow-2xl"
           >
             {text}
           </motion.div>

@@ -43,9 +43,9 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
   const activeSlice = selectedCategory ? slices.find((s) => s.category === selectedCategory) : null;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full max-w-full min-w-0">
       {/* Interactive Donut */}
-      <div className="obsidian-card rounded-2xl p-5 lg:col-span-5 flex flex-col items-center justify-center">
+      <div className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-5 min-w-0 max-w-full flex flex-col items-center justify-center">
         <div className="w-full flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold text-zinc-200">Category Share</h3>
           {selectedCategory && (
@@ -125,16 +125,16 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
       </div>
 
       {/* Category Bars */}
-      <div className="obsidian-card rounded-2xl p-5 lg:col-span-7 flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-4">
-          <div>
+      <div className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-7 min-w-0 max-w-full flex flex-col justify-between">
+        <div className="flex items-center justify-between gap-2 mb-4 min-w-0">
+          <div className="min-w-0">
             <h3 className="text-sm font-semibold text-zinc-200">Dynamic Category Totals</h3>
             <p className="text-xs text-zinc-500">Tap any category bar to filter the expense ledger</p>
           </div>
-          <span className="text-xs font-mono text-zinc-400">{slices.length} categories</span>
+          <span className="shrink-0 text-xs font-mono text-zinc-400">{slices.length} categories</span>
         </div>
 
-        <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
+        <div className="space-y-3 max-h-[260px] overflow-y-auto overflow-x-hidden pr-1">
           {segments.map((seg, idx) => {
             const widthPct = Math.max(4, (seg.total / maxCatTotal) * 100);
             const active = selectedCategory === seg.category;
@@ -142,15 +142,15 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
               <button
                 key={seg.category}
                 onClick={() => onSelectCategory(active ? null : seg.category)}
-                className={`w-full text-left rounded-xl p-2 -mx-2 px-2 transition ${
+                className={`w-full text-left rounded-xl p-2 transition ${
                   active ? "bg-white/[0.06]" : "hover:bg-white/[0.03]"
                 }`}
               >
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
-                    <span className="font-medium text-zinc-200">{seg.category}</span>
-                    <span className="text-[11px] text-zinc-500">({seg.count})</span>
+                <div className="flex items-center justify-between gap-2 text-xs mb-1.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: seg.color }} />
+                    <span className="font-medium text-zinc-200 truncate">{seg.category}</span>
+                    <span className="text-[11px] text-zinc-500 shrink-0">({seg.count})</span>
                   </div>
                   <div className="flex items-center gap-2 font-mono">
                     <span className="text-zinc-200 font-semibold">{formatINR(seg.total)}</span>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>FinTrack — Local-First Finance</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #0d0d0f;
+        color: #f4f4f5;
+        font-family: system-ui, -apple-system, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .card {
+        width: 100%;
+        max-width: 380px;
+        background: #16161a;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 20px;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .badge {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        color: #10b981;
+        background: rgba(16, 185, 129, 0.14);
+        border: 1px solid rgba(16, 185, 129, 0.3);
+        border-radius: 999px;
+        padding: 4px 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      h1 { font-size: 22px; margin: 12px 0 6px; }
+      p { font-size: 13px; color: #a1a1aa; line-height: 1.5; margin: 0 0 16px; }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        background: #0d0d0f;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 12px;
+        padding: 12px;
+        color: #fff;
+        font-family: ui-monospace, monospace;
+        font-size: 13px;
+        margin-bottom: 12px;
+      }
+      button {
+        width: 100%;
+        background: #10b981;
+        color: #000;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px;
+        font-weight: 700;
+        font-size: 14px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <span class="badge">FinTrack Mobile</span>
+      <h1>Connect to Laptop Server</h1>
+      <p>
+        Enter your laptop&apos;s local Wi-Fi URL if its LAN IP changed, then tap Connect.
+      </p>
+      <input id="serverUrl" type="url" placeholder="http://192.168.0.105:3000" />
+      <button id="connectBtn">Connect to FinTrack</button>
+    </div>
+    <script>
+      const KEY = "fintrack_mobile_server_url";
+      const DEFAULT_URL = "http://192.168.0.105:3000";
+      const input = document.getElementById("serverUrl");
+      input.value = localStorage.getItem(KEY) || DEFAULT_URL;
+      document.getElementById("connectBtn").addEventListener("click", () => {
+        const val = (input.value || DEFAULT_URL).trim().replace(/\/+$/, "");
+        localStorage.setItem(KEY, val);
+        window.location.href = val;
+      });
+    </script>
+  </body>
+</html>

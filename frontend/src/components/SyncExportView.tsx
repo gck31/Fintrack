@@ -7,13 +7,21 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   Laptop,
   QrCode,
   RefreshCw,
+  Server,
   Smartphone,
   Wifi,
 } from "lucide-react";
 import { db } from "@/lib/db";
+import {
+  getEffectiveMobileServerUrl,
+  getStoredMobileServerUrl,
+  resolveApiUrl,
+  setStoredMobileServerUrl,
+} from "@/lib/api";
 import {
   getLastSyncedAt,
   getPendingDirtyCount,
@@ -37,6 +45,8 @@ interface QrPayload {
 export function SyncExportView() {
   const [qrData, setQrData] = useState<QrPayload | null>(null);
   const [hostOverride, setHostOverride] = useState("");
+  const [mobileServerUrl, setMobileServerUrl] = useState("");
+  const [serverSavedToast, setServerSavedToast] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastResult, setLastResult] = useState<SyncResult | null>(null);
@@ -50,10 +60,11 @@ export function SyncExportView() {
     cards: 0,
     modes: 0,
     notes: 0,
+    tags: 0,
   });
 
   const loadMeta = useCallback(async () => {
-    const [clientId, lastSynced, pending, expenses, monthly, cards, modes, notes] =
+    const [clientId, lastSynced, pending, expenses, monthly, cards, modes, notes, tags] =
       await Promise.all([
         getSyncClientId(),
         getLastSyncedAt(),
@@ -63,6 +74,7 @@ export function SyncExportView() {
         db.credit_cards.where("is_deleted").equals(0).count(),
         db.payment_modes.where("is_deleted").equals(0).count(),
         db.notes_and_vouchers.where("is_deleted").equals(0).count(),
+        db.tag_colors.where("is_deleted").equals(0).count(),
       ]);
 
     setMeta({
@@ -74,6 +86,7 @@ export function SyncExportView() {
       cards,
       modes,
       notes,
+      tags,
     });
   }, []);
 
@@ -87,13 +100,16 @@ export function SyncExportView() {
           ? window.location.hostname
           : "");
       const query = detectedHost ? `?host=${encodeURIComponent(detectedHost)}` : "";
-      const res = await fetch(`/api/sync/qr${query}`);
+      const res = await fetch(resolveApiUrl(`/api/sync/qr${query}`));
       if (res.ok) {
         const json: QrPayload = await res.json();
         setQrData(json);
         if (json.persisted_override && typeof window !== "undefined") {
           localStorage.setItem("fintrack_lan_host", json.persisted_override);
           setHostOverride(json.persisted_override);
+        }
+        if (!getStoredMobileServerUrl()) {
+          setMobileServerUrl(getEffectiveMobileServerUrl(json.lan_ip));
         }
       }
     } catch {
@@ -105,6 +121,7 @@ export function SyncExportView() {
     const savedHost =
       typeof window !== "undefined" ? localStorage.getItem("fintrack_lan_host") || "" : "";
     setHostOverride(savedHost);
+    setMobileServerUrl(getEffectiveMobileServerUrl(savedHost || undefined));
     fetchQr(savedHost);
     loadMeta();
 
@@ -117,6 +134,22 @@ export function SyncExportView() {
     };
   }, [fetchQr, loadMeta]);
 
+  const handleSaveMobileServerUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const saved = setStoredMobileServerUrl(mobileServerUrl);
+    setMobileServerUrl(saved || getEffectiveMobileServerUrl());
+    setServerSavedToast(true);
+    setTimeout(() => setServerSavedToast(false), 2500);
+    fetchQr(hostOverride || undefined);
+  };
+
+  const handleOpenMobileServerUrl = () => {
+    const target = setStoredMobileServerUrl(mobileServerUrl) || getEffectiveMobileServerUrl();
+    if (typeof window !== "undefined" && target) {
+      window.location.href = target;
+    }
+  };
+
   const handleApplyHost = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = hostOverride.trim();
@@ -125,7 +158,7 @@ export function SyncExportView() {
       else localStorage.removeItem("fintrack_lan_host");
     }
     try {
-      const res = await fetch("/api/settings/lan-ip", {
+      const res = await fetch(resolveApiUrl("/api/settings/lan-ip"), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lan_ip: cleaned }),
@@ -159,11 +192,11 @@ export function SyncExportView() {
   };
 
   const downloadCsv = (dataset: "all" | "expenses" | "cards" | "modes" | "notes") => {
-    window.location.href = `/api/export/csv?dataset=${dataset}`;
+    window.location.href = resolveApiUrl(`/api/export/csv?dataset=${dataset}`);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full min-w-0">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
@@ -196,9 +229,9 @@ export function SyncExportView() {
         ]}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
         {/* QR Code Mobile Pairing */}
-        <div className="obsidian-card rounded-2xl p-6 lg:col-span-5 flex flex-col items-center text-center space-y-4">
+        <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full flex flex-col items-center text-center space-y-4">
           <div className="w-full flex items-center justify-between">
             <span className="text-sm font-semibold text-white flex items-center gap-2">
               <QrCode className="h-4 w-4 text-emerald-400" />
@@ -210,15 +243,15 @@ export function SyncExportView() {
             </span>
           </div>
 
-          <div className="rounded-2xl bg-[#0D0D0F] border border-white/10 p-4 shadow-inner">
+          <div className="mx-auto rounded-2xl bg-[#0D0D0F] border border-white/10 p-4 shadow-inner">
             {qrData?.qr_data_url ? (
               <img
                 src={qrData.qr_data_url}
                 alt="FinTrack LAN Pairing QR"
-                className="h-48 w-48 rounded-lg"
+                className="h-[200px] w-[200px] rounded-lg mx-auto"
               />
             ) : (
-              <div className="h-48 w-48 flex items-center justify-center text-xs text-zinc-500">
+              <div className="h-[200px] w-[200px] flex items-center justify-center text-xs text-zinc-500">
                 Connect to backend for QR
               </div>
             )}
@@ -246,16 +279,16 @@ export function SyncExportView() {
                 </p>
               )}
 
-              <form onSubmit={handleApplyHost} className="flex gap-2 pt-1">
+              <form onSubmit={handleApplyHost} className="flex gap-2 pt-1 min-w-0">
                 <input
                   value={hostOverride}
                   onChange={(e) => setHostOverride(e.target.value)}
                   placeholder="Override LAN IP (e.g. 192.168.1.42)"
-                  className="flex-1 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
+                  className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
                 />
                 <button
                   type="submit"
-                  className="rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2 text-xs font-semibold text-white"
+                  className="shrink-0 rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2 text-xs font-semibold text-white"
                 >
                   Update QR
                 </button>
@@ -267,11 +300,51 @@ export function SyncExportView() {
             Scan on your phone camera, open in Chrome/Safari, and tap{" "}
             <strong className="text-zinc-300">Add to Home Screen</strong> to install the offline PWA.
           </p>
+
+          {/* Configurable Mobile Server URL (useful inside Capacitor APK when laptop LAN IP changes) */}
+          <div className="w-full pt-3 border-t border-white/[0.07] text-left space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Server className="h-3.5 w-3.5 text-amber-400" />
+                Mobile Server URL
+                <HelpTip text="Overrides the server URL used for Wi-Fi sync from the Android APK or PWA if your laptop's IP changes, without rebuilding the APK." />
+              </span>
+              {serverSavedToast && (
+                <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
+              )}
+            </div>
+            <form onSubmit={handleSaveMobileServerUrl} className="flex flex-col sm:flex-row gap-2 min-w-0">
+              <input
+                type="url"
+                value={mobileServerUrl}
+                onChange={(e) => setMobileServerUrl(e.target.value)}
+                placeholder="http://192.168.0.105:3000"
+                className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
+              />
+              <div className="flex gap-2 shrink-0">
+                <button
+                  type="submit"
+                  className="flex-1 sm:flex-initial min-h-[38px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-3 py-2 text-xs font-semibold text-emerald-300"
+                >
+                  Save URL
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenMobileServerUrl}
+                  title="Reload app from this Server URL"
+                  className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2 text-xs font-semibold text-zinc-200"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
 
         {/* Bidirectional Sync Status & Export */}
-        <div className="lg:col-span-7 space-y-5">
-          <div className="obsidian-card rounded-2xl p-6 space-y-5">
+        <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
+          <div className="obsidian-card rounded-2xl p-4 sm:p-6 min-w-0 max-w-full space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
@@ -303,9 +376,9 @@ export function SyncExportView() {
                 </div>
               </div>
               <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3 col-span-2 sm:col-span-1">
-                <div className="text-zinc-500">Cards · Modes · Notes</div>
+                <div className="text-zinc-500">Cards · Modes · Notes · Tags</div>
                 <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
-                  {meta.cards} · {meta.modes} · {meta.notes}
+                  {meta.cards} · {meta.modes} · {meta.notes} · {meta.tags}
                 </div>
               </div>
             </div>
@@ -320,12 +393,12 @@ export function SyncExportView() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   onClick={() => handleManualSync(false)}
                   disabled={syncing}
-                  className="flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2.5 transition disabled:opacity-50"
+                  className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition disabled:opacity-50"
                 >
                   <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
                   {syncing ? "Syncing..." : "Sync Now"}
@@ -333,7 +406,7 @@ export function SyncExportView() {
                 <button
                   onClick={() => handleManualSync(true)}
                   disabled={syncing}
-                  className="rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-semibold text-xs px-3 py-2.5 transition"
+                  className="w-full sm:w-auto min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-semibold text-xs px-4 py-2.5 transition"
                 >
                   Full Reconcile
                 </button>
@@ -376,7 +449,7 @@ export function SyncExportView() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 onClick={() => downloadCsv("all")}
-                className="sm:col-span-2 flex items-center justify-center gap-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 py-3 text-xs font-bold text-amber-300 transition active:scale-[0.99]"
+                className="sm:col-span-2 w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 py-3 text-xs font-bold text-amber-300 transition active:scale-[0.99]"
               >
                 <Download className="h-4 w-4" />
                 Download Complete Backup Bundle (.csv)

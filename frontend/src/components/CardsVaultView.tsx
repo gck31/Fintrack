@@ -26,6 +26,7 @@ import {
   type CardPaymentLogRecord,
   type CreditCardRecord,
 } from "@/lib/db";
+import { resolveApiUrl } from "@/lib/api";
 import { getStoredActiveMonth } from "@/lib/finance";
 import { formatINR, formatLakhs, ordinalDay } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
@@ -160,7 +161,7 @@ export function CardsVaultView() {
     if (refreshingIntel) return;
     setRefreshingIntel(true);
     try {
-      const res = await fetch("/api/cards/refresh-intel", { method: "POST" });
+      const res = await fetch(resolveApiUrl("/api/cards/refresh-intel"), { method: "POST" });
       if (!res.ok) throw new Error("Failed to refresh intel");
       const data = await res.json();
       await syncWithServer(true);
@@ -178,7 +179,7 @@ export function CardsVaultView() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full min-w-0">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -235,9 +236,9 @@ export function CardsVaultView() {
         </div>
       )}
 
-      {/* Vault KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="obsidian-card rounded-2xl p-5">
+      {/* Vault KPI Strip (Horizontal snap-scroll on mobile) */}
+      <div className="flex sm:grid sm:grid-cols-3 w-full max-w-full overflow-x-auto sm:overflow-visible snap-x snap-mandatory gap-3 sm:gap-4 no-scrollbar pb-1 sm:pb-0">
+        <div className="w-[76vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card rounded-2xl p-4 sm:p-5">
           <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
             Total Credit Limit
           </span>
@@ -252,7 +253,7 @@ export function CardsVaultView() {
           </p>
         </div>
 
-        <div className="obsidian-card rounded-2xl p-5">
+        <div className="w-[76vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card rounded-2xl p-4 sm:p-5">
           <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
             Total Amount Due
           </span>
@@ -266,7 +267,7 @@ export function CardsVaultView() {
           </p>
         </div>
 
-        <div className="obsidian-card rounded-2xl p-5 flex flex-col justify-between">
+        <div className="w-[76vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
               Overall Utilization
@@ -290,7 +291,7 @@ export function CardsVaultView() {
 
       {/* Interactive Visual Card Stack */}
       {cards.length > 0 && (
-        <div className="obsidian-card rounded-2xl p-5">
+        <div className="obsidian-card rounded-2xl p-4 sm:p-5 w-full max-w-full min-w-0">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-amber-400" />
@@ -427,6 +428,7 @@ export function CardsVaultView() {
                       <span className="text-sm font-mono text-zinc-400 mr-1">₹</span>
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.01"
                         min="0"
                         value={draftStr}

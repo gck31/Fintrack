@@ -10,7 +10,20 @@ html,
 body {
   background-color: #0d0d0f;
   color: #f4f4f5;
+  overflow-x: clip;
+  max-width: 100%;
   -webkit-tap-highlight-color: transparent;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+  overscroll-behavior-y: none;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* Custom sleek dark scrollbar */

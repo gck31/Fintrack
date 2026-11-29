@@ -155,6 +155,15 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS tag_colors (
+    id TEXT PRIMARY KEY,
+    tag_name TEXT NOT NULL UNIQUE,
+    tag_type TEXT NOT NULL DEFAULT 'mode',
+    color_hex TEXT NOT NULL DEFAULT '#10B981',
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
 """
 
 

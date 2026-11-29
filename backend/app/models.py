@@ -74,6 +74,15 @@ class MonthMetaItem(BaseModel):
     is_deleted: int = 0
 
 
+class TagColorItem(BaseModel):
+    id: str
+    tag_name: str
+    tag_type: str = "mode"
+    color_hex: str = "#10B981"
+    updated_at: str
+    is_deleted: int = 0
+
+
 class PaymentModeItem(BaseModel):
     id: str
     row_order: int = 0
@@ -112,6 +121,7 @@ class SyncPayload(BaseModel):
     notes_and_vouchers: List[NoteVoucherItem] = Field(default_factory=list)
     months_meta: List[MonthMetaItem] = Field(default_factory=list)
     card_payment_logs: List[CardPaymentLogItem] = Field(default_factory=list)
+    tag_colors: List[TagColorItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -130,6 +140,7 @@ class SyncChanges(BaseModel):
     notes_and_vouchers: List[NoteVoucherItem]
     months_meta: List[MonthMetaItem] = Field(default_factory=list)
     card_payment_logs: List[CardPaymentLogItem] = Field(default_factory=list)
+    tag_colors: List[TagColorItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):

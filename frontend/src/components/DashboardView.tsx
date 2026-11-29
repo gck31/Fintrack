@@ -15,6 +15,7 @@ import {
   Layers,
   List,
   Lock,
+  Palette,
   PauseCircle,
   Plus,
   Search,
@@ -31,7 +32,9 @@ import {
   type MonthMetaRecord,
   type MonthlyRecord,
   type PaymentModeRecord,
+  type TagColorRecord,
 } from "@/lib/db";
+import { buildTagColorMap, getTagColorHex, getTagPillStyle } from "@/lib/colors";
 import {
   computeDynamicModesForMonth,
   getSortedMonthLabels,
@@ -50,6 +53,7 @@ import {
 import { syncWithServer } from "@/lib/sync";
 import { CategoryChart, type CategorySlice } from "./CategoryChart";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { TagColorModal } from "./TagColorModal";
 
 const MODE_QUICK_FILTERS = [
   { key: "all", label: "All Modes" },
@@ -79,6 +83,7 @@ export function DashboardView() {
   const [monthlyRecords, setMonthlyRecords] = useState<MonthlyRecord[]>([]);
   const [monthsMeta, setMonthsMeta] = useState<MonthMetaRecord[]>([]);
   const [paymentModes, setPaymentModes] = useState<PaymentModeRecord[]>([]);
+  const [tagColors, setTagColors] = useState<TagColorRecord[]>([]);
   const [selectedMonth, setSelectedMonth] = useState<string>(getStoredActiveMonth);
   const [tierFilter, setTierFilter] = useState<number | "all">("all");
   const [modeFilter, setModeFilter] = useState<string>("all");
@@ -90,6 +95,7 @@ export function DashboardView() {
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
+  const [showTagColorsModal, setShowTagColorsModal] = useState(false);
   const [settling, setSettling] = useState(false);
   const guide = useSectionGuide("dashboard");
 
@@ -102,18 +108,22 @@ export function DashboardView() {
   const [newRemarks, setNewRemarks] = useState("");
 
   const loadData = useCallback(async () => {
-    const [exps, mrs, mMeta, modes] = await Promise.all([
+    const [exps, mrs, mMeta, modes, tColors] = await Promise.all([
       db.expenses.where("is_deleted").equals(0).sortBy("row_order"),
       db.monthly_records.where("is_deleted").equals(0).toArray(),
       db.months_meta.where("is_deleted").equals(0).toArray(),
       db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
+      db.tag_colors.where("is_deleted").equals(0).toArray(),
     ]);
     setExpenses(exps);
     setMonthlyRecords(mrs);
     setMonthsMeta(mMeta);
     setPaymentModes(modes);
+    setTagColors(tColors);
     setLoading(false);
   }, []);
+
+  const tagColorMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
 
   useEffect(() => {
     loadData();
@@ -418,15 +428,29 @@ export function DashboardView() {
               </div>
 
               {(item.mode || item.remarks) && (
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] flex-wrap">
                   {item.mode && (
-                    <span className="rounded-md bg-[#0D0D0F] border border-white/[0.08] px-2 py-0.5 text-zinc-200 font-medium">
+                    <span
+                      style={getTagPillStyle(getTagColorHex(tagColorMap, item.mode))}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: getTagColorHex(tagColorMap, item.mode) }}
+                      />
                       {item.mode}
                     </span>
                   )}
                   {item.mode && item.remarks && <ArrowRight className="h-3 w-3 text-zinc-600" />}
                   {item.remarks && (
-                    <span className="rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-emerald-300 font-medium">
+                    <span
+                      style={getTagPillStyle(getTagColorHex(tagColorMap, item.remarks))}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: getTagColorHex(tagColorMap, item.remarks) }}
+                      />
                       {item.remarks}
                     </span>
                   )}
@@ -469,26 +493,32 @@ export function DashboardView() {
           <div className="flex items-start justify-between gap-3 pl-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-sm font-bold text-white">{item.expense}</span>
+                <span className="text-[15px] font-bold text-white leading-snug">{item.expense}</span>
                 <button
                   onClick={() => handleCycleActive(item)}
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border ${tier.bgClass} ${tier.colorClass}`}
+                  className={`rounded px-1.5 py-0.5 text-[11px] font-semibold border ${tier.bgClass} ${tier.colorClass}`}
                 >
                   {tier.short}
                 </button>
               </div>
-              <div className="text-[11px] text-zinc-500 mt-0.5">{item.category}</div>
+              <div className="text-xs text-zinc-500 mt-0.5">{item.category}</div>
 
               {(item.mode || item.remarks || renewal) && (
-                <div className="mt-2 flex items-center gap-1.5 flex-wrap text-[10px]">
+                <div className="mt-2 flex items-center gap-1.5 flex-wrap text-xs">
                   {item.mode && (
-                    <span className="rounded-md bg-white/[0.05] px-2 py-0.5 text-zinc-200 font-medium">
+                    <span
+                      style={getTagPillStyle(getTagColorHex(tagColorMap, item.mode))}
+                      className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
+                    >
                       {item.mode}
                     </span>
                   )}
-                  {item.mode && item.remarks && <ArrowRight className="h-2.5 w-2.5 text-zinc-600" />}
+                  {item.mode && item.remarks && <ArrowRight className="h-3 w-3 text-zinc-600" />}
                   {item.remarks && (
-                    <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-emerald-300 font-medium">
+                    <span
+                      style={getTagPillStyle(getTagColorHex(tagColorMap, item.remarks))}
+                      className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
+                    >
                       {item.remarks}
                     </span>
                   )}
@@ -508,7 +538,7 @@ export function DashboardView() {
               <motion.button
                 whileTap={{ scale: 0.9 }}
                 onClick={() => handleTogglePaid(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition ${
                   isPaid
                     ? "bg-emerald-500 border-emerald-400 text-black"
                     : "bg-white/[0.05] border-white/15 text-zinc-300"
@@ -525,30 +555,30 @@ export function DashboardView() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6 w-full max-w-full min-w-0">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
             Personal Cashflow Ledger
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5 truncate">
             Monthly Expense Command
           </h1>
         </div>
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto min-w-0">
           <GuideToggleButton open={guide.open} onClick={guide.toggle} />
-          <div className="obsidian-card rounded-xl px-3.5 py-2 flex items-center gap-2">
-            <Flame className="h-4 w-4 text-amber-400" />
-            <div className="text-xs">
-              <span className="text-zinc-400">All Tiers: </span>
+          <div className="obsidian-card rounded-xl px-3 py-2 flex items-center gap-1.5 min-w-0 max-w-full">
+            <Flame className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <div className="text-xs truncate">
+              <span className="text-zinc-400">All: </span>
               <span className="font-mono font-bold text-white">{formatINR(totals.grand, true)}</span>
             </div>
             <HelpTip text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers." />
           </div>
           <button
             onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-3.5 py-2.5 transition active:scale-95 shadow-lg shadow-emerald-500/20"
+            className="ml-auto sm:ml-0 flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-3 py-2 transition active:scale-95 shadow-lg shadow-emerald-500/20 shrink-0"
           >
             <Plus className="h-4 w-4" />
             Add Expense
@@ -576,12 +606,12 @@ export function DashboardView() {
         ]}
       />
 
-      {/* 3-Way Breakdown Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* 3-Way Breakdown Cards (Horizontal snap-scroll carousel on mobile) */}
+      <div className="flex sm:grid sm:grid-cols-3 w-full max-w-full overflow-x-auto sm:overflow-visible snap-x snap-mandatory gap-3 sm:gap-4 no-scrollbar pb-1 sm:pb-0">
         <motion.button
           whileTap={{ scale: 0.985 }}
           onClick={() => setTierFilter(tierFilter === 1 ? "all" : 1)}
-          className={`obsidian-card text-left rounded-2xl p-5 transition-all relative overflow-hidden ${
+          className={`w-[78vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card text-left rounded-2xl p-4 sm:p-5 transition-all relative overflow-hidden ${
             tierFilter === 1 ? "ring-2 ring-emerald-500/70" : "hover:border-emerald-500/30"
           }`}
         >
@@ -597,14 +627,14 @@ export function DashboardView() {
             {formatINR(totals.core, true)}
           </div>
           <p className="mt-1 text-xs text-zinc-400">
-            Essential recurring bills, EMIs & living baseline
+            Essential recurring bills, EMIs &amp; living baseline
           </p>
         </motion.button>
 
         <motion.button
           whileTap={{ scale: 0.985 }}
           onClick={() => setTierFilter(tierFilter === 2 ? "all" : 2)}
-          className={`obsidian-card text-left rounded-2xl p-5 transition-all relative overflow-hidden ${
+          className={`w-[78vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card text-left rounded-2xl p-4 sm:p-5 transition-all relative overflow-hidden ${
             tierFilter === 2 ? "ring-2 ring-amber-500/70" : "hover:border-amber-500/30"
           }`}
         >
@@ -620,14 +650,14 @@ export function DashboardView() {
             {formatINR(totals.periodic, true)}
           </div>
           <p className="mt-1 text-xs text-zinc-400">
-            Gold, silver, chit & periodic household outlays
+            Gold, silver, chit &amp; periodic household outlays
           </p>
         </motion.button>
 
         <motion.button
           whileTap={{ scale: 0.985 }}
           onClick={() => setTierFilter(tierFilter === 0 ? "all" : 0)}
-          className={`obsidian-card text-left rounded-2xl p-5 transition-all relative overflow-hidden ${
+          className={`w-[78vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card text-left rounded-2xl p-4 sm:p-5 transition-all relative overflow-hidden ${
             tierFilter === 0 ? "ring-2 ring-zinc-400/70" : "hover:border-white/20"
           }`}
         >
@@ -649,7 +679,7 @@ export function DashboardView() {
       </div>
 
       {/* Month Selector, Progress & Settle/Rollover */}
-      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4 w-full max-w-full min-w-0">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 flex-wrap">
             <Calendar className="h-4 w-4 text-emerald-400" />
@@ -746,18 +776,22 @@ export function DashboardView() {
               .filter((m) => m.monthly_limit > 0)
               .map((m) => {
                 const pct = Math.min(100, Math.round((m.amount_used / m.monthly_limit) * 100));
+                const hex = getTagColorHex(tagColorMap, m.name);
+                const pillStyle = getTagPillStyle(hex);
                 return (
                   <button
                     key={m.id}
                     onClick={() => setModeFilter(modeFilter === m.name ? "all" : m.name)}
-                    className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-mono border transition flex items-center gap-1.5 ${
+                    style={
                       modeFilter === m.name
-                        ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
-                        : "bg-white/[0.03] border-white/[0.06] text-zinc-300 hover:bg-white/[0.07]"
-                    }`}
+                        ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
+                        : pillStyle
+                    }
+                    className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-mono border transition flex items-center gap-1.5 hover:brightness-110"
                   >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
                     <span className="font-sans font-semibold">{m.name}</span>
-                    <span className={pct > 80 ? "text-rose-400" : "text-emerald-400"}>
+                    <span className={pct > 80 ? "text-rose-400" : "text-zinc-200"}>
                       {formatINR(m.amount_used)}/{formatINR(m.monthly_limit)}
                     </span>
                   </button>
@@ -775,19 +809,19 @@ export function DashboardView() {
       />
 
       {/* Refined Expense Ledger */}
-      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4 w-full max-w-full min-w-0">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             {[
               { key: "all", label: "All Tiers" },
-              { key: 1, label: "Core Active" },
+              { key: 1, label: "Core" },
               { key: 2, label: "Periodic" },
               { key: 0, label: "Paused" },
             ].map((tab) => (
               <button
                 key={String(tab.key)}
                 onClick={() => setTierFilter(tab.key as number | "all")}
-                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                className={`shrink-0 min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   tierFilter === tab.key
                     ? "bg-white/15 text-white border border-white/20"
                     : "bg-white/[0.03] text-zinc-400 border border-transparent hover:text-zinc-200"
@@ -797,13 +831,13 @@ export function DashboardView() {
               </button>
             ))}
 
-            <div className="h-4 w-px bg-white/10 mx-1 hidden sm:block" />
+            <div className="h-4 w-px bg-white/10 mx-1 shrink-0" />
 
             {(["all", "paid", "pending"] as const).map((st) => (
               <button
                 key={st}
                 onClick={() => setStatusFilter(st)}
-                className={`rounded-xl px-2.5 py-1.5 text-xs font-medium capitalize transition ${
+                className={`shrink-0 min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-medium capitalize transition ${
                   statusFilter === st
                     ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                     : "bg-white/[0.03] text-zinc-500 hover:text-zinc-300"
@@ -814,7 +848,7 @@ export function DashboardView() {
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
             {/* Group by Category Toggle */}
             <button
               onClick={() => setGroupByCategory((v) => !v)}
@@ -828,7 +862,17 @@ export function DashboardView() {
               {groupByCategory ? "Grouped" : "Flat"}
             </button>
 
-            <div className="relative flex-1 sm:w-64">
+            {/* Tag Colors Customizer Button */}
+            <button
+              type="button"
+              onClick={() => setShowTagColorsModal(true)}
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:text-white hover:border-emerald-500/35 transition"
+            >
+              <Palette className="h-3.5 w-3.5 text-amber-400" />
+              Tag Colors
+            </button>
+
+            <div className="relative flex-1 min-w-0 sm:w-60">
               <Search className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -845,16 +889,35 @@ export function DashboardView() {
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
           {MODE_QUICK_FILTERS.map((chip) => {
             const active = modeFilter === chip.key;
+            if (chip.key === "all") {
+              return (
+                <button
+                  key={chip.key}
+                  onClick={() => setModeFilter("all")}
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
+                    active
+                      ? "bg-white/15 border-white/30 text-white"
+                      : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            }
+            const hex = getTagColorHex(tagColorMap, chip.key);
+            const pillStyle = getTagPillStyle(hex);
             return (
               <button
                 key={chip.key}
-                onClick={() => setModeFilter(active && chip.key !== "all" ? "all" : chip.key)}
-                className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
+                onClick={() => setModeFilter(active ? "all" : chip.key)}
+                style={
                   active
-                    ? "bg-amber-500/20 border-amber-500/40 text-amber-300"
-                    : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
-                }`}
+                    ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
+                    : { ...pillStyle, opacity: 0.78 }
+                }
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold border transition hover:opacity-100"
               >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
                 {chip.label}
               </button>
             );
@@ -1129,6 +1192,15 @@ export function DashboardView() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <TagColorModal
+        open={showTagColorsModal}
+        onClose={() => setShowTagColorsModal(false)}
+        paymentModes={paymentModes}
+        expenses={expenses}
+        tagColors={tagColors}
+        onUpdated={loadData}
+      />
     </div>
   );
 }

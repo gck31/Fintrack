@@ -340,4 +340,34 @@ def seed_database(force: bool = False) -> dict:
                     seeded_counts["notes_and_vouchers"] += 1
                     order_idx += 1
 
+        # 5. Default high-contrast Tag Colors
+        tc_count = conn.execute("SELECT COUNT(*) FROM tag_colors").fetchone()[0]
+        if tc_count == 0:
+            default_tags = [
+                ("SBI Cashback CC", "mode", "#10B981"),
+                ("Amex", "mode", "#38BDF8"),
+                ("HDFC Regalia Gold", "mode", "#F59E0B"),
+                ("Swiggy HDFC", "mode", "#FB923C"),
+                ("Indian UPI", "mode", "#818CF8"),
+                ("HDFC UPI", "mode", "#6366F1"),
+                ("IndusInd UPI", "mode", "#A78BFA"),
+                ("UNI Gold X", "mode", "#FBBF24"),
+                ("IndusInd CC", "mode", "#FB7185"),
+                ("UPI", "mode", "#818CF8"),
+                ("Cash", "mode", "#94A3B8"),
+                ("AmazonPay", "remark", "#FBBF24"),
+                ("PayzApp", "remark", "#A78BFA"),
+                ("Mobikwik", "remark", "#22D3EE"),
+            ]
+            for tag_name, tag_type, color_hex in default_tags:
+                tc_id = f"tc-{slugify(tag_name)}"
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO tag_colors
+                    (id, tag_name, tag_type, color_hex, updated_at, is_deleted)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                    """,
+                    (tc_id, tag_name, tag_type, color_hex, SEED_BASELINE_TS),
+                )
+
     return seeded_counts

@@ -25,6 +25,7 @@ from .models import (
     SyncPayload,
     SyncResponse,
     SyncStats,
+    TagColorItem,
 )
 from .seed import INITIAL_SEED_MONTHS, seed_database
 from .utils import discover_lan_ip, generate_qr_data_url, now_utc_iso
@@ -131,6 +132,9 @@ def bootstrap():
         card_payment_logs = rows_to_dicts(
             conn.execute("SELECT * FROM card_payment_logs WHERE is_deleted = 0 ORDER BY paid_at DESC").fetchall()
         )
+        tag_colors = rows_to_dicts(
+            conn.execute("SELECT * FROM tag_colors WHERE is_deleted = 0 ORDER BY tag_type ASC, tag_name ASC").fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -142,6 +146,7 @@ def bootstrap():
         "notes_and_vouchers": notes_and_vouchers,
         "months_meta": months_meta,
         "card_payment_logs": card_payment_logs,
+        "tag_colors": tag_colors,
         "summary": summary,
     }
 
@@ -248,6 +253,11 @@ TABLE_CONFIG = {
         "model": CardPaymentLogItem,
         "order_by": "paid_at DESC",
     },
+    "tag_colors": {
+        "cols": ["id", "tag_name", "tag_type", "color_hex", "updated_at", "is_deleted"],
+        "model": TagColorItem,
+        "order_by": "tag_type ASC, tag_name ASC",
+    },
 }
 
 
@@ -313,6 +323,7 @@ def sync_bidirectional(payload: SyncPayload):
             notes_and_vouchers=merge_table(conn, "notes_and_vouchers", payload.notes_and_vouchers, payload.last_synced_at, payload.full_sync, stats),
             months_meta=merge_table(conn, "months_meta", payload.months_meta, payload.last_synced_at, payload.full_sync, stats),
             card_payment_logs=merge_table(conn, "card_payment_logs", payload.card_payment_logs, payload.last_synced_at, payload.full_sync, stats),
+            tag_colors=merge_table(conn, "tag_colors", payload.tag_colors, payload.last_synced_at, payload.full_sync, stats),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 

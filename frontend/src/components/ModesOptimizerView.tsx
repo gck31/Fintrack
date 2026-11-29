@@ -22,7 +22,9 @@ import {
   type MonthlyRecord,
   type NoteVoucherRecord,
   type PaymentModeRecord,
+  type TagColorRecord,
 } from "@/lib/db";
+import { buildTagColorMap, getTagColorHex, getTagPillStyle } from "@/lib/colors";
 import {
   computeDynamicModesForMonth,
   getModeTxOffset,
@@ -41,25 +43,30 @@ export function ModesOptimizerView() {
   const [monthlyRecords, setMonthlyRecords] = useState<MonthlyRecord[]>([]);
   const [monthsMeta, setMonthsMeta] = useState<MonthMetaRecord[]>([]);
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
+  const [tagColors, setTagColors] = useState<TagColorRecord[]>([]);
   const [activeMonth, setActiveMonth] = useState<string>(getStoredActiveMonth);
   const [newRuleText, setNewRuleText] = useState("");
   const [newRuleTitle, setNewRuleTitle] = useState("SBI Cashback CC");
   const guide = useSectionGuide("rewards");
 
   const loadAll = useCallback(async () => {
-    const [m, exps, mrs, mMeta, nv] = await Promise.all([
+    const [m, exps, mrs, mMeta, nv, tColors] = await Promise.all([
       db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
       db.expenses.where("is_deleted").equals(0).toArray(),
       db.monthly_records.where("is_deleted").equals(0).toArray(),
       db.months_meta.where("is_deleted").equals(0).toArray(),
       db.notes_and_vouchers.where("is_deleted").equals(0).sortBy("row_order"),
+      db.tag_colors.where("is_deleted").equals(0).toArray(),
     ]);
     setModes(m);
     setExpenses(exps);
     setMonthlyRecords(mrs);
     setMonthsMeta(mMeta);
     setNotesVouchers(nv);
+    setTagColors(tColors);
   }, []);
+
+  const tagColorMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
 
   const orderedMonths = useMemo(() => getSortedMonthLabels(monthsMeta), [monthsMeta]);
 
@@ -159,7 +166,7 @@ export function ModesOptimizerView() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full min-w-0">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
@@ -214,7 +221,7 @@ export function ModesOptimizerView() {
       />
 
       {/* Active Month Selector linked to Dashboard Paid toggles */}
-      <div className="obsidian-card rounded-2xl p-3.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="obsidian-card rounded-2xl p-3.5 flex items-center gap-2 w-full max-w-full min-w-0 overflow-x-auto no-scrollbar">
         <span className="shrink-0 text-xs font-semibold text-zinc-400 px-1">Month:</span>
         {orderedMonths.map((m) => (
           <button
@@ -251,12 +258,20 @@ export function ModesOptimizerView() {
           {cappedModes.map((m) => {
             const pct = m.monthly_limit > 0 ? Math.min(100, (m.amount_used / m.monthly_limit) * 100) : 0;
             const remaining = Math.max(0, m.monthly_limit - m.amount_used);
+            const tagHex = getTagColorHex(tagColorMap, m.name);
+            const pillStyle = getTagPillStyle(tagHex);
             return (
               <div key={m.id} className="obsidian-card rounded-2xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-sm font-bold text-white">{m.name}</div>
-                    <div className="text-[11px] text-zinc-400">
+                    <span
+                      style={pillStyle}
+                      className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-bold"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: tagHex }} />
+                      {m.name}
+                    </span>
+                    <div className="text-[11px] text-zinc-400 mt-1">
                       {m.type} {m.notes ? `· ${m.notes}` : ""}
                     </div>
                   </div>
@@ -283,23 +298,23 @@ export function ModesOptimizerView() {
 
                 <div className="flex items-center justify-between pt-1 border-t border-white/[0.06] text-xs">
                   <span className="text-zinc-400 font-mono">{m.tx_count} txs</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => bumpTxCount(m, -1)}
                       disabled={m.tx_count <= 0}
                       aria-label={`Decrement ${m.name} transactions`}
-                      className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 disabled:opacity-35 transition active:scale-90"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 disabled:opacity-35 transition active:scale-90"
                     >
-                      <Minus className="h-3 w-3" />
+                      <Minus className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => bumpTxCount(m, 1)}
                       aria-label={`Increment ${m.name} transactions`}
-                      className="p-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 transition active:scale-90"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 transition active:scale-90"
                     >
-                      <Plus className="h-3 w-3" />
+                      <Plus className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -310,9 +325,9 @@ export function ModesOptimizerView() {
       </div>
 
       {/* Cashback Routing Playbook & Voucher Balance Trackers side-by-side */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full max-w-full min-w-0">
         {/* Cashback Routing Rules */}
-        <div className="obsidian-card rounded-2xl p-5 lg:col-span-7 space-y-4">
+        <div className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-7 min-w-0 max-w-full space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-emerald-400" />
@@ -352,18 +367,18 @@ export function ModesOptimizerView() {
             ))}
           </div>
 
-          <form onSubmit={addRule} className="flex flex-col sm:flex-row gap-2 pt-2">
+          <form onSubmit={addRule} className="flex flex-col sm:flex-row gap-2 pt-2 min-w-0">
             <input
               value={newRuleTitle}
               onChange={(e) => setNewRuleTitle(e.target.value)}
               placeholder="Card / Channel"
-              className="sm:w-40 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
+              className="w-full sm:w-40 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
             />
             <input
               value={newRuleText}
               onChange={(e) => setNewRuleText(e.target.value)}
               placeholder="Add cashback routing rule or note..."
-              className="flex-1 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
+              className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
             />
             <button
               type="submit"
@@ -375,7 +390,7 @@ export function ModesOptimizerView() {
         </div>
 
         {/* Voucher Trackers */}
-        <div className="obsidian-card rounded-2xl p-5 lg:col-span-5 space-y-4">
+        <div className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-5 min-w-0 max-w-full space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white flex items-center gap-2">
               <Ticket className="h-4 w-4 text-amber-400" />
@@ -429,19 +444,19 @@ export function ModesOptimizerView() {
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       onClick={() => adjustVoucherSpend(v, 500)}
-                      className="flex-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] py-1.5 text-[11px] font-medium text-zinc-200"
+                      className="flex-1 min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 active:scale-95 transition"
                     >
-                      - ₹500 Spend
+                      - ₹500
                     </button>
                     <button
                       onClick={() => adjustVoucherSpend(v, 1000)}
-                      className="flex-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] py-1.5 text-[11px] font-medium text-zinc-200"
+                      className="flex-1 min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 active:scale-95 transition"
                     >
-                      - ₹1,000 Spend
+                      - ₹1,000
                     </button>
                     <button
                       onClick={() => adjustVoucherSpend(v, -v.used_amount)}
-                      className="rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300"
+                      className="min-h-[40px] rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-300 active:scale-95 transition"
                     >
                       Reset
                     </button>

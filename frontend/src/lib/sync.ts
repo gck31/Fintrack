@@ -1,3 +1,4 @@
+import { resolveApiUrl } from "./api";
 import {
   db,
   type CardPaymentLogRecord,
@@ -7,6 +8,7 @@ import {
   type MonthlyRecord,
   type NoteVoucherRecord,
   type PaymentModeRecord,
+  type TagColorRecord,
 } from "./db";
 
 export interface SyncResult {
@@ -47,6 +49,7 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.notes_and_vouchers.where("_dirty").equals(1).count(),
     db.months_meta.where("_dirty").equals(1).count(),
     db.card_payment_logs.where("_dirty").equals(1).count(),
+    db.tag_colors.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -88,6 +91,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       dirtyNotes,
       dirtyMonthsMeta,
       dirtyCardLogs,
+      dirtyTagColors,
     ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
@@ -96,9 +100,10 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       db.notes_and_vouchers.where("_dirty").equals(1).toArray(),
       db.months_meta.where("_dirty").equals(1).toArray(),
       db.card_payment_logs.where("_dirty").equals(1).toArray(),
+      db.tag_colors.where("_dirty").equals(1).toArray(),
     ]);
 
-    const res = await fetch("/api/sync", {
+    const res = await fetch(resolveApiUrl("/api/sync"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -112,6 +117,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         notes_and_vouchers: stripDirty(dirtyNotes),
         months_meta: stripDirty(dirtyMonthsMeta),
         card_payment_logs: stripDirty(dirtyCardLogs),
+        tag_colors: stripDirty(dirtyTagColors),
       }),
     });
 
@@ -128,6 +134,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       notes_and_vouchers: NoteVoucherRecord[];
       months_meta?: MonthMetaRecord[];
       card_payment_logs?: CardPaymentLogRecord[];
+      tag_colors?: TagColorRecord[];
     } = data.changes;
 
     await db.transaction(
@@ -140,6 +147,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         db.notes_and_vouchers,
         db.months_meta,
         db.card_payment_logs,
+        db.tag_colors,
         db.sync_meta,
       ],
       async () => {
@@ -160,6 +168,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           cleanDirty(db.notes_and_vouchers, dirtyNotes),
           cleanDirty(db.months_meta, dirtyMonthsMeta),
           cleanDirty(db.card_payment_logs, dirtyCardLogs),
+          cleanDirty(db.tag_colors, dirtyTagColors),
         ]);
 
         await Promise.all([
@@ -170,6 +179,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           mergeIncomingByTimestamp(db.notes_and_vouchers, changes.notes_and_vouchers),
           mergeIncomingByTimestamp(db.months_meta, changes.months_meta || []),
           mergeIncomingByTimestamp(db.card_payment_logs, changes.card_payment_logs || []),
+          mergeIncomingByTimestamp(db.tag_colors, changes.tag_colors || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
@@ -187,8 +197,12 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 }
 
 export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" | "server"; synced: boolean }> {
-  const [expCount, monthsMetaCount] = await Promise.all([db.expenses.count(), db.months_meta.count()]);
-  if (expCount === 0 || monthsMetaCount === 0) {
+  const [expCount, monthsMetaCount, tagColorsCount] = await Promise.all([
+    db.expenses.count(),
+    db.months_meta.count(),
+    db.tag_colors.count(),
+  ]);
+  if (expCount === 0 || monthsMetaCount === 0 || tagColorsCount === 0) {
     const result = await syncWithServer(true);
     return { source: "server", synced: result.ok };
   }

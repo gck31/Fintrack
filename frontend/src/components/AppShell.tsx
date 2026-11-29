@@ -108,7 +108,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : "Never";
 
   return (
-    <div className="flex min-h-screen bg-[#0D0D0F] text-zinc-100">
+    <div className="flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
         <div className="flex items-center gap-3 px-6 py-6 border-b border-white/[0.06]">
@@ -220,74 +220,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 md:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 max-w-full md:pl-64 flex flex-col min-h-screen">
         {/* Mobile Top Bar */}
-        <header className="md:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[#0D0D0F]/90 backdrop-blur-xl border-b border-white/[0.06]">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700">
-              <Wallet className="h-4 w-4 text-white" />
+        <header className="md:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
+          <div className="h-14 flex items-center justify-between px-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-md shadow-emerald-500/20">
+                <Wallet className="h-4 w-4 text-white" />
+              </div>
+              <span className="text-lg font-bold tracking-tight text-white truncate">FinTrack</span>
             </div>
-            <div>
-              <span className="text-base font-bold tracking-tight text-white">FinTrack</span>
-              <span className="ml-2 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded-full">
-                Local-First
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                title="Consecutive months Core Active ≤ ₹96,810.25"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-mono font-bold border ${
+                  streak.isWithinBudget
+                    ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                    : "bg-rose-500/15 border-rose-500/35 text-rose-300"
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5 text-amber-400 fill-amber-400/30" />
+                {streak.streakMonths}m
               </span>
+              <button
+                onClick={() => triggerSync(false)}
+                className="min-h-[36px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+              >
+                {online ? (
+                  <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+                )}
+                <span>{pendingCount > 0 ? `${pendingCount}` : online ? "Sync" : "Offline"}</span>
+              </button>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              title="Consecutive months Core Active ≤ ₹96,810.25"
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-mono font-bold border ${
-                streak.isWithinBudget
-                  ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
-                  : "bg-rose-500/15 border-rose-500/35 text-rose-300"
-              }`}
-            >
-              <Flame className="h-3 w-3 text-amber-400 fill-amber-400/30" />
-              {streak.streakMonths}m
-            </span>
-            <button
-              onClick={() => triggerSync(false)}
-              className="flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-200 active:scale-95 transition"
-            >
-              {online ? (
-                <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
-              ) : (
-                <WifiOff className="h-3.5 w-3.5 text-amber-400" />
-              )}
-              <span>{pendingCount > 0 ? `${pendingCount} pending` : online ? "Sync" : "Offline"}</span>
-            </button>
           </div>
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 px-4 py-5 pb-28 md:px-8 md:py-7 md:pb-10 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-4 py-4 pb-24 md:px-8 md:py-7 md:pb-10">
           {children}
         </main>
       </div>
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-3 inset-x-3 z-30 rounded-2xl bg-[#16161A]/95 backdrop-blur-xl border border-white/[0.09] shadow-2xl shadow-black/80 px-2 py-1.5">
-        <div className="grid grid-cols-4 gap-1">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-2">
+        <div className="h-16 grid grid-cols-4 gap-1 items-center">
           {NAV_ITEMS.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
             return (
-              <Link key={item.href} href={item.href} className="relative flex flex-col items-center py-2 rounded-xl">
+              <Link
+                key={item.href}
+                href={item.href}
+                className="relative flex flex-col items-center justify-center h-12 rounded-xl active:scale-95 transition-transform"
+              >
                 {active && (
                   <motion.div
                     layoutId="mobile-tab-pill"
-                    className="absolute inset-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30"
+                    className="absolute inset-0 rounded-xl bg-emerald-500/15 border border-emerald-500/25"
                     transition={{ type: "spring", stiffness: 420, damping: 32 }}
                   />
                 )}
                 <div className="relative flex items-center justify-center">
-                  <Icon className={`h-5 w-5 ${active ? "text-emerald-400" : "text-zinc-500"}`} />
+                  <Icon className={`h-[22px] w-[22px] ${active ? "text-emerald-400" : "text-zinc-500"}`} />
                   {item.href === "/sync" && pendingCount > 0 && (
-                    <span className="absolute -top-1 -right-2 h-2 w-2 rounded-full bg-amber-400" />
+                    <span className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-amber-400" />
                   )}
                 </div>
-                <span className={`relative mt-1 text-[11px] font-semibold ${active ? "text-emerald-300" : "text-zinc-500"}`}>
+                <span className={`relative mt-1 text-[11px] leading-none font-semibold ${active ? "text-emerald-300" : "text-zinc-500"}`}>
                   {item.shortLabel}
                 </span>
               </Link>

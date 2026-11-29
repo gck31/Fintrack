@@ -107,6 +107,16 @@ export interface NoteVoucherRecord {
   _dirty?: number;
 }
 
+export interface TagColorRecord {
+  id: string;
+  tag_name: string;
+  tag_type: "mode" | "remark" | string;
+  color_hex: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
 export interface SyncMetaRecord {
   key: string;
   value: string;
@@ -120,6 +130,7 @@ class FinTrackDB extends Dexie {
   months_meta!: Table<MonthMetaRecord, string>;
   payment_modes!: Table<PaymentModeRecord, string>;
   notes_and_vouchers!: Table<NoteVoucherRecord, string>;
+  tag_colors!: Table<TagColorRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
 
   constructor() {
@@ -140,6 +151,17 @@ class FinTrackDB extends Dexie {
       months_meta: "id, &month, sort_order, status, updated_at, is_deleted, _dirty",
       payment_modes: "id, row_order, type, updated_at, is_deleted, _dirty",
       notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
+      sync_meta: "key",
+    });
+    this.version(3).stores({
+      expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
+      monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
+      credit_cards: "id, row_order, network, payment_status, updated_at, is_deleted, _dirty",
+      card_payment_logs: "id, card_id, billing_month, paid_at, updated_at, is_deleted, _dirty",
+      months_meta: "id, &month, sort_order, status, updated_at, is_deleted, _dirty",
+      payment_modes: "id, row_order, type, updated_at, is_deleted, _dirty",
+      notes_and_vouchers: "id, row_order, kind, updated_at, is_deleted, _dirty",
+      tag_colors: "id, &tag_name, tag_type, updated_at, is_deleted, _dirty",
       sync_meta: "key",
     });
   }
@@ -362,4 +384,34 @@ export async function savePaymentModeLocal(item: PaymentModeRecord): Promise<voi
 
 export async function saveNoteVoucherLocal(item: NoteVoucherRecord): Promise<void> {
   await db.notes_and_vouchers.put({ ...item, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function saveTagColorLocal(
+  tagName: string,
+  tagType: "mode" | "remark" | string,
+  colorHex: string,
+  existing?: TagColorRecord
+): Promise<TagColorRecord> {
+  const cleanName = tagName.trim();
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "tag";
+  const record: TagColorRecord = existing
+    ? {
+        ...existing,
+        tag_type: tagType,
+        color_hex: colorHex,
+        updated_at: nowUtcIso(),
+        is_deleted: 0,
+        _dirty: 1,
+      }
+    : {
+        id: `tc-${slug}`,
+        tag_name: cleanName,
+        tag_type: tagType,
+        color_hex: colorHex,
+        updated_at: nowUtcIso(),
+        is_deleted: 0,
+        _dirty: 1,
+      };
+  await db.tag_colors.put(record);
+  return record;
 }
