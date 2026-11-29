@@ -172,6 +172,21 @@ export interface GoalRecord {
   _dirty?: number;
 }
 
+export interface WalletHistoryLogRecord {
+  id: string;
+  voucher_id: string;
+  wallet_name: string;
+  previous_balance: number;
+  new_balance: number;
+  delta: number;
+  month_label: string;
+  note: string;
+  changed_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
 export interface SyncMetaRecord {
   key: string;
   value: string;
@@ -189,6 +204,7 @@ class FinTrackDB extends Dexie {
   loan_profiles!: Table<LoanProfileRecord, string>;
   goal_profiles!: Table<GoalProfileRecord, string>;
   goals!: Table<GoalRecord, string>;
+  wallet_history_logs!: Table<WalletHistoryLogRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
 
   constructor() {
@@ -209,6 +225,10 @@ class FinTrackDB extends Dexie {
       loan_profiles: "id, row_order, name, updated_at, is_deleted, _dirty",
       goal_profiles: "id, row_order, name, updated_at, is_deleted, _dirty",
       goals: "id, profile_id, row_order, updated_at, is_deleted, _dirty",
+    };
+    const storesV6 = {
+      ...storesV5,
+      wallet_history_logs: "id, voucher_id, changed_at, updated_at, is_deleted, _dirty",
     };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
@@ -231,6 +251,7 @@ class FinTrackDB extends Dexie {
     this.version(3).stores(storesV3);
     this.version(4).stores(storesV3);
     this.version(5).stores(storesV5);
+    this.version(6).stores(storesV6);
   }
 }
 
@@ -751,4 +772,101 @@ export async function saveGoalLocal(item: GoalRecord): Promise<void> {
 
 export async function deleteGoalLocal(item: GoalRecord): Promise<void> {
   await db.goals.put({ ...item, is_deleted: 1, updated_at: nowUtcIso(), _dirty: 1 });
+}
+
+export async function createWalletVoucherLocal(
+  title: string,
+  initialBalance: number,
+  rowOrder: number,
+  monthLabel: string,
+  note = "Wallet created"
+): Promise<NoteVoucherRecord> {
+  const ts = nowUtcIso();
+  const cleanTitle = title.trim() || "Wallet";
+  const slug = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "wallet";
+  const bal = Math.max(0, round2(initialBalance));
+  const voucher: NoteVoucherRecord = {
+    id: `nv-voucher-${slug}-${Date.now().toString(36)}`,
+    row_order: rowOrder,
+    kind: "voucher",
+    title: cleanTitle,
+    content: `${cleanTitle} Wallet Balance`,
+    total_amount: bal,
+    used_amount: 0,
+    remaining_amount: bal,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  const log: WalletHistoryLogRecord = {
+    id: `whl-${voucher.id}-${Date.now().toString(36)}`,
+    voucher_id: voucher.id,
+    wallet_name: cleanTitle,
+    previous_balance: 0,
+    new_balance: bal,
+    delta: bal,
+    month_label: monthLabel,
+    note,
+    changed_at: ts,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  await db.transaction("rw", [db.notes_and_vouchers, db.wallet_history_logs], async () => {
+    await db.notes_and_vouchers.put(voucher);
+    await db.wallet_history_logs.put(log);
+  });
+  return voucher;
+}
+
+export async function updateWalletBalanceLocal(
+  voucher: NoteVoucherRecord,
+  nextBalance: number,
+  monthLabel: string,
+  note = ""
+): Promise<void> {
+  const ts = nowUtcIso();
+  const prevBal = round2(voucher.remaining_amount);
+  const cleanNew = Math.max(0, round2(nextBalance));
+  const nextTotal = Math.max(voucher.total_amount, cleanNew);
+  const nextUsed = Math.max(0, round2(nextTotal - cleanNew));
+  const delta = round2(cleanNew - prevBal);
+
+  const updatedVoucher: NoteVoucherRecord = {
+    ...voucher,
+    total_amount: nextTotal,
+    used_amount: nextUsed,
+    remaining_amount: cleanNew,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  const log: WalletHistoryLogRecord = {
+    id: `whl-${voucher.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    voucher_id: voucher.id,
+    wallet_name: voucher.title,
+    previous_balance: prevBal,
+    new_balance: cleanNew,
+    delta,
+    month_label: monthLabel,
+    note: note.trim() || (delta >= 0 ? "Balance topped up" : "Wallet spend"),
+    changed_at: ts,
+    updated_at: ts,
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  await db.transaction("rw", [db.notes_and_vouchers, db.wallet_history_logs], async () => {
+    await db.notes_and_vouchers.put(updatedVoucher);
+    await db.wallet_history_logs.put(log);
+  });
+}
+
+export async function deleteWalletVoucherLocal(voucher: NoteVoucherRecord): Promise<void> {
+  const ts = nowUtcIso();
+  await db.notes_and_vouchers.put({
+    ...voucher,
+    is_deleted: 1,
+    updated_at: ts,
+    _dirty: 1,
+  });
 }

@@ -64,7 +64,8 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
               cy="82"
               r="56"
               fill="transparent"
-              stroke="rgba(255,255,255,0.06)"
+              stroke="currentColor"
+              className="text-zinc-500/15"
               strokeWidth="20"
             />
             {segments.map((seg) => {

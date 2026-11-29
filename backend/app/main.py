@@ -31,6 +31,8 @@ from .models import (
     SyncResponse,
     SyncStats,
     TagColorItem,
+    ThemeSettingRequest,
+    WalletHistoryLogItem,
 )
 from .seed import INITIAL_SEED_MONTHS, seed_database
 from .utils import (
@@ -155,6 +157,9 @@ def bootstrap():
         goals = rows_to_dicts(
             conn.execute("SELECT * FROM goals WHERE is_deleted = 0 ORDER BY row_order ASC").fetchall()
         )
+        wallet_history_logs = rows_to_dicts(
+            conn.execute("SELECT * FROM wallet_history_logs WHERE is_deleted = 0 ORDER BY changed_at DESC").fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -170,6 +175,7 @@ def bootstrap():
         "loan_profiles": loan_profiles,
         "goal_profiles": goal_profiles,
         "goals": goals,
+        "wallet_history_logs": wallet_history_logs,
         "summary": summary,
     }
 
@@ -252,6 +258,32 @@ def set_lan_ip_setting(body: LanIpSettingRequest):
     }
 
 
+@app.get("/api/settings/theme")
+def get_theme_setting():
+    with db_session() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'ui_theme'").fetchone()
+        theme = row["value"] if row and row["value"] in ("dark", "light") else "dark"
+    return {"theme": theme}
+
+
+@app.put("/api/settings/theme")
+def set_theme_setting(body: ThemeSettingRequest):
+    cleaned = body.theme.strip().lower()
+    if cleaned not in ("dark", "light"):
+        raise HTTPException(status_code=400, detail="Theme must be 'dark' or 'light'")
+    ts = now_utc_iso()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('ui_theme', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (cleaned, ts),
+        )
+    return {"theme": cleaned}
+
+
 TABLE_CONFIG = {
     "expenses": {
         "cols": ["id", "row_order", "expense", "category", "amount", "mode", "charges", "active", "remarks", "renewal_note", "ended_from_month", "updated_at", "is_deleted"],
@@ -321,6 +353,14 @@ TABLE_CONFIG = {
         ],
         "model": GoalItem,
         "order_by": "row_order ASC",
+    },
+    "wallet_history_logs": {
+        "cols": [
+            "id", "voucher_id", "wallet_name", "previous_balance", "new_balance",
+            "delta", "month_label", "note", "changed_at", "updated_at", "is_deleted",
+        ],
+        "model": WalletHistoryLogItem,
+        "order_by": "changed_at DESC",
     },
 }
 
@@ -393,6 +433,7 @@ def sync_bidirectional(payload: SyncPayload):
             loan_profiles=merge_table(conn, "loan_profiles", payload.loan_profiles, payload.last_synced_at, payload.full_sync, stats),
             goal_profiles=merge_table(conn, "goal_profiles", payload.goal_profiles, payload.last_synced_at, payload.full_sync, stats),
             goals=merge_table(conn, "goals", payload.goals, payload.last_synced_at, payload.full_sync, stats),
+            wallet_history_logs=merge_table(conn, "wallet_history_logs", payload.wallet_history_logs, payload.last_synced_at, payload.full_sync, stats),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 

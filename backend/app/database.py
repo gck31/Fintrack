@@ -207,6 +207,22 @@ CREATE TABLE IF NOT EXISTS goals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_goals_profile ON goals(profile_id);
+
+CREATE TABLE IF NOT EXISTS wallet_history_logs (
+    id TEXT PRIMARY KEY,
+    voucher_id TEXT NOT NULL,
+    wallet_name TEXT NOT NULL,
+    previous_balance REAL NOT NULL DEFAULT 0,
+    new_balance REAL NOT NULL DEFAULT 0,
+    delta REAL NOT NULL DEFAULT 0,
+    month_label TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    changed_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_history_voucher ON wallet_history_logs(voucher_id);
 """
 
 

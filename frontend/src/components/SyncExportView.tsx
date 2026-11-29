@@ -248,12 +248,12 @@ export function SyncExportView() {
     <div className="space-y-6 w-full max-w-full min-w-0">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-            Zero-Cloud LAN Pairing
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Wi-Fi Sync &amp; Backup Export
           </h1>
+          <p className="text-xs text-zinc-400 mt-1">
+            Sync local IndexedDB with laptop SQLite over home Wi-Fi or export CSV backups.
+          </p>
         </div>
         <GuideToggleButton open={guide.open} onClick={guide.toggle} />
       </div>

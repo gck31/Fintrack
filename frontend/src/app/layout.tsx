@@ -45,7 +45,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable} dark`}>
+    <html lang="en" className={`${sans.variable} ${mono.variable} dark`} suppressHydrationWarning>
       <body className="min-h-screen bg-[#0D0D0F] font-sans text-zinc-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
         <AppShell>{children}</AppShell>
       </body>

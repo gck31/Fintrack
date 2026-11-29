@@ -9,8 +9,10 @@ import {
   CreditCard,
   Flame,
   LayoutDashboard,
+  Moon,
   RefreshCw,
   ShieldCheck,
+  Sun,
   Wallet,
   Wifi,
   WifiOff,
@@ -19,6 +21,14 @@ import {
 import { db } from "@/lib/db";
 import { computeBudgetStreak, getSortedMonthLabels, type BudgetStreakInfo } from "@/lib/finance";
 import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
+import {
+  applyThemeToDom,
+  fetchThemeFromServer,
+  getStoredTheme,
+  persistThemeLocal,
+  syncThemeToServer,
+  type FinTrackTheme,
+} from "@/lib/theme";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
@@ -35,6 +45,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<FinTrackTheme>("dark");
   const [streak, setStreak] = useState<BudgetStreakInfo>({
     streakMonths: 0,
     currentMonthSpend: 0,
@@ -76,6 +87,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const localTheme = getStoredTheme();
+    setTheme(localTheme);
+    applyThemeToDom(localTheme);
+    if (typeof window !== "undefined" && !localStorage.getItem("fintrack_theme")) {
+      fetchThemeFromServer().then((srvTheme) => {
+        if (srvTheme) {
+          setTheme(srvTheme);
+          persistThemeLocal(srvTheme);
+        }
+      });
+    }
 
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -105,27 +127,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [refreshMeta, triggerSync]);
 
+  const toggleTheme = () => {
+    const next: FinTrackTheme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    persistThemeLocal(next);
+    syncThemeToServer(next);
+  };
+
   const formattedLastSync = lastSyncedAt
     ? new Date(lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : "Never";
 
   return (
-    <div className="flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
+    <div className="fintrack-shell flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
-        <div className="flex items-center gap-3 px-6 py-6 border-b border-white/[0.06]">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-500/20">
-            <Wallet className="h-5 w-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-lg font-bold tracking-tight text-white">FinTrack</span>
-              <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-400 border border-amber-500/25">
-                Local
-              </span>
+        <div className="flex items-center justify-between gap-2 px-5 py-6 border-b border-white/[0.06]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-500/20">
+              <Wallet className="h-5 w-5 text-white" />
             </div>
-            <p className="text-xs text-zinc-500">Obsidian Finance PWA</p>
+            <div className="min-w-0">
+              <span className="text-lg font-bold tracking-tight text-white block truncate">FinTrack</span>
+              <p className="text-xs text-zinc-500 truncate">Local-First Ledger</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            title={theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
+            aria-label={theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
+            className="cursor-pointer h-9 w-9 shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] flex items-center justify-center text-zinc-300 transition"
+          >
+            {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-zinc-700" />}
+          </button>
         </div>
 
         <nav className="flex-1 space-y-1.5 px-3 py-5">
@@ -233,6 +268,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span className="text-lg font-bold tracking-tight text-white truncate">FinTrack</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
+                className="cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-[#16161A] border border-white/[0.09] text-zinc-200 active:scale-95 transition"
+              >
+                {theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-zinc-700" />}
+              </button>
               <span
                 title="Consecutive months Core Active ≤ ₹96,810.25"
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-mono font-bold border ${

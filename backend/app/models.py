@@ -151,6 +151,20 @@ class GoalItem(BaseModel):
     is_deleted: int = 0
 
 
+class WalletHistoryLogItem(BaseModel):
+    id: str
+    voucher_id: str
+    wallet_name: str
+    previous_balance: float = 0.0
+    new_balance: float = 0.0
+    delta: float = 0.0
+    month_label: str = ""
+    note: str = ""
+    changed_at: str
+    updated_at: str
+    is_deleted: int = 0
+
+
 class SyncPayload(BaseModel):
     client_id: str = "browser"
     last_synced_at: Optional[str] = None
@@ -166,6 +180,7 @@ class SyncPayload(BaseModel):
     loan_profiles: List[LoanProfileItem] = Field(default_factory=list)
     goal_profiles: List[GoalProfileItem] = Field(default_factory=list)
     goals: List[GoalItem] = Field(default_factory=list)
+    wallet_history_logs: List[WalletHistoryLogItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -188,6 +203,7 @@ class SyncChanges(BaseModel):
     loan_profiles: List[LoanProfileItem] = Field(default_factory=list)
     goal_profiles: List[GoalProfileItem] = Field(default_factory=list)
     goals: List[GoalItem] = Field(default_factory=list)
+    wallet_history_logs: List[WalletHistoryLogItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):
@@ -198,4 +214,8 @@ class SyncResponse(BaseModel):
 
 class LanIpSettingRequest(BaseModel):
     lan_ip: str = ""
+
+
+class ThemeSettingRequest(BaseModel):
+    theme: str = "dark"
 

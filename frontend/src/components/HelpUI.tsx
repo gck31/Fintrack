@@ -70,8 +70,8 @@ export function useSectionGuide(storageKey: string) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const saved = localStorage.getItem(fullKey);
-    // Show by default on first visit unless user dismissed it
-    setOpen(saved !== "dismissed");
+    // Collapsed by default until toggled via ? Guide
+    setOpen(saved === "open");
   }, [fullKey]);
 
   const dismiss = () => {

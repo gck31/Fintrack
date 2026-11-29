@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -80,6 +80,7 @@ export function CardsVaultView() {
   const [detailCard, setDetailCard] = useState<CreditCardRecord | null>(null);
   const [refreshingIntel, setRefreshingIntel] = useState(false);
   const [intelToast, setIntelToast] = useState<string | null>(null);
+  const focusedDueIdRef = useRef<string | null>(null);
   const guide = useSectionGuide("cards");
 
   const loadVault = useCallback(async () => {
@@ -89,10 +90,13 @@ export function CardsVaultView() {
     ]);
     setCards(list);
     setPaymentLogs(logs);
-    setDueDrafts(() => {
+    setDueDrafts((prev) => {
       const next: Record<string, string> = {};
       for (const c of list) {
-        next[c.id] = String(c.amount_due);
+        next[c.id] =
+          focusedDueIdRef.current === c.id && prev[c.id] !== undefined
+            ? prev[c.id]
+            : String(c.amount_due);
       }
       return next;
     });
@@ -183,12 +187,12 @@ export function CardsVaultView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-amber-400">
-            CRED-Style Portfolio &amp; Intelligence
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Credit Cards Vault
           </h1>
+          <p className="text-xs text-zinc-400 mt-1">
+            Track credit limits, statement dues, payment logs, and card perks.
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <GuideToggleButton open={guide.open} onClick={guide.toggle} />
@@ -322,7 +326,7 @@ export function CardsVaultView() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               onClick={() => setDetailCard(cards[activeStackIndex])}
-              className={`cursor-pointer rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
+              className={`keep-dark-card cursor-pointer rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
                 cards[activeStackIndex]
               )} shadow-2xl hover:brightness-110 transition`}
             >
@@ -376,7 +380,7 @@ export function CardsVaultView() {
             <motion.div
               key={card.id}
               whileHover={{ y: -2 }}
-              className={`rounded-2xl border p-5 bg-gradient-to-br ${cardGradient(
+              className={`keep-dark-card rounded-2xl border p-5 bg-gradient-to-br ${cardGradient(
                 card
               )} flex flex-col justify-between gap-4`}
             >
@@ -432,10 +436,18 @@ export function CardsVaultView() {
                         step="0.01"
                         min="0"
                         value={draftStr}
+                        onFocus={() => {
+                          focusedDueIdRef.current = card.id;
+                        }}
                         onChange={(e) =>
                           setDueDrafts((prev) => ({ ...prev, [card.id]: e.target.value }))
                         }
-                        onBlur={(e) => commitInlineDue(card, e.target.value)}
+                        onBlur={(e) => {
+                          if (focusedDueIdRef.current === card.id) {
+                            focusedDueIdRef.current = null;
+                          }
+                          commitInlineDue(card, e.target.value);
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
                             e.currentTarget.blur();
@@ -597,7 +609,7 @@ export function CardsVaultView() {
 
               {/* Realistic Metallic Card Art Showcase */}
               <div
-                className={`rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
+                className={`keep-dark-card rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
                   detailCard
                 )} relative overflow-hidden shadow-2xl`}
               >

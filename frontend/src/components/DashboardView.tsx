@@ -741,12 +741,12 @@ export function DashboardView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 min-w-0">
         <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-            Personal Cashflow Ledger
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5 truncate">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white truncate">
             Monthly Expense Command
           </h1>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Track recurring bills, investments, and monthly settlements offline.
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto min-w-0">
           <GuideToggleButton open={guide.open} onClick={guide.toggle} />

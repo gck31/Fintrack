@@ -12,6 +12,7 @@ import {
   type NoteVoucherRecord,
   type PaymentModeRecord,
   type TagColorRecord,
+  type WalletHistoryLogRecord,
 } from "./db";
 
 export interface SyncResult {
@@ -56,6 +57,7 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.loan_profiles.where("_dirty").equals(1).count(),
     db.goal_profiles.where("_dirty").equals(1).count(),
     db.goals.where("_dirty").equals(1).count(),
+    db.wallet_history_logs.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -101,6 +103,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       dirtyLoanProfiles,
       dirtyGoalProfiles,
       dirtyGoals,
+      dirtyWalletLogs,
     ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
@@ -113,6 +116,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       db.loan_profiles.where("_dirty").equals(1).toArray(),
       db.goal_profiles.where("_dirty").equals(1).toArray(),
       db.goals.where("_dirty").equals(1).toArray(),
+      db.wallet_history_logs.where("_dirty").equals(1).toArray(),
     ]);
 
     const res = await fetch(resolveApiUrl("/api/sync"), {
@@ -133,6 +137,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         loan_profiles: stripDirty(dirtyLoanProfiles),
         goal_profiles: stripDirty(dirtyGoalProfiles),
         goals: stripDirty(dirtyGoals),
+        wallet_history_logs: stripDirty(dirtyWalletLogs),
       }),
     });
 
@@ -153,6 +158,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       loan_profiles?: LoanProfileRecord[];
       goal_profiles?: GoalProfileRecord[];
       goals?: GoalRecord[];
+      wallet_history_logs?: WalletHistoryLogRecord[];
     } = data.changes;
 
     await db.transaction(
@@ -169,6 +175,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         db.loan_profiles,
         db.goal_profiles,
         db.goals,
+        db.wallet_history_logs,
         db.sync_meta,
       ],
       async () => {
@@ -193,6 +200,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           cleanDirty(db.loan_profiles, dirtyLoanProfiles),
           cleanDirty(db.goal_profiles, dirtyGoalProfiles),
           cleanDirty(db.goals, dirtyGoals),
+          cleanDirty(db.wallet_history_logs, dirtyWalletLogs),
         ]);
 
         await Promise.all([
@@ -207,6 +215,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           mergeIncomingByTimestamp(db.loan_profiles, changes.loan_profiles || []),
           mergeIncomingByTimestamp(db.goal_profiles, changes.goal_profiles || []),
           mergeIncomingByTimestamp(db.goals, changes.goals || []),
+          mergeIncomingByTimestamp(db.wallet_history_logs, changes.wallet_history_logs || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });

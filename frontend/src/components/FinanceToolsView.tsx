@@ -333,13 +333,13 @@ export function FinanceToolsView() {
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-              Offline Financial Planning
-            </p>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-0.5 flex items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white flex items-center gap-2.5">
               <Calculator className="h-6 w-6 text-emerald-400 shrink-0" />
               <span>Finance Tools</span>
             </h1>
+            <p className="text-xs text-zinc-400 mt-1">
+              Loans, wealth compounding, withdrawals, inflation impact, and goal tracking.
+            </p>
           </div>
 
           <GuideToggleButton open={guide.open} onClick={guide.toggle} />
