@@ -1,11 +1,59 @@
 const MOBILE_SERVER_URL_KEY = "fintrack_mobile_server_url";
 export const DEFAULT_MOBILE_SERVER_URL = "http://192.168.0.105:3000";
 
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return false;
+  if (h === "localhost" || h === "127.0.0.1" || h === "::1" || h.endsWith(".local")) {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  const match172 = h.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (match172) {
+    const second = Number(match172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  const match100 = h.match(/^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (match100) {
+    const second = Number(match100[1]);
+    if (second >= 64 && second <= 127) return true;
+  }
+  return /^[a-z0-9-]+$/i.test(h);
+}
+
+export function isValidLanHostInput(raw: string): boolean {
+  const cleaned = raw.trim();
+  if (!cleaned) return true;
+  if (/[\/\\?#@\s:]/.test(cleaned)) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(cleaned)) {
+    const octets = cleaned.split(".").map(Number);
+    if (octets.some((o) => Number.isNaN(o) || o < 0 || o > 255)) return false;
+    return isPrivateOrLocalHostname(cleaned);
+  }
+  return /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.local)?$/.test(cleaned);
+}
+
 export function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `http://${trimmed}`;
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    if (parsed.username || parsed.password) {
+      return "";
+    }
+    if (parsed.protocol === "http:" && !isPrivateOrLocalHostname(parsed.hostname)) {
+      return "";
+    }
+    return parsed.origin;
+  } catch {
+    return "";
+  }
 }
 
 export function getStoredMobileServerUrl(): string {

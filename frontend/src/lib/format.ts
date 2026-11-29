@@ -72,6 +72,18 @@ export function formatLakhs(amount: number): string {
   return formatINR(amount);
 }
 
+export function formatIndianCompact(amount: number): string {
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  if (abs >= 10000000) {
+    return `${sign}₹${(abs / 10000000).toFixed(2)} Cr`;
+  }
+  if (abs >= 100000) {
+    return `${sign}₹${(abs / 100000).toFixed(2)} L`;
+  }
+  return formatINR(amount);
+}
+
 export function ordinalDay(day: number | null | undefined): string {
   if (!day) return "—";
   const mod100 = day % 100;

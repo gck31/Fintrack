@@ -192,7 +192,12 @@ MONTHLY_RECORD_EXTRA_COLS = [
 ]
 
 
+ALLOWED_MIGRATION_TABLES = {"credit_cards", "expenses", "monthly_records"}
+
+
 def _ensure_columns(conn: sqlite3.Connection, table_name: str, extra_cols: list) -> None:
+    if table_name not in ALLOWED_MIGRATION_TABLES:
+        raise ValueError(f"Unsupported migration table: {table_name}")
     existing_cols = {
         row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
     }

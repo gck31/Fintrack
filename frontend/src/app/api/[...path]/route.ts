@@ -19,6 +19,12 @@ async function proxyRequest(
   context: { params: Promise<{ path: string[] }> }
 ) {
   const { path } = await context.params;
+  if (
+    !path.length ||
+    path.some((seg) => !seg || seg === "." || seg === ".." || seg.includes("\\") || seg.includes("\0"))
+  ) {
+    return NextResponse.json({ detail: "Invalid API path" }, { status: 400 });
+  }
   const targetPath = path.join("/");
   const search = request.nextUrl.search;
   const targetUrl = `${BACKEND_URL}/api/${targetPath}${search}`;

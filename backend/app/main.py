@@ -30,7 +30,13 @@ from .models import (
     TagColorItem,
 )
 from .seed import INITIAL_SEED_MONTHS, seed_database
-from .utils import discover_lan_ip, generate_qr_data_url, now_utc_iso
+from .utils import (
+    discover_lan_ip,
+    generate_qr_data_url,
+    now_utc_iso,
+    sanitize_csv_row,
+    validate_lan_host,
+)
 
 
 @asynccontextmanager
@@ -155,11 +161,26 @@ def bootstrap():
 
 def get_persisted_lan_ip(conn) -> str:
     row = conn.execute("SELECT value FROM app_settings WHERE key = 'lan_ip_override'").fetchone()
-    return row["value"].strip() if row and row["value"] else ""
+    if not row or not row["value"]:
+        return ""
+    try:
+        return validate_lan_host(row["value"])
+    except ValueError:
+        return ""
 
 
 def build_qr_payload(host: Optional[str], port: Optional[int], persisted_override: str) -> dict:
-    effective_host = host if (host and host not in ("localhost", "127.0.0.1", "0.0.0.0", "::1")) else (persisted_override or None)
+    validated_host = ""
+    if host:
+        try:
+            validated_host = validate_lan_host(host)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    effective_host = (
+        validated_host
+        if (validated_host and validated_host not in ("localhost", "127.0.0.1", "::1"))
+        else (persisted_override or None)
+    )
     lan_ip, is_bridge = discover_lan_ip(effective_host)
     frontend_port = port or int(os.environ.get("FRONTEND_PORT", "3000"))
     backend_port = int(os.environ.get("BACKEND_PORT", "8000"))
@@ -181,7 +202,7 @@ def build_qr_payload(host: Optional[str], port: Optional[int], persisted_overrid
 @app.get("/api/sync/qr")
 def sync_qr(
     host: Optional[str] = Query(default=None, description="Optional host IP/domain override"),
-    port: Optional[int] = Query(default=None, description="Frontend port override"),
+    port: Optional[int] = Query(default=None, ge=1, le=65535, description="Frontend port override"),
 ):
     with db_session() as conn:
         persisted_override = get_persisted_lan_ip(conn)
@@ -196,7 +217,10 @@ def get_lan_ip_setting():
 
 @app.put("/api/settings/lan-ip")
 def set_lan_ip_setting(body: LanIpSettingRequest):
-    cleaned = body.lan_ip.strip()
+    try:
+        cleaned = validate_lan_host(body.lan_ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     ts = now_utc_iso()
     with db_session() as conn:
         conn.execute(
@@ -264,6 +288,8 @@ TABLE_CONFIG = {
 
 
 def merge_table(conn, table_name: str, incoming_items: list, last_synced_at: Optional[str], full_sync: bool, stats: SyncStats) -> list:
+    if table_name not in TABLE_CONFIG:
+        raise ValueError(f"Unsupported table: {table_name}")
     cfg = TABLE_CONFIG[table_name]
     cols = cfg["cols"]
     placeholders = ", ".join(["?"] * len(cols))
@@ -654,10 +680,10 @@ def export_csv(dataset: str = Query(default="expenses", pattern="^(expenses|card
                     "Done" if mr_lookup.get((e["id"], m)) == "Done" else ""
                     for m in dynamic_months
                 ]
-                writer.writerow([
+                writer.writerow(sanitize_csv_row([
                     e["expense"], e["category"], e["amount"], e["mode"],
                     e["charges"], e["active"], e["remarks"], e["renewal_note"], *month_vals,
-                ])
+                ]))
 
         if dataset in ("cards", "all"):
             if dataset == "all":
@@ -668,11 +694,11 @@ def export_csv(dataset: str = Query(default="expenses", pattern="^(expenses|card
             )
             writer.writerow(["Card", "Type", "Network", "Limit", "Status", "Statement Gen", "Bill Due", "Amount Due", "Payment Status", "Payment Date"])
             for c in cards:
-                writer.writerow([
+                writer.writerow(sanitize_csv_row([
                     c["card"], c["type"], c["network"], c["card_limit"], c["status"],
                     c["statement_gen"] or "", c["bill_due"] or "", c["amount_due"],
                     "TRUE" if c["payment_status"] else "FALSE", c["payment_date"],
-                ])
+                ]))
 
         if dataset in ("modes", "all"):
             if dataset == "all":
@@ -683,10 +709,10 @@ def export_csv(dataset: str = Query(default="expenses", pattern="^(expenses|card
             )
             writer.writerow(["Name", "Type", "Monthly Limit", "Amount Used", "Remaining Balance", "Count", "Notes"])
             for m in modes:
-                writer.writerow([
+                writer.writerow(sanitize_csv_row([
                     m["name"], m["type"], m["monthly_limit"], m["amount_used"],
                     m["remaining_balance"], m["tx_count"], m["notes"],
-                ])
+                ]))
 
         if dataset in ("notes", "all"):
             if dataset == "all":
@@ -697,10 +723,10 @@ def export_csv(dataset: str = Query(default="expenses", pattern="^(expenses|card
             )
             writer.writerow(["Kind", "Title", "Content", "Total Amount", "Used Amount", "Remaining Amount"])
             for nv in nvs:
-                writer.writerow([
+                writer.writerow(sanitize_csv_row([
                     nv["kind"], nv["title"], nv["content"],
                     nv["total_amount"], nv["used_amount"], nv["remaining_amount"],
-                ])
+                ]))
 
     filename = f"fintrack_{dataset}_backup.csv"
     return Response(

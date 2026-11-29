@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import {
+  Calculator,
   CreditCard,
   Flame,
   LayoutDashboard,
@@ -23,6 +24,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
   { href: "/cards", label: "Cards Vault", shortLabel: "Cards", icon: CreditCard },
   { href: "/modes", label: "Rewards & Vouchers", shortLabel: "Rewards", icon: Zap },
+  { href: "/tools", label: "Finance Tools", shortLabel: "Tools", icon: Calculator },
   { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw },
 ];
 
@@ -264,8 +266,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-2">
-        <div className="h-16 grid grid-cols-4 gap-1 items-center">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-1.5">
+        <div className="h-16 grid grid-cols-5 gap-1 items-center">
           {NAV_ITEMS.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
@@ -273,7 +275,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className="relative flex flex-col items-center justify-center h-12 rounded-xl active:scale-95 transition-transform"
+                className="relative flex flex-col items-center justify-center h-12 min-w-0 rounded-xl active:scale-95 transition-transform"
               >
                 {active && (
                   <motion.div
@@ -283,12 +285,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   />
                 )}
                 <div className="relative flex items-center justify-center">
-                  <Icon className={`h-[22px] w-[22px] ${active ? "text-emerald-400" : "text-zinc-500"}`} />
+                  <Icon className={`h-5 w-5 ${active ? "text-emerald-400" : "text-zinc-500"}`} />
                   {item.href === "/sync" && pendingCount > 0 && (
                     <span className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-amber-400" />
                   )}
                 </div>
-                <span className={`relative mt-1 text-[11px] leading-none font-semibold ${active ? "text-emerald-300" : "text-zinc-500"}`}>
+                <span className={`relative mt-1 text-[10px] sm:text-[11px] leading-none font-semibold truncate max-w-full px-0.5 ${active ? "text-emerald-300" : "text-zinc-500"}`}>
                   {item.shortLabel}
                 </span>
               </Link>

@@ -1,10 +1,11 @@
 import base64
 import io
+import ipaddress
 import os
 import re
 import socket
 from datetime import datetime, timezone
-from typing import Tuple
+from typing import Any, List, Sequence, Tuple
 
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -62,20 +63,73 @@ def parse_int_or_none(value: str):
         return None
 
 
+_LOCAL_HOST_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.local)?$")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection in exported CSV text cells."""
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    text = str(value)
+    if text.startswith(_CSV_FORMULA_PREFIXES) or text.lstrip(" ").startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
+
+
+def sanitize_csv_row(row: Sequence[Any]) -> List[Any]:
+    return [sanitize_csv_cell(cell) for cell in row]
+
+
+def validate_lan_host(raw: str | None) -> str:
+    """
+    Validate a LAN IP or local hostname override.
+    Allows empty string (clears override), private/loopback/link-local/CGNAT IPs,
+    localhost, or single-label/.local LAN hostnames. Rejects URLs, public IPs, and unsafe chars.
+    """
+    if raw is None:
+        return ""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > 253 or any(ch in cleaned for ch in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
+        raise ValueError("Invalid LAN host override")
+
+    try:
+        ip = ipaddress.ip_address(cleaned)
+    except ValueError:
+        if _LOCAL_HOST_RE.fullmatch(cleaned):
+            return cleaned
+        raise ValueError("LAN override must be a private IPv4/IPv6 address or .local hostname")
+
+    if ip.is_unspecified or ip.is_multicast or ip.is_global:
+        raise ValueError("LAN override must be a private or loopback IP address")
+    return str(ip)
+
+
 def discover_lan_ip(override_host: str | None = None) -> Tuple[str, bool]:
     """
     Returns (ip_or_host, is_docker_bridge_guess).
     Priority:
-      1. Explicit override_host from request (if not localhost/127.0.0.1)
+      1. Explicit override_host from request (if valid and not localhost/127.0.0.1)
       2. HOST_LAN_IP environment variable
       3. Outbound UDP socket trick + hostname resolution preferring 192.168.* / 10.*
     """
-    if override_host and override_host not in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
-        return override_host, False
+    if override_host:
+        validated_override = validate_lan_host(override_host)
+        if validated_override and validated_override not in ("localhost", "127.0.0.1", "::1"):
+            return validated_override, False
 
     env_ip = os.environ.get("HOST_LAN_IP", "").strip()
     if env_ip:
-        return env_ip, False
+        try:
+            validated_env = validate_lan_host(env_ip)
+            if validated_env:
+                return validated_env, False
+        except ValueError:
+            pass
 
     candidates: list[str] = []
     try:

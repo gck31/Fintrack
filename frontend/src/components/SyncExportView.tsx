@@ -19,6 +19,8 @@ import { db } from "@/lib/db";
 import {
   getEffectiveMobileServerUrl,
   getStoredMobileServerUrl,
+  isValidLanHostInput,
+  normalizeServerUrl,
   resolveApiUrl,
   setStoredMobileServerUrl,
 } from "@/lib/api";
@@ -54,7 +56,9 @@ interface QrPayload {
 export function SyncExportView() {
   const [qrData, setQrData] = useState<QrPayload | null>(null);
   const [hostOverride, setHostOverride] = useState("");
+  const [hostError, setHostError] = useState<string | null>(null);
   const [mobileServerUrl, setMobileServerUrl] = useState("");
+  const [serverUrlError, setServerUrlError] = useState<string | null>(null);
   const [serverSavedToast, setServerSavedToast] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -160,7 +164,13 @@ export function SyncExportView() {
 
   const handleSaveMobileServerUrl = (e: React.FormEvent) => {
     e.preventDefault();
-    const saved = setStoredMobileServerUrl(mobileServerUrl);
+    const trimmed = mobileServerUrl.trim();
+    if (trimmed && !normalizeServerUrl(trimmed)) {
+      setServerUrlError("Enter a valid LAN HTTP URL (e.g. http://192.168.0.105:3000) or HTTPS URL.");
+      return;
+    }
+    setServerUrlError(null);
+    const saved = setStoredMobileServerUrl(trimmed);
     setMobileServerUrl(saved || getEffectiveMobileServerUrl());
     setServerSavedToast(true);
     setTimeout(() => setServerSavedToast(false), 2500);
@@ -168,7 +178,13 @@ export function SyncExportView() {
   };
 
   const handleOpenMobileServerUrl = () => {
-    const target = setStoredMobileServerUrl(mobileServerUrl) || getEffectiveMobileServerUrl();
+    const trimmed = mobileServerUrl.trim();
+    if (trimmed && !normalizeServerUrl(trimmed)) {
+      setServerUrlError("Enter a valid LAN HTTP URL or HTTPS URL before opening.");
+      return;
+    }
+    setServerUrlError(null);
+    const target = setStoredMobileServerUrl(trimmed) || getEffectiveMobileServerUrl();
     if (typeof window !== "undefined" && target) {
       window.location.href = target;
     }
@@ -177,6 +193,11 @@ export function SyncExportView() {
   const handleApplyHost = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = hostOverride.trim();
+    if (!isValidLanHostInput(cleaned)) {
+      setHostError("Enter a private IPv4 (e.g. 192.168.1.42) or .local hostname.");
+      return;
+    }
+    setHostError(null);
     if (typeof window !== "undefined") {
       if (cleaned) localStorage.setItem("fintrack_lan_host", cleaned);
       else localStorage.removeItem("fintrack_lan_host");
@@ -193,6 +214,10 @@ export function SyncExportView() {
           setQrData(data.qr);
           return;
         }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setHostError(errData.detail || "Invalid LAN host override.");
+        return;
       }
     } catch {
       // Offline fallback to local fetch
@@ -306,7 +331,10 @@ export function SyncExportView() {
               <form onSubmit={handleApplyHost} className="flex gap-2 pt-1 min-w-0">
                 <input
                   value={hostOverride}
-                  onChange={(e) => setHostOverride(e.target.value)}
+                  onChange={(e) => {
+                    setHostOverride(e.target.value);
+                    if (hostError) setHostError(null);
+                  }}
                   placeholder="Override LAN IP (e.g. 192.168.1.42)"
                   className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
                 />
@@ -317,6 +345,9 @@ export function SyncExportView() {
                   Update QR
                 </button>
               </form>
+              {hostError && (
+                <p className="text-[11px] text-rose-400 text-left">{hostError}</p>
+              )}
             </div>
           )}
 
@@ -341,7 +372,10 @@ export function SyncExportView() {
               <input
                 type="url"
                 value={mobileServerUrl}
-                onChange={(e) => setMobileServerUrl(e.target.value)}
+                onChange={(e) => {
+                  setMobileServerUrl(e.target.value);
+                  if (serverUrlError) setServerUrlError(null);
+                }}
                 placeholder="http://192.168.0.105:3000"
                 className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
               />
@@ -363,6 +397,9 @@ export function SyncExportView() {
                 </button>
               </div>
             </form>
+            {serverUrlError && (
+              <p className="text-[11px] text-rose-400">{serverUrlError}</p>
+            )}
           </div>
         </div>
 
