@@ -16,6 +16,7 @@ services:
       - FRONTEND_PORT=3000
       - BACKEND_PORT=8000
       - HOST_LAN_IP=${HOST_LAN_IP:-}
+      - FINTRACK_SYNC_TOKEN=${FINTRACK_SYNC_TOKEN:-}
       - FINTRACK_LATEST_APK_VERSION=1.1.0
     restart: unless-stopped
     healthcheck:

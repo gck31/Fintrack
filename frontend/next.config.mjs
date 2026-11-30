@@ -1,6 +1,8 @@
+const isCapacitorBuild = process.env.CAPACITOR_BUILD === "1";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: "standalone",
+  output: isCapacitorBuild ? "export" : "standalone",
   images: {
     unoptimized: true,
   },

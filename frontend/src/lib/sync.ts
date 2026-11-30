@@ -1,4 +1,4 @@
-import { resolveApiUrl } from "./api";
+import { getSyncHeaders, resolveApiUrl } from "./api";
 import {
   db,
   type CardPaymentLogRecord,
@@ -121,7 +121,7 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 
     const res = await fetch(resolveApiUrl("/api/sync"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getSyncHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         client_id: clientId,
         last_synced_at: lastSyncedAt,

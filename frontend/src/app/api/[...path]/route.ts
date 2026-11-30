@@ -5,7 +5,7 @@ const BACKEND_URL = process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
 function applyCorsHeaders(headers: Headers) {
   headers.set("Access-Control-Allow-Origin", "*");
   headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-FinTrack-Sync-Key");
 }
 
 export async function OPTIONS() {
@@ -33,6 +33,10 @@ async function proxyRequest(
   const contentType = request.headers.get("content-type");
   if (contentType) {
     headers.set("content-type", contentType);
+  }
+  const syncKey = request.headers.get("x-fintrack-sync-key");
+  if (syncKey) {
+    headers.set("x-fintrack-sync-key", syncKey);
   }
 
   const init: RequestInit = {

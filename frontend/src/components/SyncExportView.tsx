@@ -8,6 +8,9 @@ import {
   Database,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   Laptop,
   QrCode,
   RefreshCw,
@@ -19,10 +22,12 @@ import { db } from "@/lib/db";
 import {
   getEffectiveMobileServerUrl,
   getStoredMobileServerUrl,
+  getStoredSyncKey,
   isValidLanHostInput,
   normalizeServerUrl,
   resolveApiUrl,
   setStoredMobileServerUrl,
+  setStoredSyncKey,
 } from "@/lib/api";
 import {
   getLastSyncedAt,
@@ -60,6 +65,9 @@ export function SyncExportView() {
   const [mobileServerUrl, setMobileServerUrl] = useState("");
   const [serverUrlError, setServerUrlError] = useState<string | null>(null);
   const [serverSavedToast, setServerSavedToast] = useState(false);
+  const [syncAccessKey, setSyncAccessKey] = useState("");
+  const [showSyncKey, setShowSyncKey] = useState(false);
+  const [syncKeySavedToast, setSyncKeySavedToast] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastResult, setLastResult] = useState<SyncResult | null>(null);
@@ -149,6 +157,7 @@ export function SyncExportView() {
       typeof window !== "undefined" ? localStorage.getItem("fintrack_lan_host") || "" : "";
     setHostOverride(savedHost);
     setMobileServerUrl(getEffectiveMobileServerUrl(savedHost || undefined));
+    setSyncAccessKey(getStoredSyncKey());
     fetchQr(savedHost);
     fetchAppVersion();
     loadMeta();
@@ -166,7 +175,7 @@ export function SyncExportView() {
     e.preventDefault();
     const trimmed = mobileServerUrl.trim();
     if (trimmed && !normalizeServerUrl(trimmed)) {
-      setServerUrlError("Enter a valid LAN HTTP URL (e.g. http://192.168.0.105:3000) or HTTPS URL.");
+      setServerUrlError("Enter a valid LAN HTTP URL (e.g. http://192.168.0.105:8000) or HTTPS URL.");
       return;
     }
     setServerUrlError(null);
@@ -175,6 +184,15 @@ export function SyncExportView() {
     setServerSavedToast(true);
     setTimeout(() => setServerSavedToast(false), 2500);
     fetchQr(hostOverride || undefined);
+    fetchAppVersion();
+  };
+
+  const handleSaveSyncKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const saved = setStoredSyncKey(syncAccessKey);
+    setSyncAccessKey(saved);
+    setSyncKeySavedToast(true);
+    setTimeout(() => setSyncKeySavedToast(false), 2500);
   };
 
   const handleOpenMobileServerUrl = () => {
@@ -376,7 +394,7 @@ export function SyncExportView() {
                   setMobileServerUrl(e.target.value);
                   if (serverUrlError) setServerUrlError(null);
                 }}
-                placeholder="http://192.168.0.105:3000"
+                placeholder="http://192.168.0.105:8000"
                 className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
               />
               <div className="flex gap-2 shrink-0">
@@ -400,6 +418,46 @@ export function SyncExportView() {
             {serverUrlError && (
               <p className="text-[11px] text-rose-400">{serverUrlError}</p>
             )}
+          </div>
+
+          {/* Optional Sync Access Key (X-FinTrack-Sync-Key) */}
+          <div className="w-full pt-3 border-t border-white/[0.07] text-left space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <KeyRound className="h-3.5 w-3.5 text-emerald-400" />
+                Sync Access Key
+                <HelpTip text="Optional passcode sent as X-FinTrack-Sync-Key on /api/sync and /api/bootstrap when FINTRACK_SYNC_TOKEN is configured on the backend." />
+              </span>
+              {syncKeySavedToast && (
+                <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
+              )}
+            </div>
+            <form onSubmit={handleSaveSyncKey} className="flex flex-col sm:flex-row gap-2 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type={showSyncKey ? "text" : "password"}
+                  value={syncAccessKey}
+                  onChange={(e) => setSyncAccessKey(e.target.value)}
+                  placeholder="Optional (leave blank if disabled)"
+                  aria-label="Sync Access Key"
+                  className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-9 py-2 text-xs text-white font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSyncKey((v) => !v)}
+                  aria-label={showSyncKey ? "Hide sync access key" : "Show sync access key"}
+                  className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white"
+                >
+                  {showSyncKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+              <button
+                type="submit"
+                className="shrink-0 min-h-[38px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3.5 py-2 text-xs font-semibold text-zinc-200"
+              >
+                Save Key
+              </button>
+            </form>
           </div>
         </div>
 

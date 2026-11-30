@@ -157,17 +157,17 @@ npm run dev
 
 ## Mobile APK Build & Wi-Fi OTA Update Workflow
 
-FinTrack includes a Capacitor 8 Android wrapper (`frontend/android/`) that loads your local FinTrack server and supports **one-tap Wi-Fi OTA APK updates** from `/sync`.
+FinTrack includes an **offline-bundled Capacitor 8 Android APK** (`frontend/android/`) that loads its static UI directly from `assets/public` (no laptop server required to boot) and syncs directly with the FastAPI backend (`:8000`) over Wi-Fi, with **one-tap Wi-Fi OTA APK updates** from `/sync`.
 
-### 1. Configure Server & Build the Debug APK
-1. Set your laptop's LAN URL (or pass `CAPACITOR_SERVER_URL` at sync time) in `frontend/capacitor.config.ts`.
-2. Note on Android cleartext security: `frontend/android/app/src/main/res/xml/network_security_config.xml` blocks cleartext HTTP globally (`base-config cleartextTrafficPermitted="false"`) and permits HTTP only for local/private hosts. Because Android evaluates `<domain>` entries as exact hostnames/IPs rather than CIDR masks, add your laptop's LAN IPv4 to `network_security_config.xml` (or use Caddy HTTPS on `:3443`) if your IP differs from `192.168.0.105`.
-3. Sync Capacitor and compile the APK:
+### 1. Build the Static Bundle & Compile the Debug APK
+1. Note on Android cleartext security: `frontend/android/app/src/main/res/xml/network_security_config.xml` blocks cleartext HTTP globally (`base-config cleartextTrafficPermitted="false"`) and permits HTTP only for local/private hosts. Because Android evaluates `<domain>` entries as exact hostnames/IPs rather than CIDR masks, add your laptop's LAN IPv4 to `network_security_config.xml` (or use Caddy HTTPS on `:3443`) if your IP differs from `192.168.0.105`.
+2. Build the Next.js static export (`CAPACITOR_BUILD=1`), sync Capacitor (`webDir: "out"`), and compile the APK:
 
    **Windows (PowerShell):**
    ```powershell
    cd frontend
-   $env:CAPACITOR_SERVER_URL = "http://192.168.1.42:3000"
+   $env:CAPACITOR_BUILD = "1"
+   npm run build
    npx cap sync android
    cd android
    .\gradlew.bat assembleDebug
@@ -176,7 +176,8 @@ FinTrack includes a Capacitor 8 Android wrapper (`frontend/android/`) that loads
    **macOS / Linux:**
    ```bash
    cd frontend
-   CAPACITOR_SERVER_URL="http://192.168.1.42:3000" npx cap sync android
+   CAPACITOR_BUILD=1 npm run build
+   npx cap sync android
    cd android
    ./gradlew assembleDebug
    ```
@@ -192,9 +193,9 @@ To release an update over Wi-Fi:
    - `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`)
    - `docker-compose.yml` (`FINTRACK_LATEST_APK_VERSION`)
    - `frontend/android/app/build.gradle` (`versionCode` and `versionName`)
-2. Rebuild the APK (`assembleDebug`) and restart Docker (`docker compose up --build -d`).
+2. Rebuild the static export, run `npx cap sync android`, run `assembleDebug`, and restart Docker (`docker compose up --build -d`).
 3. On your Android device, open **Sync & Export (`/sync`)** and tap **Update App APK**. `MainActivity.java` intercepts `/api/app/apk`, downloads it via Android `DownloadManager`, and launches the package installer via `FileProvider`.
-4. If your laptop's LAN IP changes later, update **Mobile Server URL** right inside `/sync` without rebuilding the APK.
+4. If your laptop's LAN IP changes later, update **Mobile Server URL** (`http://<LAN_IP>:8000`) right inside `/sync` without rebuilding the APK.
 
 ---
 

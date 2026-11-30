@@ -2,13 +2,14 @@ import csv
 import io
 import os
 import re
+import secrets
 import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 
@@ -116,12 +117,23 @@ def build_summary(conn) -> dict:
     }
 
 
+def require_sync_token(
+    x_fintrack_sync_key: Optional[str] = Header(default=None, alias="X-FinTrack-Sync-Key"),
+) -> None:
+    expected = os.environ.get("FINTRACK_SYNC_TOKEN", "").strip()
+    if not expected:
+        return
+    provided = (x_fintrack_sync_key or "").strip()
+    if not secrets.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-FinTrack-Sync-Key")
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "server_time": now_utc_iso()}
 
 
-@app.get("/api/bootstrap")
+@app.get("/api/bootstrap", dependencies=[Depends(require_sync_token)])
 def bootstrap():
     with db_session() as conn:
         expenses = rows_to_dicts(
@@ -417,7 +429,7 @@ def merge_table(conn, table_name: str, incoming_items: list, last_synced_at: Opt
     return [cfg["model"](**r) for r in server_rows]
 
 
-@app.post("/api/sync", response_model=SyncResponse)
+@app.post("/api/sync", response_model=SyncResponse, dependencies=[Depends(require_sync_token)])
 def sync_bidirectional(payload: SyncPayload):
     stats = SyncStats()
     with db_session() as conn:

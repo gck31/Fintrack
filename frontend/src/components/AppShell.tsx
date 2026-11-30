@@ -18,6 +18,7 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
+import { isNativeCapacitorApp } from "@/lib/api";
 import { db } from "@/lib/db";
 import { computeBudgetStreak, getSortedMonthLabels, type BudgetStreakInfo } from "@/lib/finance";
 import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
@@ -99,7 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       });
     }
 
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+    if (typeof window !== "undefined" && "serviceWorker" in navigator && !isNativeCapacitorApp()) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 

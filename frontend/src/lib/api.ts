@@ -1,5 +1,18 @@
 const MOBILE_SERVER_URL_KEY = "fintrack_mobile_server_url";
-export const DEFAULT_MOBILE_SERVER_URL = "http://192.168.0.105:3000";
+const SYNC_ACCESS_KEY_STORAGE = "fintrack_sync_access_key";
+export const DEFAULT_MOBILE_SERVER_URL = "http://192.168.0.105:8000";
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+}
+
+export function isNativeCapacitorApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const cap = (window as Window & { Capacitor?: CapacitorGlobal }).Capacitor;
+  if (cap?.isNativePlatform?.()) return true;
+  const { protocol, hostname, port } = window.location;
+  return protocol === "http:" && hostname === "localhost" && !port;
+}
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -65,7 +78,7 @@ export function getStoredMobileServerUrl(): string {
 export function getEffectiveMobileServerUrl(fallbackLanIp?: string): string {
   const saved = getStoredMobileServerUrl();
   if (saved) return saved;
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && !isNativeCapacitorApp()) {
     const { protocol, hostname, port } = window.location;
     if (
       hostname &&
@@ -77,7 +90,7 @@ export function getEffectiveMobileServerUrl(fallbackLanIp?: string): string {
     }
   }
   if (fallbackLanIp && fallbackLanIp !== "127.0.0.1") {
-    return `http://${fallbackLanIp}:3000`;
+    return `http://${fallbackLanIp}:8000`;
   }
   return DEFAULT_MOBILE_SERVER_URL;
 }
@@ -98,9 +111,36 @@ export function setStoredMobileServerUrl(rawUrl: string): string {
 export function resolveApiUrl(path: string): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   const override = getStoredMobileServerUrl();
-  if (!override) return cleanPath;
-  if (typeof window !== "undefined" && window.location.origin === override) {
-    return cleanPath;
+  if (override) {
+    if (typeof window !== "undefined" && window.location.origin === override) {
+      return cleanPath;
+    }
+    return `${override}${cleanPath}`;
   }
-  return `${override}${cleanPath}`;
+  if (isNativeCapacitorApp()) {
+    return `${DEFAULT_MOBILE_SERVER_URL}${cleanPath}`;
+  }
+  return cleanPath;
+}
+
+export function getStoredSyncKey(): string {
+  if (typeof window === "undefined") return "";
+  return (localStorage.getItem(SYNC_ACCESS_KEY_STORAGE) || "").trim();
+}
+
+export function setStoredSyncKey(rawKey: string): string {
+  const cleaned = rawKey.trim();
+  if (typeof window !== "undefined") {
+    if (cleaned) {
+      localStorage.setItem(SYNC_ACCESS_KEY_STORAGE, cleaned);
+    } else {
+      localStorage.removeItem(SYNC_ACCESS_KEY_STORAGE);
+    }
+  }
+  return cleaned;
+}
+
+export function getSyncHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const key = getStoredSyncKey();
+  return key ? { ...extra, "X-FinTrack-Sync-Key": key } : { ...extra };
 }
