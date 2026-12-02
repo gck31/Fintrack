@@ -75,9 +75,15 @@ export function getStoredMobileServerUrl(): string {
   return saved ? normalizeServerUrl(saved) : "";
 }
 
-export function getEffectiveMobileServerUrl(fallbackLanIp?: string): string {
+export function getEffectiveMobileServerUrl(
+  fallbackLanIp?: string,
+  fallbackBackendPort = 8000
+): string {
   const saved = getStoredMobileServerUrl();
   if (saved) return saved;
+  if (fallbackLanIp && fallbackLanIp !== "127.0.0.1") {
+    return `http://${fallbackLanIp}:${fallbackBackendPort}`;
+  }
   if (typeof window !== "undefined" && !isNativeCapacitorApp()) {
     const { protocol, hostname, port } = window.location;
     if (
@@ -88,9 +94,6 @@ export function getEffectiveMobileServerUrl(fallbackLanIp?: string): string {
     ) {
       return `${protocol}//${hostname}${port ? `:${port}` : ""}`;
     }
-  }
-  if (fallbackLanIp && fallbackLanIp !== "127.0.0.1") {
-    return `http://${fallbackLanIp}:8000`;
   }
   return DEFAULT_MOBILE_SERVER_URL;
 }

@@ -9,3 +9,4 @@ __pycache__/
 z.rough
 .venv
 .vscode
+*.tsbuildinfo

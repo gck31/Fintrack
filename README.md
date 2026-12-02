@@ -128,11 +128,25 @@ docker compose up --build -d
 - Web UI / PWA: `http://localhost:3000` (or `http://<HOST_LAN_IP>:3000` from your phone)
 - FastAPI Health: `http://localhost:8000/api/health`
 
-**Optional HTTPS Profile (Caddy on `:3443`):**
+**Optional HTTPS Profile (Caddy on `:3443` or `${HTTPS_PORT}`):**
 ```bash
 docker compose --profile https up --build -d
 ```
 - HTTPS UI: `https://<HOST_LAN_IP>:3443` (uses Caddy `tls internal`)
+
+**Custom Host Ports (`.env` or inline):**
+
+To run FinTrack on custom host ports (internal container ports stay `3000`/`8000`/`3443`, so Docker networking and `/api` proxying work automatically):
+- Via `.env`: set `FRONTEND_PORT=3100`, `BACKEND_PORT=8100` (and optionally `HTTPS_PORT=3443`), then run `docker compose up --build -d`.
+- **Windows (PowerShell):**
+  ```powershell
+  $env:FRONTEND_PORT="3100"; $env:BACKEND_PORT="8100"; docker compose up --build -d
+  ```
+- **macOS / Linux (bash/zsh):**
+  ```bash
+  FRONTEND_PORT=3100 BACKEND_PORT=8100 docker compose up --build -d
+  ```
+- On Android, point **Mobile Server URL** in `/sync` to `http://<LAN_IP>:<BACKEND_PORT>` (or tap **Use Detected LAN URL**) to sync with the custom backend port with zero APK rebuild required.
 
 ### 3. Local Development (Without Docker)
 
@@ -195,7 +209,7 @@ To release an update over Wi-Fi:
    - `frontend/android/app/build.gradle` (`versionCode` and `versionName`)
 2. Rebuild the static export, run `npx cap sync android`, run `assembleDebug`, and restart Docker (`docker compose up --build -d`).
 3. On your Android device, open **Sync & Export (`/sync`)** and tap **Update App APK**. `MainActivity.java` intercepts `/api/app/apk`, downloads it via Android `DownloadManager`, and launches the package installer via `FileProvider`.
-4. If your laptop's LAN IP changes later, update **Mobile Server URL** (`http://<LAN_IP>:8000`) right inside `/sync` without rebuilding the APK.
+4. If your laptop's LAN IP or backend port changes later, update **Mobile Server URL** (`http://<LAN_IP>:<BACKEND_PORT>`) right inside `/sync` (or tap **Use Detected LAN URL**) with zero APK rebuild required.
 
 ---
 

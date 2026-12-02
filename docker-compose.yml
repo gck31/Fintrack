@@ -5,7 +5,7 @@ services:
       dockerfile: backend/Dockerfile
     container_name: fintrack-backend
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     volumes:
       - ./data:/app/data
       - ./seed-data:/app/seed-data:ro
@@ -13,8 +13,8 @@ services:
     environment:
       - FINTRACK_DB_PATH=/app/data/finance.db
       - SEED_DIR=/app/seed-data
-      - FRONTEND_PORT=3000
-      - BACKEND_PORT=8000
+      - FRONTEND_PORT=${FRONTEND_PORT:-3000}
+      - BACKEND_PORT=${BACKEND_PORT:-8000}
       - HOST_LAN_IP=${HOST_LAN_IP:-}
       - FINTRACK_SYNC_TOKEN=${FINTRACK_SYNC_TOKEN:-}
       - FINTRACK_LATEST_APK_VERSION=1.1.0
@@ -31,7 +31,7 @@ services:
       dockerfile: frontend/Dockerfile
     container_name: fintrack-frontend
     ports:
-      - "3000:3000"
+      - "${FRONTEND_PORT:-3000}:3000"
     environment:
       - BACKEND_INTERNAL_URL=http://backend:8000
       - NEXT_PUBLIC_API_BASE=/api
@@ -45,7 +45,7 @@ services:
     container_name: fintrack-caddy
     profiles: ["https"]
     ports:
-      - "3443:3443"
+      - "${HTTPS_PORT:-3443}:3443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

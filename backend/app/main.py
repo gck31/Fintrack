@@ -128,9 +128,26 @@ def require_sync_token(
         raise HTTPException(status_code=401, detail="Invalid or missing X-FinTrack-Sync-Key")
 
 
+def get_configured_port(env_name: str, default: int) -> int:
+    """Parse a TCP port from environment variables, falling back safely if unset or invalid."""
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+        return parsed if 1 <= parsed <= 65535 else default
+    except ValueError:
+        return default
+
+
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "server_time": now_utc_iso()}
+    return {
+        "status": "ok",
+        "server_time": now_utc_iso(),
+        "frontend_port": get_configured_port("FRONTEND_PORT", 3000),
+        "backend_port": get_configured_port("BACKEND_PORT", 8000),
+    }
 
 
 @app.get("/api/bootstrap", dependencies=[Depends(require_sync_token)])
@@ -215,8 +232,8 @@ def build_qr_payload(host: Optional[str], port: Optional[int], persisted_overrid
         else (persisted_override or None)
     )
     lan_ip, is_bridge = discover_lan_ip(effective_host)
-    frontend_port = port or int(os.environ.get("FRONTEND_PORT", "3000"))
-    backend_port = int(os.environ.get("BACKEND_PORT", "8000"))
+    frontend_port = port or get_configured_port("FRONTEND_PORT", 3000)
+    backend_port = get_configured_port("BACKEND_PORT", 8000)
     pair_url = f"http://{lan_ip}:{frontend_port}"
     api_url = f"http://{lan_ip}:{backend_port}"
     qr_data_url = generate_qr_data_url(pair_url)

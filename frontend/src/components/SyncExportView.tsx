@@ -58,6 +58,14 @@ interface QrPayload {
   persisted_override?: string;
 }
 
+function getDetectedApiUrl(payload: QrPayload | null): string {
+  if (!payload) return "";
+  return (
+    payload.api_url ||
+    (payload.lan_ip ? `http://${payload.lan_ip}:${payload.backend_port || 8000}` : "")
+  );
+}
+
 export function SyncExportView() {
   const [qrData, setQrData] = useState<QrPayload | null>(null);
   const [hostOverride, setHostOverride] = useState("");
@@ -113,7 +121,7 @@ export function SyncExportView() {
     });
   }, []);
 
-  const fetchQr = useCallback(async (customHost?: string) => {
+  const fetchQr = useCallback(async (customHost?: string): Promise<QrPayload | null> => {
     try {
       const detectedHost =
         customHost ||
@@ -132,12 +140,16 @@ export function SyncExportView() {
           setHostOverride(json.persisted_override);
         }
         if (!getStoredMobileServerUrl()) {
-          setMobileServerUrl(getEffectiveMobileServerUrl(json.lan_ip));
+          setMobileServerUrl(
+            getDetectedApiUrl(json) || getEffectiveMobileServerUrl(json.lan_ip, json.backend_port)
+          );
         }
+        return json;
       }
     } catch {
       // Offline
     }
+    return null;
   }, []);
 
   const fetchAppVersion = useCallback(async () => {
@@ -180,11 +192,24 @@ export function SyncExportView() {
     }
     setServerUrlError(null);
     const saved = setStoredMobileServerUrl(trimmed);
-    setMobileServerUrl(saved || getEffectiveMobileServerUrl());
+    setMobileServerUrl(
+      saved || getDetectedApiUrl(qrData) || getEffectiveMobileServerUrl(qrData?.lan_ip, qrData?.backend_port)
+    );
     setServerSavedToast(true);
     setTimeout(() => setServerSavedToast(false), 2500);
     fetchQr(hostOverride || undefined);
     fetchAppVersion();
+  };
+
+  const handleUseDetectedLanUrl = async () => {
+    setServerUrlError(null);
+    const activeQr = qrData ?? (await fetchQr(hostOverride || undefined));
+    const detected = getDetectedApiUrl(activeQr);
+    if (detected) {
+      setMobileServerUrl(detected);
+    } else {
+      setServerUrlError("Unable to reach /api/sync/qr to detect LAN URL.");
+    }
   };
 
   const handleSaveSyncKey = (e: React.FormEvent) => {
@@ -202,7 +227,9 @@ export function SyncExportView() {
       return;
     }
     setServerUrlError(null);
-    const target = setStoredMobileServerUrl(trimmed) || getEffectiveMobileServerUrl();
+    const target =
+      setStoredMobileServerUrl(trimmed) ||
+      getEffectiveMobileServerUrl(qrData?.lan_ip, qrData?.backend_port);
     if (typeof window !== "undefined" && target) {
       window.location.href = target;
     }
@@ -230,6 +257,12 @@ export function SyncExportView() {
         const data = await res.json();
         if (data.qr) {
           setQrData(data.qr);
+          if (!getStoredMobileServerUrl()) {
+            setMobileServerUrl(
+              getDetectedApiUrl(data.qr) ||
+                getEffectiveMobileServerUrl(data.qr.lan_ip, data.qr.backend_port)
+            );
+          }
           return;
         }
       } else {
@@ -338,6 +371,10 @@ export function SyncExportView() {
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-zinc-400">
+                <span>Web UI :{qrData.frontend_port}</span>
+                <span className="truncate">API {qrData.api_url}</span>
+              </div>
 
               {qrData.is_docker_bridge_guess && (
                 <p className="text-[11px] text-amber-300/90 text-left bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5">
@@ -376,15 +413,24 @@ export function SyncExportView() {
 
           {/* Configurable Mobile Server URL (useful inside Capacitor APK when laptop LAN IP changes) */}
           <div className="w-full pt-3 border-t border-white/[0.07] text-left space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-white flex items-center gap-1.5">
                 <Server className="h-3.5 w-3.5 text-amber-400" />
                 Mobile Server URL
-                <HelpTip text="Overrides the server URL used for Wi-Fi sync from the Android APK or PWA if your laptop's IP changes, without rebuilding the APK." />
+                <HelpTip text="Overrides the server URL used for Wi-Fi sync from the Android APK or PWA if your laptop's IP or backend port changes, without rebuilding the APK." />
               </span>
-              {serverSavedToast && (
-                <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
-              )}
+              <div className="flex items-center gap-2">
+                {serverSavedToast && (
+                  <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleUseDetectedLanUrl}
+                  className="rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 transition"
+                >
+                  Use Detected LAN URL
+                </button>
+              </div>
             </div>
             <form onSubmit={handleSaveMobileServerUrl} className="flex flex-col sm:flex-row gap-2 min-w-0">
               <input
@@ -394,7 +440,7 @@ export function SyncExportView() {
                   setMobileServerUrl(e.target.value);
                   if (serverUrlError) setServerUrlError(null);
                 }}
-                placeholder="http://192.168.0.105:8000"
+                placeholder={getDetectedApiUrl(qrData) || "http://192.168.0.105:8000"}
                 className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
               />
               <div className="flex gap-2 shrink-0">
