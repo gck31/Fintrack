@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDownToLine,
   Calculator,
   CalendarClock,
   CalendarDays,
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -209,7 +210,35 @@ function parsePositiveNumber(raw: string): number {
 
 export function FinanceToolsView() {
   const [activeTool, setActiveTool] = useState<ActiveTool>("emi");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const guide = useSectionGuide("tools");
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    const handleAndroidBack = (e: Event) => {
+      e.preventDefault();
+      setMobileMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    window.addEventListener("fintrack:android-back", handleAndroidBack);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+      window.removeEventListener("fintrack:android-back", handleAndroidBack);
+    };
+  }, [mobileMenuOpen]);
 
   // EMI Calculator State
   const [principal, setPrincipal] = useState(2500000);
@@ -346,18 +375,20 @@ export function FinanceToolsView() {
   );
 
   const activeGuide = GUIDE_BY_TOOL[activeTool];
+  const activeTabMeta = TOOL_TABS.find((t) => t.id === activeTool) ?? TOOL_TABS[0];
+  const ActiveTabIcon = activeTabMeta.icon;
 
   return (
-    <div className="space-y-6 w-full max-w-full min-w-0">
+    <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
       {/* Page Header */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white flex items-center gap-2.5">
-              <Calculator className="h-6 w-6 text-emerald-400 shrink-0" />
+      <div className="flex flex-col gap-2.5 sm:gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-white flex items-center gap-2">
+              <Calculator className="h-5 w-5 sm:h-6 sm:w-6 text-emerald-400 shrink-0" />
               <span>Finance Tools</span>
             </h1>
-            <p className="text-xs text-zinc-400 mt-1">
+            <p className="hidden sm:block text-xs text-zinc-400 mt-1">
               Loans, wealth compounding, withdrawals, inflation impact, and goal tracking.
             </p>
           </div>
@@ -365,10 +396,83 @@ export function FinanceToolsView() {
           <GuideToggleButton open={guide.open} onClick={guide.toggle} />
         </div>
 
+        {/* Mobile Compact Active Tool Switcher (< 1024px) */}
+        <div className="lg:hidden relative" ref={mobileMenuRef}>
+          <button
+            type="button"
+            aria-expanded={mobileMenuOpen}
+            aria-haspopup="listbox"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="cursor-pointer w-full min-h-[44px] flex items-center justify-between gap-2.5 rounded-2xl bg-[#16161A] border border-white/[0.1] hover:border-emerald-500/40 px-3.5 py-2 text-left transition"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="h-7 w-7 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center shrink-0">
+                <ActiveTabIcon className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
+                  Active Tool
+                </div>
+                <div className="text-xs font-bold text-white truncate mt-0.5">
+                  {activeTabMeta.label}
+                </div>
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-zinc-400 shrink-0 transition-transform ${
+                mobileMenuOpen ? "rotate-180 text-emerald-400" : ""
+              }`}
+            />
+          </button>
+
+          <AnimatePresence>
+            {mobileMenuOpen && (
+              <motion.div
+                role="listbox"
+                aria-label="Select Finance Tool"
+                initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                transition={{ duration: 0.14 }}
+                className="absolute inset-x-0 top-full mt-1.5 z-40 rounded-2xl bg-[#16161A] border border-white/15 p-1.5 shadow-2xl grid grid-cols-1 gap-1"
+              >
+                {TOOL_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTool === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => {
+                        setActiveTool(tab.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`cursor-pointer w-full min-h-[40px] flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                        active
+                          ? "bg-emerald-500/15 border border-emerald-500/35 text-emerald-300"
+                          : "text-zinc-300 hover:bg-white/[0.05] border border-transparent"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className={`h-4 w-4 ${active ? "text-emerald-400" : "text-zinc-400"}`} />
+                        <span>{tab.label}</span>
+                      </span>
+                      {active && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Desktop Full Horizontal Pill Bar (lg:flex) */}
         <div
           role="tablist"
           aria-label="Calculator Suite"
-          className="flex flex-wrap gap-1.5 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit max-w-full"
+          className="hidden lg:flex flex-wrap gap-1.5 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-fit max-w-full"
         >
           {TOOL_TABS.map((tab) => {
             const Icon = tab.icon;

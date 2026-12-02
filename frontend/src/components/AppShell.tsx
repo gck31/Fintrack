@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import { motion } from "framer-motion";
 import {
   Calculator,
@@ -120,11 +122,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("fintrack:synced", handleDataChanged);
     window.addEventListener("fintrack:local-change", handleDataChanged);
 
+    let backListenerHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void CapacitorApp.addListener("backButton", ({ canGoBack }) => {
+        const event = new CustomEvent("fintrack:android-back", { cancelable: true });
+        window.dispatchEvent(event);
+        if (event.defaultPrevented) {
+          return;
+        }
+        if (canGoBack) {
+          window.history.back();
+        } else {
+          void CapacitorApp.exitApp();
+        }
+      }).then((handle) => {
+        backListenerHandle = handle;
+      });
+    }
+
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("fintrack:synced", handleDataChanged);
       window.removeEventListener("fintrack:local-change", handleDataChanged);
+      if (backListenerHandle) {
+        void backListenerHandle.remove();
+      }
     };
   }, [refreshMeta, triggerSync]);
 

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeft,
   BookOpen,
   CalendarDays,
   Car,
@@ -372,7 +373,7 @@ function CalendarDayCell({
         onContextMenu={(e) => {
           if (categories.length > 0) e.preventDefault();
         }}
-        className={`w-full cursor-pointer group min-w-0 overflow-hidden min-h-[68px] sm:min-h-[88px] rounded-xl p-1.5 sm:p-2 border text-left flex flex-col justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
+        className={`w-full cursor-pointer group min-w-0 overflow-hidden min-h-[60px] sm:min-h-[84px] rounded-xl p-1.5 sm:p-2 border text-left flex flex-col justify-between transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
           isSelected
             ? "bg-emerald-500/15 border-emerald-500/70 ring-1 ring-emerald-500/40"
             : dayTotal > 0
@@ -480,6 +481,8 @@ export function DailyLedgerTool() {
 
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
+  const [monthSwipeDir, setMonthSwipeDir] = useState<1 | -1>(1);
+  const [isMobileScreen, setIsMobileScreen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
 
   // Custom Month/Year selector popover state
@@ -514,6 +517,7 @@ export function DailyLedgerTool() {
   const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRowTapRef = useRef<{ key: string; time: number } | null>(null);
   const daySwipeStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
+  const calSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const activeMonthLabel = useMemo(() => makeMonthLabel(viewYear, viewMonth), [viewYear, viewMonth]);
   const prevYm = useMemo(() => getPreviousYearMonth(viewYear, viewMonth), [viewYear, viewMonth]);
@@ -544,6 +548,15 @@ export function DailyLedgerTool() {
       window.removeEventListener("fintrack:synced", onSynced);
     };
   }, [loadData]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const update = () => setIsMobileScreen(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   // Close Month/Year popover on outside click or Escape
   useEffect(() => {
@@ -704,6 +717,9 @@ export function DailyLedgerTool() {
 
   const switchMonth = async (nextYear: number, nextMonthNum: number) => {
     await flushAllPending();
+    const prevKey = viewYear * 12 + viewMonth;
+    const nextKey = nextYear * 12 + nextMonthNum;
+    setMonthSwipeDir(nextKey >= prevKey ? 1 : -1);
     setSelectedDay(null);
     setShowAddPicker(false);
     setOpenQuickAddKey(null);
@@ -713,6 +729,37 @@ export function DailyLedgerTool() {
     setViewYear(nextYear);
     setViewMonth(nextMonthNum);
   };
+
+  useEffect(() => {
+    const onAndroidBack = (e: Event) => {
+      if (historyCategoryKey !== null) {
+        e.preventDefault();
+        void flushAllPending().then(() => setHistoryCategoryKey(null));
+        return;
+      }
+      if (monthPickerOpen) {
+        e.preventDefault();
+        setMonthPickerOpen(false);
+        return;
+      }
+      if (showAddPicker) {
+        e.preventDefault();
+        setShowAddPicker(false);
+        return;
+      }
+      if (summaryOpen) {
+        e.preventDefault();
+        setSummaryOpen(false);
+        return;
+      }
+      if (selectedDay !== null) {
+        e.preventDefault();
+        void flushAllPending().then(() => setSelectedDay(null));
+      }
+    };
+    window.addEventListener("fintrack:android-back", onAndroidBack);
+    return () => window.removeEventListener("fintrack:android-back", onAndroidBack);
+  }, [historyCategoryKey, monthPickerOpen, showAddPicker, summaryOpen, selectedDay, flushAllPending]);
 
   const handleSelectDay = async (dayNum: number) => {
     if (selectedDay === dayNum) return;
@@ -769,7 +816,7 @@ export function DailyLedgerTool() {
     }
     dispatchLocalChange();
     await loadData();
-    if (created && selectedDay === null) {
+    if (created && !isMobileScreen && selectedDay === null) {
       const isCurrentMonth =
         today.getFullYear() === viewYear && today.getMonth() + 1 === viewMonth;
       setSelectedDay(isCurrentMonth ? today.getDate() : null);
@@ -1112,6 +1159,32 @@ export function DailyLedgerTool() {
     }
   };
 
+  // Horizontal swipe gesture handlers on the Calendar Grid (switch months)
+  const handleCalendarTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    calSwipeStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handleCalendarTouchEnd = (e: React.TouchEvent) => {
+    const start = calSwipeStartRef.current;
+    calSwipeStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      triggerHaptic(10);
+      if (dx < 0) {
+        const nxt = getNextYearMonth(viewYear, viewMonth);
+        void switchMonth(nxt.year, nxt.monthNum);
+      } else {
+        void switchMonth(prevYm.year, prevYm.monthNum);
+      }
+    }
+  };
+
   const monthHeading = useMemo(
     () =>
       new Date(viewYear, viewMonth - 1, 1).toLocaleDateString("en-IN", {
@@ -1131,780 +1204,859 @@ export function DailyLedgerTool() {
     });
   }, [selectedDay, viewYear, viewMonth]);
 
-  return (
-    <div className="space-y-5 w-full max-w-full min-w-0">
-      {/* Month Bar & Custom FinTrack Month/Year Popover */}
-      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 flex-wrap">
+  const selectedDayShortHeading = useMemo(() => {
+    if (!selectedDay) return "";
+    return new Date(viewYear, viewMonth - 1, selectedDay).toLocaleDateString("en-IN", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+  }, [selectedDay, viewYear, viewMonth]);
+
+  const monthHeaderElement = (
+    <div className="obsidian-card rounded-2xl p-3 sm:p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => switchMonth(prevYm.year, prevYm.monthNum)}
+            aria-label="Previous month"
+            className="cursor-pointer h-9 w-9 shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+
+          <div className="relative min-w-0" ref={monthPickerRef}>
             <button
               type="button"
-              onClick={() => switchMonth(prevYm.year, prevYm.monthNum)}
-              aria-label="Previous month"
-              className="cursor-pointer h-9 w-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-
-            <div className="relative" ref={monthPickerRef}>
-              <button
-                type="button"
-                aria-expanded={monthPickerOpen}
-                onClick={() => {
-                  setPickerYear(viewYear);
-                  setMonthPickerOpen((v) => !v);
-                }}
-                className="cursor-pointer group rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-emerald-500/40 px-3 py-1.5 text-left transition"
-              >
-                <div className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                  <span>{monthHeading}</span>
-                  <span className="rounded-md bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[11px] font-mono text-emerald-300">
-                    {activeMonthLabel}
-                  </span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-zinc-400 transition-transform ${
-                      monthPickerOpen ? "rotate-180 text-emerald-400" : ""
-                    }`}
-                  />
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  {activeLedger
-                    ? `${activeMonthPins.length} pinned · ${monthlySummary.activeDays} logged day${
-                        monthlySummary.activeDays === 1 ? "" : "s"
-                      }`
-                    : "Tap to create or switch month"}
-                </div>
-              </button>
-
-              {/* FinTrack Custom Month & Year Popover */}
-              <AnimatePresence>
-                {monthPickerOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
-                    transition={{ type: "spring", stiffness: 420, damping: 28 }}
-                    className="absolute left-0 top-full mt-2 z-50 w-[276px] sm:w-[300px] rounded-2xl bg-[#16161A] border border-white/15 p-3.5 shadow-2xl space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
-                      <button
-                        type="button"
-                        onClick={() => setPickerYear((y) => y - 1)}
-                        aria-label="Previous year"
-                        className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                      </button>
-                      <span className="text-sm font-mono font-bold text-white">{pickerYear}</span>
-                      <button
-                        type="button"
-                        onClick={() => setPickerYear((y) => y + 1)}
-                        aria-label="Next year"
-                        className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {SHORT_MONTHS.map((mName, idx) => {
-                        const mNum = idx + 1;
-                        const label = makeMonthLabel(pickerYear, mNum);
-                        const isActive = pickerYear === viewYear && mNum === viewMonth;
-                        const hasLedger = ledgerMonthSet.has(label);
-
-                        return (
-                          <button
-                            key={mName}
-                            type="button"
-                            onClick={() => void switchMonth(pickerYear, mNum)}
-                            className={`cursor-pointer relative rounded-xl py-2 px-2 text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
-                              isActive
-                                ? "bg-emerald-500 text-black border-emerald-400 font-bold shadow-sm"
-                                : "bg-[#0D0D0F] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200"
-                            }`}
-                          >
-                            <span>{mName}</span>
-                            {hasLedger && (
-                              <span
-                                title="Ledger exists"
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  isActive ? "bg-black/75" : "bg-emerald-400"
-                                }`}
-                              />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1 border-t border-white/[0.07] text-[10px] text-zinc-400">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        Existing notebook
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void switchMonth(today.getFullYear(), today.getMonth() + 1)}
-                        className="cursor-pointer font-semibold text-emerald-400 hover:underline"
-                      >
-                        Jump to Today
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            <button
-              type="button"
+              aria-expanded={monthPickerOpen}
               onClick={() => {
-                const nxt = getNextYearMonth(viewYear, viewMonth);
-                void switchMonth(nxt.year, nxt.monthNum);
+                setPickerYear(viewYear);
+                setMonthPickerOpen((v) => !v);
               }}
-              aria-label="Next month"
-              className="cursor-pointer h-9 w-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+              className="cursor-pointer group rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-emerald-500/40 px-2.5 sm:px-3 py-1.5 text-left transition max-w-full"
             >
-              <ChevronRight className="h-4 w-4" />
+              <div className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 sm:gap-2">
+                <span className="truncate">{monthHeading}</span>
+                <span className="rounded-md bg-emerald-500/15 border border-emerald-500/35 px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] font-mono text-emerald-300 shrink-0">
+                  {activeMonthLabel}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-zinc-400 shrink-0 transition-transform ${
+                    monthPickerOpen ? "rotate-180 text-emerald-400" : ""
+                  }`}
+                />
+              </div>
+              <div className="text-[11px] text-zinc-400 truncate">
+                {activeLedger
+                  ? `${activeMonthPins.length} pinned · ${monthlySummary.activeDays} logged day${
+                      monthlySummary.activeDays === 1 ? "" : "s"
+                    }`
+                  : "Tap to create or switch month"}
+              </div>
             </button>
+
+            {/* FinTrack Custom Month & Year Popover */}
+            <AnimatePresence>
+              {monthPickerOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 28 }}
+                  className="absolute left-0 top-full mt-2 z-50 w-[276px] sm:w-[300px] rounded-2xl bg-[#16161A] border border-white/15 p-3.5 shadow-2xl space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => setPickerYear((y) => y - 1)}
+                      aria-label="Previous year"
+                      className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="text-sm font-mono font-bold text-white">{pickerYear}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPickerYear((y) => y + 1)}
+                      aria-label="Next year"
+                      className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {SHORT_MONTHS.map((mName, idx) => {
+                      const mNum = idx + 1;
+                      const label = makeMonthLabel(pickerYear, mNum);
+                      const isActive = pickerYear === viewYear && mNum === viewMonth;
+                      const hasLedger = ledgerMonthSet.has(label);
+
+                      return (
+                        <button
+                          key={mName}
+                          type="button"
+                          onClick={() => void switchMonth(pickerYear, mNum)}
+                          className={`cursor-pointer relative rounded-xl py-2 px-2 text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                            isActive
+                              ? "bg-emerald-500 text-black border-emerald-400 font-bold shadow-sm"
+                              : "bg-[#0D0D0F] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200"
+                          }`}
+                        >
+                          <span>{mName}</span>
+                          {hasLedger && (
+                            <span
+                              title="Ledger exists"
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                isActive ? "bg-black/75" : "bg-emerald-400"
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1 border-t border-white/[0.07] text-[10px] text-zinc-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Existing notebook
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void switchMonth(today.getFullYear(), today.getMonth() + 1)}
+                      className="cursor-pointer font-semibold text-emerald-400 hover:underline"
+                    >
+                      Jump to Today
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {activeLedger && activeMonthPins.length === 0 && prevMonthPins.length > 0 && (
-              <button
-                type="button"
-                onClick={handleCopyPinsFromPrevMonth}
-                className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-1.5 text-xs font-semibold text-amber-300"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Copy Pins from {prevMonthLabel}
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const nxt = getNextYearMonth(viewYear, viewMonth);
+              void switchMonth(nxt.year, nxt.monthNum);
+            }}
+            aria-label="Next month"
+            className="cursor-pointer h-9 w-9 shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
         </div>
 
-        {ledgers.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.06]">
-            <span className="text-[11px] font-medium text-zinc-500 mr-1">Notebooks:</span>
-            {ledgers.map((l) => {
-              const isCurrent = l.month_label === activeMonthLabel;
-              return (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => switchMonth(l.year, l.month_num)}
-                  className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-mono font-semibold border transition ${
-                    isCurrent
-                      ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-300"
-                      : "bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  {l.month_label}
-                </button>
-              );
-            })}
-          </div>
+        {activeLedger && activeMonthPins.length === 0 && prevMonthPins.length > 0 && (
+          <button
+            type="button"
+            onClick={handleCopyPinsFromPrevMonth}
+            className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-1.5 text-xs font-semibold text-amber-300"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copy Pins from {prevMonthLabel}
+          </button>
         )}
       </div>
 
-      {/* Empty State when selected month has no ledger yet */}
-      {!activeLedger ? (
-        <div className="obsidian-card rounded-2xl p-6 sm:p-10 text-center space-y-4">
-          <div className="mx-auto h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-            <CalendarDays className="h-6 w-6" />
+      {ledgers.length > 0 && (
+        <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06] overflow-x-auto pb-0.5">
+          <span className="text-[11px] font-medium text-zinc-500 mr-1 shrink-0">Notebooks:</span>
+          {ledgers.map((l) => {
+            const isCurrent = l.month_label === activeMonthLabel;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => switchMonth(l.year, l.month_num)}
+                className={`cursor-pointer shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-mono font-semibold border transition ${
+                  isCurrent
+                    ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-300"
+                    : "bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white"
+                }`}
+              >
+                {l.month_label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  const emptyLedgerElement = (
+    <div className="obsidian-card rounded-2xl p-6 sm:p-10 text-center space-y-4">
+      <div className="mx-auto h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+        <CalendarDays className="h-6 w-6" />
+      </div>
+      <div className="space-y-1 max-w-md mx-auto">
+        <h2 className="text-lg font-bold text-white">Create {activeMonthLabel} Daily Ledger</h2>
+        <p className="text-xs text-zinc-400">
+          Start a clean monthly notebook for {monthHeading} to log day-by-day variable expenses
+          offline, with full Wi-Fi sync to your laptop.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+        <button
+          type="button"
+          onClick={() => handleCreateLedger(false)}
+          className="cursor-pointer min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition"
+        >
+          <Plus className="h-4 w-4" />
+          Create Empty {activeMonthLabel} Ledger
+        </button>
+        {prevMonthPins.length > 0 && (
+          <button
+            type="button"
+            onClick={() => handleCreateLedger(true)}
+            className="cursor-pointer min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 font-semibold text-xs px-4 py-2.5 transition"
+          >
+            <Copy className="h-3.5 w-3.5 text-amber-400" />
+            Copy {prevMonthPins.length} Pinned from {prevMonthLabel}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const calendarCardElement = (
+    <div
+      onTouchStart={handleCalendarTouchStart}
+      onTouchEnd={handleCalendarTouchEnd}
+      className={`obsidian-card rounded-2xl p-3 sm:p-5 min-w-0 space-y-3 overflow-hidden ${
+        !isMobileScreen && selectedDay ? "lg:col-span-7" : "lg:col-span-12"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-zinc-300 flex items-center gap-2">
+          <CalendarDays className="h-4 w-4 text-emerald-400" />
+          <span>{monthHeading} Calendar</span>
+        </div>
+        {monthlySummary.totalSpend > 0 && (
+          <span className="text-xs font-mono font-bold text-emerald-400">
+            Month: {formatINR(monthlySummary.totalSpend)}
+          </span>
+        )}
+      </div>
+
+      {/* Weekday Headers */}
+      <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center">
+        {WEEKDAYS.map((wd) => (
+          <div
+            key={wd}
+            className="py-1 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-zinc-500"
+          >
+            {wd}
           </div>
-          <div className="space-y-1 max-w-md mx-auto">
-            <h2 className="text-lg font-bold text-white">Create {activeMonthLabel} Daily Ledger</h2>
-            <p className="text-xs text-zinc-400">
-              Start a clean monthly notebook for {monthHeading} to log day-by-day variable expenses
-              offline, with full Wi-Fi sync to your laptop.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+        ))}
+      </div>
+
+      {/* Notebook Day Cells (with horizontal month swipe transition) */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={`cal-${activeMonthLabel}`}
+          initial={{ opacity: 0, x: monthSwipeDir * 24 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: monthSwipeDir * -24 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
+          className="grid grid-cols-7 gap-1 sm:gap-2"
+        >
+          {Array.from({ length: leadingEmptyDays }).map((_, i) => (
+            <div key={`blank-${i}`} className="min-h-[60px] sm:min-h-[84px] rounded-xl bg-white/[0.01]" />
+          ))}
+
+          {Array.from({ length: totalDaysInMonth }).map((_, idx) => {
+            const dayNum = idx + 1;
+            const meta = dayMetaMap.get(dayNum);
+            const isToday =
+              today.getFullYear() === viewYear &&
+              today.getMonth() + 1 === viewMonth &&
+              today.getDate() === dayNum;
+
+            return (
+              <CalendarDayCell
+                key={dayNum}
+                dayNum={dayNum}
+                dayTotal={meta?.total ?? 0}
+                categories={meta?.categories ?? []}
+                monthCategoryTotals={monthlySummary.totalsByCategory}
+                isSelected={selectedDay === dayNum}
+                isToday={isToday}
+                onSelect={(d) => void handleSelectDay(d)}
+              />
+            );
+          })}
+        </motion.div>
+      </AnimatePresence>
+
+      {/* Docked Monthly Category Summary Bar (when month has entries > 0) */}
+      {monthlySummary.totalSpend > 0 && (
+        <div className="pt-2 border-t border-white/[0.07]">
+          <button
+            type="button"
+            onClick={() => setSummaryOpen((v) => !v)}
+            aria-expanded={summaryOpen}
+            className="cursor-pointer w-full flex items-center justify-between gap-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/30 px-3.5 sm:px-4 py-2.5 sm:py-3 text-left transition"
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="text-xs font-bold text-emerald-300">
+                Monthly Category Summary
+              </span>
+              <span className="text-[11px] font-mono text-zinc-300">
+                · {formatINR(monthlySummary.totalSpend)} · {monthlySummary.activeDays} active day
+                {monthlySummary.activeDays === 1 ? "" : "s"}
+              </span>
+            </div>
+            <span className="shrink-0 h-7 w-7 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
+              {summaryOpen ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </span>
+          </button>
+
+          <AnimatePresence>
+            {summaryOpen && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="overflow-hidden"
+              >
+                <div className="mt-3 rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                      <div className="text-[11px] text-zinc-400">Total Monthly Spend</div>
+                      <div className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
+                        {formatINR(monthlySummary.totalSpend)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                      <div className="text-[11px] text-zinc-400">Active Logged Days</div>
+                      <div className="text-lg font-bold font-mono tabular-nums text-white mt-0.5">
+                        {monthlySummary.activeDays}{" "}
+                        <span className="text-xs text-zinc-500">/ {totalDaysInMonth}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {monthlySummary.categories.map((cat) => {
+                      const pct =
+                        monthlySummary.totalSpend > 0
+                          ? Math.round((cat.total / monthlySummary.totalSpend) * 100)
+                          : 0;
+                      return (
+                        <div key={cat.key} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="h-7 w-7 rounded-lg flex items-center justify-center border shrink-0"
+                                style={{
+                                  backgroundColor: `${cat.colorHex}1F`,
+                                  borderColor: `${cat.colorHex}55`,
+                                  color: cat.colorHex,
+                                }}
+                              >
+                                <CategoryIcon iconKey={cat.iconKey} className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="font-semibold text-zinc-200 truncate">
+                                {cat.label}
+                              </span>
+                              <span className="text-[10px] font-mono text-zinc-500">
+                                ({cat.count})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 font-mono">
+                              <span className="text-[11px] text-zinc-400">{pct}%</span>
+                              <span className="font-bold text-white tabular-nums">
+                                {formatINR(cat.total)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{
+                                width: `${Math.max(3, pct)}%`,
+                                backgroundColor: cat.colorHex,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+    </div>
+  );
+
+  const dayEditorElement = selectedDay ? (
+    <div
+      onTouchStart={handleDayTouchStart}
+      onTouchEnd={handleDayTouchEnd}
+      className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-5 min-w-0 flex flex-col justify-between gap-4 overflow-hidden min-h-[calc(100dvh-13.5rem)] lg:min-h-0"
+    >
+      <div className="space-y-4">
+        {/* Crisp Native Day Top Bar */}
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+          {/* Left: Back pill on mobile, close on desktop */}
+          <button
+            type="button"
+            onClick={async () => {
+              await flushAllPending();
+              setSelectedDay(null);
+            }}
+            aria-label={`Back to ${activeMonthLabel} calendar`}
+            className="cursor-pointer lg:hidden shrink-0 inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-200"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="font-mono">{activeMonthLabel}</span>
+          </button>
+
+          {/* Center: Day Stepper */}
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
             <button
               type="button"
-              onClick={() => handleCreateLedger(false)}
-              className="cursor-pointer min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition"
+              disabled={selectedDay <= 1}
+              onClick={() => void stepSelectedDay(-1)}
+              aria-label="Previous day"
+              className="cursor-pointer disabled:opacity-30 h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
             >
-              <Plus className="h-4 w-4" />
-              Create Empty {activeMonthLabel} Ledger
+              <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            {prevMonthPins.length > 0 && (
-              <button
-                type="button"
-                onClick={() => handleCreateLedger(true)}
-                className="cursor-pointer min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 font-semibold text-xs px-4 py-2.5 transition"
-              >
-                <Copy className="h-3.5 w-3.5 text-amber-400" />
-                Copy {prevMonthPins.length} Pinned from {prevMonthLabel}
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-5">
-          {/* Calendar + Optional Side-by-Side Day Notebook Editor */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div
-              className={`obsidian-card rounded-2xl p-3 sm:p-5 min-w-0 space-y-3 ${
-                selectedDay ? "lg:col-span-7" : "lg:col-span-12"
-              }`}
+            <div className="text-xs sm:text-sm font-bold text-white truncate">
+              <span className="sm:hidden">{selectedDayShortHeading}</span>
+              <span className="hidden sm:inline">{selectedDayHeading}</span>
+            </div>
+            <button
+              type="button"
+              disabled={selectedDay >= totalDaysInMonth}
+              onClick={() => void stepSelectedDay(1)}
+              aria-label="Next day"
+              className="cursor-pointer disabled:opacity-30 h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-zinc-300 flex items-center gap-2">
-                  <CalendarDays className="h-4 w-4 text-emerald-400" />
-                  <span>{monthHeading} Calendar</span>
-                </div>
-                {monthlySummary.totalSpend > 0 && (
-                  <span className="text-xs font-mono font-bold text-emerald-400">
-                    Month Total: {formatINR(monthlySummary.totalSpend)}
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Right: Live Day Total + Saved Status + Desktop Close */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-right">
+              <div className="text-xs font-mono font-bold text-emerald-400 tabular-nums">
+                {formatINR(selectedDayTotal)}
+              </div>
+              <div className="h-4 flex items-center justify-end">
+                {saveState === "saving" ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    Saving
                   </span>
+                ) : saveState === "saved" ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
+                    <Check className="h-2.5 w-2.5" />
+                    Saved
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-zinc-500">Day total</span>
                 )}
               </div>
+            </div>
 
-              {/* Weekday Headers */}
-              <div className="grid grid-cols-7 gap-1.5 sm:gap-2 text-center">
-                {WEEKDAYS.map((wd) => (
-                  <div
-                    key={wd}
-                    className="py-1 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-zinc-500"
+            <button
+              type="button"
+              onClick={async () => {
+                await flushAllPending();
+                setSelectedDay(null);
+              }}
+              aria-label="Close day editor"
+              className="cursor-pointer hidden lg:flex shrink-0 h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] items-center justify-center text-zinc-400 hover:text-white"
                   >
-                    {wd}
-                  </div>
-                ))}
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`${activeMonthLabel}-${selectedDay}`}
+            initial={{ opacity: 0, x: swipeDir * 22 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: swipeDir * -22 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="space-y-3"
+          >
+            {dayCategoryGroups.length === 0 ? (
+              <div className="rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-5 text-center space-y-1">
+                <p className="text-xs font-medium text-zinc-300">Empty day sheet</p>
+                <p className="text-[11px] text-zinc-500">
+                  Tap <strong className="text-zinc-300">+ Add Field</strong> below to log an expense or
+                  swipe left/right to flip days.
+                </p>
               </div>
-
-              {/* Notebook Day Cells */}
-              <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-                {Array.from({ length: leadingEmptyDays }).map((_, i) => (
-                  <div key={`blank-${i}`} className="min-h-[68px] sm:min-h-[88px] rounded-xl bg-white/[0.01]" />
-                ))}
-
-                {Array.from({ length: totalDaysInMonth }).map((_, idx) => {
-                  const dayNum = idx + 1;
-                  const meta = dayMetaMap.get(dayNum);
-                  const isToday =
-                    today.getFullYear() === viewYear &&
-                    today.getMonth() + 1 === viewMonth &&
-                    today.getDate() === dayNum;
+            ) : (
+              <div className="space-y-2.5">
+                {dayCategoryGroups.map((group) => {
+                  const qKey = `${selectedDateStr}::${group.categoryKey}`;
+                  const hasEntries = group.entries.length > 0;
+                  const showFirstEntryBox = !hasEntries && group.total === 0;
+                  const isQuickAddOpen = showFirstEntryBox || openQuickAddKey === group.categoryKey;
+                  const quickAmt = quickDraftAmounts[qKey] ?? "";
+                  const quickNote = quickDraftNotes[qKey] ?? "";
+                  const monthCum = monthlySummary.totalsByCategory.get(group.categoryKey) ?? 0;
 
                   return (
-                    <CalendarDayCell
-                      key={dayNum}
-                      dayNum={dayNum}
-                      dayTotal={meta?.total ?? 0}
-                      categories={meta?.categories ?? []}
-                      monthCategoryTotals={monthlySummary.totalsByCategory}
-                      isSelected={selectedDay === dayNum}
-                      isToday={isToday}
-                      onSelect={(d) => void handleSelectDay(d)}
-                    />
+                    <div
+                      key={group.categoryKey}
+                      onDoubleClick={(e) => {
+                        if (isInteractiveTarget(e.target)) return;
+                        openHistoryModal(group);
+                      }}
+                      onPointerUp={(e) => handleRowPointerUp(e, group)}
+                      className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] hover:border-white/15 p-3 space-y-2.5 transition"
+                    >
+                      {/* Single Clean Row */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CategoryIconBadge
+                            label={group.categoryLabel}
+                            iconKey={group.iconKey}
+                            colorHex={group.colorHex}
+                            dayTotal={group.total}
+                            monthTotal={monthCum}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-sm font-mono font-bold text-white tabular-nums">
+                                {group.total > 0 ? formatINR(group.total) : "₹0"}
+                              </span>
+                              {group.entries.length > 1 && (
+                                <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-300">
+                                  {group.entries.length}x
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-zinc-500 truncate">
+                              {hasEntries ? "Double-tap row for entries" : "Enter first amount"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (showFirstEntryBox) return;
+                              setOpenQuickAddKey((cur) =>
+                                cur === group.categoryKey ? null : group.categoryKey
+                              );
+                            }}
+                            title={`Add ${group.categoryLabel} amount`}
+                            aria-label={`Add ${group.categoryLabel} amount`}
+                            className={`cursor-pointer h-8 w-8 rounded-lg border flex items-center justify-center transition ${
+                              openQuickAddKey === group.categoryKey
+                                ? "bg-emerald-500 text-black border-emerald-400"
+                                : "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-300"
+                            }`}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleTogglePin(group)}
+                            aria-pressed={group.isPinned}
+                            title={
+                              group.isPinned
+                                ? `Unpin ${group.categoryLabel} from month`
+                                : `Pin ${group.categoryLabel} to every day of ${activeMonthLabel}`
+                            }
+                            className={`cursor-pointer h-8 px-2 rounded-lg border inline-flex items-center gap-1 text-[11px] font-medium transition ${
+                              group.isPinned
+                                ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
+                                : "bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            {group.isPinned ? (
+                              <Pin className="h-3 w-3" />
+                            ) : (
+                              <PinOff className="h-3 w-3" />
+                            )}
+                            <span className="hidden sm:inline">
+                              {group.isPinned ? "Pinned" : "Pin"}
+                            </span>
+                          </button>
+
+                          {!hasEntries && !group.isPinned && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTransientCategory(group.categoryKey)}
+                              aria-label={`Remove ${group.categoryLabel} field`}
+                              title="Remove field"
+                              className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline Quick-Add Box */}
+                      <AnimatePresence initial={false}>
+                        {isQuickAddOpen && (
+                          <motion.form
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleQuickAddSubmit(group, { closeAfter: true });
+                            }}
+                            onBlur={(e) => {
+                              if (
+                                showFirstEntryBox &&
+                                Number(quickAmt) > 0 &&
+                                !e.currentTarget.contains(e.relatedTarget as Node | null)
+                              ) {
+                                void handleQuickAddSubmit(group, { closeAfter: true });
+                              }
+                            }}
+                            className="overflow-hidden"
+                          >
+                            <div className="flex items-center gap-1.5 pt-1 min-w-0">
+                              <div className="relative flex-1 min-w-[90px]">
+                                <IndianRupee className="h-3 w-3 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={0}
+                                  step="any"
+                                  autoFocus={openQuickAddKey === group.categoryKey}
+                                  aria-label={`Add ${group.categoryLabel} amount`}
+                                  placeholder={hasEntries ? "+ Add ₹" : "0"}
+                                  value={quickAmt}
+                                  onChange={(e) =>
+                                    setQuickDraftAmounts((prev) => ({
+                                      ...prev,
+                                      [qKey]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full rounded-lg bg-[#16161A] border border-white/10 pl-7 pr-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                                />
+                              </div>
+
+                              <input
+                                type="text"
+                                aria-label={`${group.categoryLabel} note`}
+                                placeholder="Note"
+                                value={quickNote}
+                                onChange={(e) =>
+                                  setQuickDraftNotes((prev) => ({
+                                    ...prev,
+                                    [qKey]: e.target.value,
+                                  }))
+                                }
+                                className="w-24 sm:w-28 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
+                              />
+
+                              <button
+                                type="submit"
+                                aria-label={`Save ${group.categoryLabel} entry`}
+                                className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center transition"
+                              >
+                                <Check className="h-4 w-4" />
+                              </button>
+
+                              {!showFirstEntryBox && (
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenQuickAddKey(null)}
+                                  aria-label="Cancel quick add"
+                                  className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-400 flex items-center justify-center"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </motion.form>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   );
                 })}
               </div>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
 
-              {/* Prominent Arrow Toggle for Monthly Category Summary (when month has entries > 0) */}
-              {monthlySummary.totalSpend > 0 && (
-                <div className="pt-2 border-t border-white/[0.07]">
-                  <button
-                    type="button"
-                    onClick={() => setSummaryOpen((v) => !v)}
-                    aria-expanded={summaryOpen}
-                    className="cursor-pointer w-full flex items-center justify-between gap-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/30 px-4 py-3 text-left transition"
-                  >
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="text-xs font-bold text-emerald-300">
-                        Monthly Category Summary
-                      </span>
-                      <span className="text-[11px] font-mono text-zinc-300">
-                        · {formatINR(monthlySummary.totalSpend)} · {monthlySummary.activeDays} active day
-                        {monthlySummary.activeDays === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                    <span className="shrink-0 h-7 w-7 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
-                      {summaryOpen ? (
-                        <ChevronUp className="h-4 w-4" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4" />
-                      )}
-                    </span>
-                  </button>
+      {/* Bottom-Anchored Add Field Button & Category Picker */}
+      <div className="pt-2 space-y-3 border-t border-white/[0.06]">
+        <button
+          type="button"
+          onClick={() => setShowAddPicker((v) => !v)}
+          className="cursor-pointer w-full min-h-[42px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300 transition"
+        >
+          <Plus className="h-4 w-4" />
+          {showAddPicker ? "Hide Field Picker" : "Add Field"}
+        </button>
 
-                  <AnimatePresence>
-                    {summaryOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        className="overflow-hidden"
-                      >
-                        <div className="mt-3 rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-4">
-                          <div className="grid grid-cols-2 gap-3">
-                            <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
-                              <div className="text-[11px] text-zinc-400">Total Monthly Spend</div>
-                              <div className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
-                                {formatINR(monthlySummary.totalSpend)}
-                              </div>
-                            </div>
-                            <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
-                              <div className="text-[11px] text-zinc-400">Active Logged Days</div>
-                              <div className="text-lg font-bold font-mono tabular-nums text-white mt-0.5">
-                                {monthlySummary.activeDays}{" "}
-                                <span className="text-xs text-zinc-500">/ {totalDaysInMonth}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="space-y-2.5">
-                            {monthlySummary.categories.map((cat) => {
-                              const pct =
-                                monthlySummary.totalSpend > 0
-                                  ? Math.round((cat.total / monthlySummary.totalSpend) * 100)
-                                  : 0;
-                              return (
-                                <div key={cat.key} className="space-y-1">
-                                  <div className="flex items-center justify-between gap-2 text-xs">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <span
-                                        className="h-7 w-7 rounded-lg flex items-center justify-center border shrink-0"
-                                        style={{
-                                          backgroundColor: `${cat.colorHex}1F`,
-                                          borderColor: `${cat.colorHex}55`,
-                                          color: cat.colorHex,
-                                        }}
-                                      >
-                                        <CategoryIcon iconKey={cat.iconKey} className="h-3.5 w-3.5" />
-                                      </span>
-                                      <span className="font-semibold text-zinc-200 truncate">
-                                        {cat.label}
-                                      </span>
-                                      <span className="text-[10px] font-mono text-zinc-500">
-                                        ({cat.count})
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center gap-2 shrink-0 font-mono">
-                                      <span className="text-[11px] text-zinc-400">{pct}%</span>
-                                      <span className="font-bold text-white tabular-nums">
-                                        {formatINR(cat.total)}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
-                                    <div
-                                      className="h-full rounded-full transition-all"
-                                      style={{
-                                        width: `${Math.max(3, pct)}%`,
-                                        backgroundColor: cat.colorHex,
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+        <AnimatePresence>
+          {showAddPicker && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/10 p-3 space-y-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Everyday Categories
                 </div>
-              )}
-            </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {PRESET_CATEGORIES.map((preset) => {
+                    const exists = dayCategoryGroups.some(
+                      (g) => g.categoryKey === preset.key
+                    );
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => handleAddFieldToDay(preset)}
+                        className={`cursor-pointer flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition ${
+                          exists
+                            ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                            : "bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200"
+                        }`}
+                      >
+                        <span
+                          className="h-5 w-5 rounded-md flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: `${preset.colorHex}22`,
+                            color: preset.colorHex,
+                          }}
+                        >
+                          <CategoryIcon iconKey={preset.iconKey} className="h-3 w-3" />
+                        </span>
+                        <span className="truncate">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-            {/* Day Notebook Editor (with horizontal swipe between days) */}
-            {selectedDay && (
-              <div
-                onTouchStart={handleDayTouchStart}
-                onTouchEnd={handleDayTouchEnd}
-                className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-5 min-w-0 space-y-4 overflow-hidden"
-              >
-                <div className="flex items-start justify-between gap-2 pb-3 border-b border-white/[0.07]">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={selectedDay <= 1}
-                        onClick={() => void stepSelectedDay(-1)}
-                        aria-label="Previous day"
-                        className="cursor-pointer disabled:opacity-30 h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                      </button>
-                      <div className="text-sm font-bold text-white truncate">{selectedDayHeading}</div>
-                      <button
-                        type="button"
-                        disabled={selectedDay >= totalDaysInMonth}
-                        onClick={() => void stepSelectedDay(1)}
-                        aria-label="Next day"
-                        className="cursor-pointer disabled:opacity-30 h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
+                {/* Custom Category Adder */}
+                <form
+                  onSubmit={handleAddCustomField}
+                  className="pt-2.5 border-t border-white/[0.07] space-y-2.5"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Custom Category
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={customLabel}
+                      onChange={(e) => setCustomLabel(e.target.value)}
+                      placeholder="e.g. Pet Care, Books..."
+                      className="flex-1 min-w-0 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="cursor-pointer shrink-0 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-3 py-1.5"
+                    >
+                      Add
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      {CUSTOM_ICON_KEYS.map((ik) => (
+                        <button
+                          key={ik}
+                          type="button"
+                          onClick={() => setCustomIconKey(ik)}
+                          aria-label={`Choose ${ik} icon`}
+                          className={`cursor-pointer h-7 w-7 rounded-lg border flex items-center justify-center ${
+                            customIconKey === ik
+                              ? "bg-white/15 border-emerald-400 text-white"
+                              : "bg-white/[0.03] border-white/10 text-zinc-400"
+                          }`}
+                        >
+                          <CategoryIcon iconKey={ik} className="h-3.5 w-3.5" />
+                        </button>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-2 mt-1.5">
-                      <span className="text-xs font-mono font-bold text-emerald-400 tabular-nums">
-                        Day Total: {formatINR(selectedDayTotal)}
-                      </span>
-                      {saveState === "saving" && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          Saving...
-                        </span>
-                      )}
-                      {saveState === "saved" && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
-                          <Check className="h-3 w-3" />
-                          Saved
-                        </span>
-                      )}
+                    <div className="flex items-center gap-1">
+                      {CUSTOM_COLOR_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => setCustomColorHex(hex)}
+                          aria-label={`Choose color ${hex}`}
+                          className={`cursor-pointer h-5 w-5 rounded-full border-2 ${
+                            customColorHex === hex ? "border-white scale-110" : "border-transparent"
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await flushAllPending();
-                      setSelectedDay(null);
-                    }}
-                    aria-label="Close day editor"
-                    className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-400 hover:text-white"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={`${activeMonthLabel}-${selectedDay}`}
-                    initial={{ opacity: 0, x: swipeDir * 22 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: swipeDir * -22 }}
-                    transition={{ duration: 0.16, ease: "easeOut" }}
-                    className="space-y-3"
-                  >
-                    {dayCategoryGroups.length === 0 ? (
-                      <div className="rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-5 text-center space-y-1">
-                        <p className="text-xs font-medium text-zinc-300">Empty day sheet</p>
-                        <p className="text-[11px] text-zinc-500">
-                          Tap <strong className="text-zinc-300">+ Add Field</strong> below to log an expense or
-                          swipe left/right to switch days.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {dayCategoryGroups.map((group) => {
-                          const qKey = `${selectedDateStr}::${group.categoryKey}`;
-                          const hasEntries = group.entries.length > 0;
-                          const showFirstEntryBox = !hasEntries && group.total === 0;
-                          const isQuickAddOpen = showFirstEntryBox || openQuickAddKey === group.categoryKey;
-                          const quickAmt = quickDraftAmounts[qKey] ?? "";
-                          const quickNote = quickDraftNotes[qKey] ?? "";
-                          const monthCum = monthlySummary.totalsByCategory.get(group.categoryKey) ?? 0;
-
-                          return (
-                            <div
-                              key={group.categoryKey}
-                              onDoubleClick={(e) => {
-                                if (isInteractiveTarget(e.target)) return;
-                                openHistoryModal(group);
-                              }}
-                              onPointerUp={(e) => handleRowPointerUp(e, group)}
-                              className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] hover:border-white/15 p-3 space-y-2.5 transition"
-                            >
-                              {/* Single Clean Row */}
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <CategoryIconBadge
-                                    label={group.categoryLabel}
-                                    iconKey={group.iconKey}
-                                    colorHex={group.colorHex}
-                                    dayTotal={group.total}
-                                    monthTotal={monthCum}
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-sm font-mono font-bold text-white tabular-nums">
-                                        {group.total > 0 ? formatINR(group.total) : "₹0"}
-                                      </span>
-                                      {group.entries.length > 1 && (
-                                        <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-300">
-                                          {group.entries.length}x
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[10px] text-zinc-500 truncate">
-                                      {hasEntries
-                                        ? "Double-tap row for entries"
-                                        : "Enter first amount"}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (showFirstEntryBox) return;
-                                      setOpenQuickAddKey((cur) =>
-                                        cur === group.categoryKey ? null : group.categoryKey
-                                      );
-                                    }}
-                                    title={`Add ${group.categoryLabel} amount`}
-                                    aria-label={`Add ${group.categoryLabel} amount`}
-                                    className={`cursor-pointer h-8 w-8 rounded-lg border flex items-center justify-center transition ${
-                                      openQuickAddKey === group.categoryKey
-                                        ? "bg-emerald-500 text-black border-emerald-400"
-                                        : "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-300"
-                                    }`}
-                                  >
-                                    <Plus className="h-3.5 w-3.5" />
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleTogglePin(group)}
-                                    aria-pressed={group.isPinned}
-                                    title={
-                                      group.isPinned
-                                        ? `Unpin ${group.categoryLabel} from month`
-                                        : `Pin ${group.categoryLabel} to every day of ${activeMonthLabel}`
-                                    }
-                                    className={`cursor-pointer h-8 px-2 rounded-lg border inline-flex items-center gap-1 text-[11px] font-medium transition ${
-                                      group.isPinned
-                                        ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
-                                        : "bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white"
-                                    }`}
-                                  >
-                                    {group.isPinned ? (
-                                      <Pin className="h-3 w-3" />
-                                    ) : (
-                                      <PinOff className="h-3 w-3" />
-                                    )}
-                                    <span className="hidden sm:inline">
-                                      {group.isPinned ? "Pinned" : "Pin"}
-                                    </span>
-                                  </button>
-
-                                  {!hasEntries && !group.isPinned && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveTransientCategory(group.categoryKey)}
-                                      aria-label={`Remove ${group.categoryLabel} field`}
-                                      title="Remove field"
-                                      className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition"
-                                    >
-                                      <X className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Inline Quick-Add Box (shown directly when ₹0/no entries, or toggled via +) */}
-                              <AnimatePresence initial={false}>
-                                {isQuickAddOpen && (
-                                  <motion.form
-                                    initial={{ opacity: 0, height: 0 }}
-                                    animate={{ opacity: 1, height: "auto" }}
-                                    exit={{ opacity: 0, height: 0 }}
-                                    onSubmit={(e) => {
-                                      e.preventDefault();
-                                      void handleQuickAddSubmit(group, { closeAfter: true });
-                                    }}
-                                    onBlur={(e) => {
-                                      if (
-                                        showFirstEntryBox &&
-                                        Number(quickAmt) > 0 &&
-                                        !e.currentTarget.contains(e.relatedTarget as Node | null)
-                                      ) {
-                                        void handleQuickAddSubmit(group, { closeAfter: true });
-                                      }
-                                    }}
-                                    className="overflow-hidden"
-                                  >
-                                    <div className="flex items-center gap-1.5 pt-1 min-w-0">
-                                      <div className="relative flex-1 min-w-[90px]">
-                                        <IndianRupee className="h-3 w-3 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                                        <input
-                                          type="number"
-                                          inputMode="decimal"
-                                          min={0}
-                                          step="any"
-                                          autoFocus={openQuickAddKey === group.categoryKey}
-                                          aria-label={`Add ${group.categoryLabel} amount`}
-                                          placeholder={hasEntries ? "+ Add ₹" : "0"}
-                                          value={quickAmt}
-                                          onChange={(e) =>
-                                            setQuickDraftAmounts((prev) => ({
-                                              ...prev,
-                                              [qKey]: e.target.value,
-                                            }))
-                                          }
-                                          className="w-full rounded-lg bg-[#16161A] border border-white/10 pl-7 pr-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-500/50"
-                                        />
-                                      </div>
-
-                                      <input
-                                        type="text"
-                                        aria-label={`${group.categoryLabel} note`}
-                                        placeholder="Note"
-                                        value={quickNote}
-                                        onChange={(e) =>
-                                          setQuickDraftNotes((prev) => ({
-                                            ...prev,
-                                            [qKey]: e.target.value,
-                                          }))
-                                        }
-                                        className="w-24 sm:w-28 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
-                                      />
-
-                                      <button
-                                        type="submit"
-                                        aria-label={`Save ${group.categoryLabel} entry`}
-                                        className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center transition"
-                                      >
-                                        <Check className="h-4 w-4" />
-                                      </button>
-
-                                      {!showFirstEntryBox && (
-                                        <button
-                                          type="button"
-                                          onClick={() => setOpenQuickAddKey(null)}
-                                          aria-label="Cancel quick add"
-                                          className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-400 flex items-center justify-center"
-                                        >
-                                          <X className="h-3.5 w-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </motion.form>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-
-                {/* Add Field Button & Category Picker */}
-                <div className="pt-1 space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddPicker((v) => !v)}
-                    className="cursor-pointer w-full min-h-[40px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-bold text-emerald-300 transition"
-                  >
-                    <Plus className="h-4 w-4" />
-                    {showAddPicker ? "Hide Field Picker" : "Add Field"}
-                  </button>
-
-                  <AnimatePresence>
-                    {showAddPicker && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        className="overflow-hidden"
-                      >
-                        <div className="rounded-xl bg-[#0D0D0F] border border-white/10 p-3 space-y-3">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                            Everyday Categories
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                            {PRESET_CATEGORIES.map((preset) => {
-                              const exists = dayCategoryGroups.some(
-                                (g) => g.categoryKey === preset.key
-                              );
-                              return (
-                                <button
-                                  key={preset.key}
-                                  type="button"
-                                  onClick={() => handleAddFieldToDay(preset)}
-                                  className={`cursor-pointer flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition ${
-                                    exists
-                                      ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
-                                      : "bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200"
-                                  }`}
-                                >
-                                  <span
-                                    className="h-5 w-5 rounded-md flex items-center justify-center shrink-0"
-                                    style={{
-                                      backgroundColor: `${preset.colorHex}22`,
-                                      color: preset.colorHex,
-                                    }}
-                                  >
-                                    <CategoryIcon iconKey={preset.iconKey} className="h-3 w-3" />
-                                  </span>
-                                  <span className="truncate">{preset.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {/* Custom Category Adder */}
-                          <form
-                            onSubmit={handleAddCustomField}
-                            className="pt-2.5 border-t border-white/[0.07] space-y-2.5"
-                          >
-                            <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                              Custom Category
-                            </div>
-                            <div className="flex gap-2">
-                              <input
-                                type="text"
-                                value={customLabel}
-                                onChange={(e) => setCustomLabel(e.target.value)}
-                                placeholder="e.g. Pet Care, Books..."
-                                className="flex-1 min-w-0 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs text-white"
-                              />
-                              <button
-                                type="submit"
-                                className="cursor-pointer shrink-0 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-3 py-1.5"
-                              >
-                                Add
-                              </button>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-1">
-                                {CUSTOM_ICON_KEYS.map((ik) => (
-                                  <button
-                                    key={ik}
-                                    type="button"
-                                    onClick={() => setCustomIconKey(ik)}
-                                    aria-label={`Choose ${ik} icon`}
-                                    className={`cursor-pointer h-7 w-7 rounded-lg border flex items-center justify-center ${
-                                      customIconKey === ik
-                                        ? "bg-white/15 border-emerald-400 text-white"
-                                        : "bg-white/[0.03] border-white/10 text-zinc-400"
-                                    }`}
-                                  >
-                                    <CategoryIcon iconKey={ik} className="h-3.5 w-3.5" />
-                                  </button>
-                                ))}
-                              </div>
-                              <div className="flex items-center gap-1">
-                                {CUSTOM_COLOR_SWATCHES.map((hex) => (
-                                  <button
-                                    key={hex}
-                                    type="button"
-                                    onClick={() => setCustomColorHex(hex)}
-                                    aria-label={`Choose color ${hex}`}
-                                    className={`cursor-pointer h-5 w-5 rounded-full border-2 ${
-                                      customColorHex === hex ? "border-white scale-110" : "border-transparent"
-                                    }`}
-                                    style={{ backgroundColor: hex }}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                          </form>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
+                </form>
               </div>
-            )}
-          </div>
-        </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  ) : null;
+
+  return (
+    <div className="space-y-4 sm:space-y-5 w-full max-w-full min-w-0">
+      {isMobileScreen ? (
+        <AnimatePresence mode="wait" initial={false}>
+          {selectedDay === null ? (
+            <motion.div
+              key="mobile-screen-calendar"
+              initial={{ opacity: 0, x: -24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="space-y-4"
+            >
+              {monthHeaderElement}
+              {!activeLedger ? emptyLedgerElement : calendarCardElement}
+            </motion.div>
+          ) : (
+            <motion.div
+              key="mobile-screen-day"
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+            >
+              {dayEditorElement}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      ) : (
+        <>
+          {monthHeaderElement}
+          {!activeLedger ? (
+            emptyLedgerElement
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {calendarCardElement}
+              {dayEditorElement}
+            </div>
+          )}
+        </>
       )}
 
       {/* Entry History Modal/Drawer (opened on double-click / double-tap of a category row) */}
