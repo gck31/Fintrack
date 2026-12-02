@@ -113,6 +113,32 @@ export function ModesOptimizerView() {
     };
   }, [loadAll]);
 
+  useEffect(() => {
+    const closeTopOverlay = (): boolean => {
+      if (selectedWalletId !== null) {
+        setSelectedWalletId(null);
+        return true;
+      }
+      if (showAddWallet) {
+        setShowAddWallet(false);
+        return true;
+      }
+      return false;
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeTopOverlay();
+    };
+    const handleAndroidBack = (e: Event) => {
+      if (closeTopOverlay()) e.preventDefault();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("fintrack:android-back", handleAndroidBack);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("fintrack:android-back", handleAndroidBack);
+    };
+  }, [selectedWalletId, showAddWallet]);
+
   const handleSelectMonth = (m: string) => {
     setActiveMonth(m);
     setStoredActiveMonth(m);
@@ -207,6 +233,13 @@ export function ModesOptimizerView() {
 
   const bumpTxCount = async (displayedMode: PaymentModeRecord, delta: number) => {
     if (displayedMode.tx_count + delta < 0) return;
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try {
+        navigator.vibrate(10);
+      } catch {
+        // Ignore unsupported vibration errors
+      }
+    }
     if (dynamicState.isDynamic) {
       const currentOffset = getModeTxOffset(activeMonth, displayedMode.id);
       setModeTxOffset(activeMonth, displayedMode.id, currentOffset + delta);
@@ -225,6 +258,13 @@ export function ModesOptimizerView() {
   };
 
   const adjustVoucherSpend = async (voucher: NoteVoucherRecord, deltaSpend: number) => {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try {
+        navigator.vibrate(10);
+      } catch {
+        // Ignore unsupported vibration errors
+      }
+    }
     const nextRemaining = Math.min(
       voucher.total_amount,
       Math.max(0, voucher.remaining_amount - deltaSpend)
@@ -389,7 +429,7 @@ export function ModesOptimizerView() {
             const tagHex = getTagColorHex(tagColorMap, m.name);
             const pillStyle = getTagPillStyle(tagHex);
             return (
-              <div key={m.id} className="obsidian-card rounded-2xl p-4 space-y-3">
+              <div key={m.id} className="obsidian-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span
@@ -499,17 +539,17 @@ export function ModesOptimizerView() {
               value={newRuleTitle}
               onChange={(e) => setNewRuleTitle(e.target.value)}
               placeholder="Card / Channel"
-              className="w-full sm:w-40 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
+              className="w-full sm:w-40 min-w-0 min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
             />
             <input
               value={newRuleText}
               onChange={(e) => setNewRuleText(e.target.value)}
               placeholder="Add cashback routing rule or note..."
-              className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
+              className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
             />
             <button
               type="submit"
-              className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
+              className="min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
             >
               Add Rule
             </button>
@@ -527,7 +567,7 @@ export function ModesOptimizerView() {
             <button
               type="button"
               onClick={() => setShowAddWallet((v) => !v)}
-              className="cursor-pointer inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition"
+              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Add Wallet</span>
@@ -561,7 +601,7 @@ export function ModesOptimizerView() {
                   value={newWalletName}
                   onChange={(e) => setNewWalletName(e.target.value)}
                   placeholder="Wallet or voucher name..."
-                  className="flex-1 min-w-0 rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
+                  className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
                 />
                 <input
                   type="number"
@@ -571,11 +611,11 @@ export function ModesOptimizerView() {
                   onChange={(e) => setNewWalletBalance(e.target.value)}
                   placeholder="Balance ₹"
                   aria-label="Initial wallet balance"
-                  className="w-full sm:w-28 rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                  className="w-full sm:w-28 min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
                 />
                 <button
                   type="submit"
-                  className="cursor-pointer rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
+                  className="cursor-pointer min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
                 >
                   Save
                 </button>
@@ -653,14 +693,14 @@ export function ModesOptimizerView() {
                     </div>
 
                     <div
-                      className="flex items-center gap-2 pt-1"
+                      className="flex flex-wrap items-center gap-2 pt-1"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
                         onClick={() => adjustVoucherSpend(v, 500)}
                         disabled={isExhausted}
-                        className="cursor-pointer flex-1 min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 disabled:opacity-40 active:scale-95 transition"
+                        className="cursor-pointer flex-1 min-w-[76px] min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 disabled:opacity-40 active:scale-95 transition"
                       >
                         - ₹500
                       </button>
@@ -668,14 +708,14 @@ export function ModesOptimizerView() {
                         type="button"
                         onClick={() => adjustVoucherSpend(v, 1000)}
                         disabled={isExhausted}
-                        className="cursor-pointer flex-1 min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 disabled:opacity-40 active:scale-95 transition"
+                        className="cursor-pointer flex-1 min-w-[76px] min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 disabled:opacity-40 active:scale-95 transition"
                       >
                         - ₹1,000
                       </button>
                       <button
                         type="button"
                         onClick={() => openWalletModal(v)}
-                        className="cursor-pointer min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-300 active:scale-95 transition"
+                        className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-300 active:scale-95 transition"
                       >
                         <Pencil className="h-3 w-3" />
                         <span>Edit</span>
@@ -684,7 +724,7 @@ export function ModesOptimizerView() {
                         <button
                           type="button"
                           onClick={() => handleDeleteWallet(v)}
-                          className="cursor-pointer min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 px-3 py-2 text-xs font-semibold text-rose-300 active:scale-95 transition"
+                          className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 px-3 py-2 text-xs font-semibold text-rose-300 active:scale-95 transition"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>Delete Wallet</span>
@@ -729,7 +769,8 @@ export function ModesOptimizerView() {
                 <button
                   type="button"
                   onClick={() => setSelectedWalletId(null)}
-                  className="cursor-pointer p-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                  aria-label="Close wallet modal"
+                  className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -750,7 +791,7 @@ export function ModesOptimizerView() {
                     onChange={(e) => setEditBalanceInput(e.target.value)}
                     placeholder="New balance ₹"
                     aria-label="New wallet balance"
-                    className="rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-sm font-mono text-white"
+                    className="min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-sm font-mono text-white"
                   />
                   <input
                     type="text"
@@ -758,7 +799,7 @@ export function ModesOptimizerView() {
                     onChange={(e) => setEditBalanceNote(e.target.value)}
                     placeholder="Optional note (e.g., Grocery order)"
                     aria-label="Balance change note"
-                    className="rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
+                    className="min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -767,7 +808,7 @@ export function ModesOptimizerView() {
                       <button
                         type="button"
                         onClick={() => handleDeleteWallet(selectedWallet)}
-                        className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 px-3.5 py-2 text-xs font-semibold text-rose-300"
+                        className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 px-3.5 py-2 text-xs font-semibold text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Delete Wallet
@@ -776,7 +817,7 @@ export function ModesOptimizerView() {
                   </div>
                   <button
                     type="submit"
-                    className="cursor-pointer rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
+                    className="cursor-pointer min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
                   >
                     Save Balance
                   </button>

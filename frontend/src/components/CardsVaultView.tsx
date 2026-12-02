@@ -113,6 +113,23 @@ export function CardsVaultView() {
     };
   }, [loadVault]);
 
+  useEffect(() => {
+    if (!detailCard) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailCard(null);
+    };
+    const handleAndroidBack = (e: Event) => {
+      e.preventDefault();
+      setDetailCard(null);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("fintrack:android-back", handleAndroidBack);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("fintrack:android-back", handleAndroidBack);
+    };
+  }, [detailCard]);
+
   const stats = useMemo(() => {
     const totalLimit = cards.reduce((s, c) => s + c.card_limit, 0);
     const totalDue = cards.reduce((s, c) => {
@@ -144,6 +161,13 @@ export function CardsVaultView() {
   };
 
   const handleMarkPaid = async (card: CreditCardRecord) => {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try {
+        navigator.vibrate(10);
+      } catch {
+        // Ignore unsupported vibration errors
+      }
+    }
     const draftVal = dueDrafts[card.id] ?? String(card.amount_due);
     const amountPaid = Math.max(0, Math.round((parseFloat(draftVal) || 0) * 100) / 100);
     const billingMonth = getStoredActiveMonth();
@@ -199,14 +223,14 @@ export function CardsVaultView() {
           <button
             onClick={handleRefreshIntel}
             disabled={refreshingIntel}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] px-3 py-2 text-xs font-semibold text-zinc-200 transition active:scale-95 disabled:opacity-50"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] px-3 py-2 text-xs font-semibold text-zinc-200 transition active:scale-95 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${refreshingIntel ? "animate-spin" : ""}`} />
             Refresh Intel
           </button>
           <button
             onClick={() => handleResetBillingCycle()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Start New Billing Cycle
@@ -309,7 +333,7 @@ export function CardsVaultView() {
               <button
                 key={c.id}
                 onClick={() => setActiveStackIndex(idx)}
-                className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium border transition ${
+                className={`shrink-0 min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
                   idx === activeStackIndex
                     ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
                     : "bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
@@ -380,7 +404,7 @@ export function CardsVaultView() {
             <motion.div
               key={card.id}
               whileHover={{ y: -2 }}
-              className={`keep-dark-card rounded-2xl border p-5 bg-gradient-to-br ${cardGradient(
+              className={`keep-dark-card min-w-0 max-w-full rounded-2xl border p-4 sm:p-5 bg-gradient-to-br ${cardGradient(
                 card
               )} flex flex-col justify-between gap-4`}
             >
@@ -414,21 +438,22 @@ export function CardsVaultView() {
                   <button
                     type="button"
                     onClick={() => setDetailCard(card)}
-                    className="shrink-0 p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-zinc-300"
+                    aria-label={`View ${card.card} intelligence`}
+                    className="shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.14] text-zinc-300"
                     title="View Card Intel & Fine Print"
                   >
-                    <Info className="h-3.5 w-3.5" />
+                    <Info className="h-4 w-4" />
                   </button>
                 </div>
 
                 {/* Always-Editable Inline Amount Due + Limit */}
                 <div className="mt-4 flex items-end justify-between gap-3">
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
                       <span>Amount Due</span>
                       <HelpTip text="Type statement balance directly here. Clicking Mark Paid records this amount in Payment History and resets due to ₹0." />
                     </label>
-                    <div className="flex items-center rounded-xl bg-black/40 border border-white/15 focus-within:border-emerald-500/60 px-2.5 py-1.5">
+                    <div className="flex items-center min-h-[42px] rounded-xl bg-black/40 border border-white/15 focus-within:border-emerald-500/60 px-2.5 py-1.5">
                       <span className="text-sm font-mono text-zinc-400 mr-1">₹</span>
                       <input
                         type="number"
@@ -485,7 +510,7 @@ export function CardsVaultView() {
 
               {/* Statement / Due Badges + Mark Paid */}
               <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] text-zinc-300">
                     <span className="inline-flex items-center gap-1 rounded-lg bg-black/30 px-2 py-1 border border-white/[0.06]">
                       <Sparkles className="h-3 w-3 text-zinc-400" />
@@ -503,7 +528,8 @@ export function CardsVaultView() {
                         type="button"
                         onClick={() => handleResetBillingCycle(card.id)}
                         title="Reset cycle for this card"
-                        className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-zinc-400 hover:text-white"
+                        aria-label={`Reset cycle for ${card.card}`}
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-zinc-400 hover:text-white"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                       </button>
@@ -511,7 +537,7 @@ export function CardsVaultView() {
                     <button
                       type="button"
                       onClick={() => handleMarkPaid(card)}
-                      className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                      className={`min-h-[40px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                         isPaid && effectiveDue === 0
                           ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
                           : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35"
@@ -532,7 +558,7 @@ export function CardsVaultView() {
                     onClick={() =>
                       setExpandedHistory((prev) => ({ ...prev, [card.id]: !historyOpen }))
                     }
-                    className="w-full flex items-center justify-between rounded-lg bg-black/25 hover:bg-black/40 px-2.5 py-1.5 text-[11px] text-zinc-400 transition"
+                    className="w-full min-h-[40px] flex items-center justify-between rounded-xl bg-black/25 hover:bg-black/40 px-3 py-1.5 text-[11px] text-zinc-400 transition"
                   >
                     <span className="flex items-center gap-1.5">
                       <History className="h-3 w-3 text-emerald-400" />
@@ -601,7 +627,8 @@ export function CardsVaultView() {
                 </span>
                 <button
                   onClick={() => setDetailCard(null)}
-                  className="p-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                  aria-label="Close card intelligence sheet"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
                   <X className="h-4 w-4" />
                 </button>

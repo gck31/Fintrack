@@ -373,6 +373,41 @@ export function SyncExportView() {
     };
   }, [fetchQr, fetchAppVersion, loadMeta]);
 
+  useEffect(() => {
+    const closeTopDrawer = (): boolean => {
+      if (showQrPanel) {
+        setShowQrPanel(false);
+        return true;
+      }
+      if (showSyncKeyPanel) {
+        setShowSyncKeyPanel(false);
+        return true;
+      }
+      if (showAdvancedSync) {
+        setShowAdvancedSync(false);
+        return true;
+      }
+      if (stepsOpenByMode[activeMode]) {
+        setStepsOpenByMode((prev) => ({ ...prev, [activeMode]: false }));
+        return true;
+      }
+      return false;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeTopDrawer();
+    };
+    const handleAndroidBack = (e: Event) => {
+      if (closeTopDrawer()) e.preventDefault();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("fintrack:android-back", handleAndroidBack);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("fintrack:android-back", handleAndroidBack);
+    };
+  }, [showQrPanel, showSyncKeyPanel, showAdvancedSync, stepsOpenByMode, activeMode]);
+
   const switchMode = (nextMode: SyncMode) => {
     if (nextMode === activeMode) return;
     const prevIdx = MODE_ORDER.indexOf(activeMode);

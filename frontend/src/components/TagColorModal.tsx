@@ -192,7 +192,8 @@ export function TagColorModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                aria-label="Close tag colors"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
               >
                 <X className="h-4 w-4" />
               </button>
