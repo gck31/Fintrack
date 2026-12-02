@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertCircle,
   Check,
+  ChevronDown,
   Copy,
   Database,
   Download,
@@ -12,9 +14,11 @@ import {
   EyeOff,
   KeyRound,
   Laptop,
+  ListChecks,
   QrCode,
   RefreshCw,
   Server,
+  SlidersHorizontal,
   Smartphone,
   Wifi,
 } from "lucide-react";
@@ -38,6 +42,77 @@ import {
 } from "@/lib/sync";
 import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+
+type SyncMode = "sync" | "app" | "backups";
+
+const MODE_TABS: Array<{
+  id: SyncMode;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "sync", label: "Sync", icon: RefreshCw },
+  { id: "app", label: "App & APK", icon: Smartphone },
+  { id: "backups", label: "Backups", icon: Download },
+];
+
+const MODE_ORDER: SyncMode[] = ["sync", "app", "backups"];
+
+const VISUAL_STEPS_BY_MODE: Record<
+  SyncMode,
+  Array<{ step: number; title: string; desc: string }>
+> = {
+  sync: [
+    {
+      step: 1,
+      title: "Join Same Wi-Fi",
+      desc: "Keep your phone and laptop on the same home Wi-Fi with FinTrack Docker running.",
+    },
+    {
+      step: 2,
+      title: "Verify Server URL",
+      desc: "Confirm Mobile Server URL matches http://<LAN_IP>:<BACKEND_PORT> (or tap Use Detected LAN URL).",
+    },
+    {
+      step: 3,
+      title: "Tap Sync Now",
+      desc: "Merges phone IndexedDB and laptop SQLite cleanly by updated_at timestamp.",
+    },
+  ],
+  app: [
+    {
+      step: 1,
+      title: "Check Versions",
+      desc: "Compare Running Client against Server Latest APK while connected over Wi-Fi.",
+    },
+    {
+      step: 2,
+      title: "Reload vs. Native APK",
+      desc: "Reload handles web/UI/tool changes; install the APK only for native Android updates.",
+    },
+    {
+      step: 3,
+      title: "Install Over Wi-Fi",
+      desc: "Tap Update App APK and accept Android's installer prompt—your local data stays intact.",
+    },
+  ],
+  backups: [
+    {
+      step: 1,
+      title: "Sync Latest Edits",
+      desc: "Run Sync Now first if you have pending phone changes so SQLite includes everything.",
+    },
+    {
+      step: 2,
+      title: "Pick Snapshot",
+      desc: "Download the Complete Backup Bundle (.csv) or export a single table snapshot.",
+    },
+    {
+      step: 3,
+      title: "Archive Safely",
+      desc: "Formula-safe CSV files open cleanly in Excel, Google Sheets, or offline cold backups.",
+    },
+  ],
+};
 
 interface AppVersionInfo {
   latest_version: string;
@@ -66,11 +141,121 @@ function getDetectedApiUrl(payload: QrPayload | null): string {
   );
 }
 
+function extractUrlPort(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.port) return parsed.port;
+    return parsed.protocol === "https:" ? "443" : "80";
+  } catch {
+    return null;
+  }
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(target.closest("button, input, textarea, select, a"));
+}
+
+function triggerHaptic(ms = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
+
+function VisualStepsDrawer({
+  mode,
+  open,
+  onToggle,
+}: {
+  mode: SyncMode;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const steps = VISUAL_STEPS_BY_MODE[mode];
+
+  return (
+    <div className="space-y-3">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className={`cursor-pointer inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+          open
+            ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+            : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
+        }`}
+      >
+        <ListChecks className="h-3.5 w-3.5 text-emerald-400" />
+        <span>Visual Steps</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
+              {steps.map((item, idx) => (
+                <div
+                  key={item.step}
+                  className="relative rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                      <span className="h-5 w-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] flex items-center justify-center shrink-0">
+                        {item.step}
+                      </span>
+                      <span>{item.title}</span>
+                    </span>
+                    {idx < steps.length - 1 && (
+                      <span className="hidden md:inline text-[11px] font-mono text-zinc-600">
+                        →
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-400">{item.desc}</p>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function SyncExportView() {
+  const [activeMode, setActiveMode] = useState<SyncMode>("sync");
+  const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
+
+  // Per-mode Visual Steps toggles
+  const [stepsOpenByMode, setStepsOpenByMode] = useState<Record<SyncMode, boolean>>({
+    sync: false,
+    app: false,
+    backups: false,
+  });
+
+  // Collapsible secondary controls inside Sync mode
+  const [showQrPanel, setShowQrPanel] = useState(false);
+  const [showSyncKeyPanel, setShowSyncKeyPanel] = useState(false);
+  const [showAdvancedSync, setShowAdvancedSync] = useState(false);
+
   const [qrData, setQrData] = useState<QrPayload | null>(null);
   const [hostOverride, setHostOverride] = useState("");
   const [hostError, setHostError] = useState<string | null>(null);
   const [mobileServerUrl, setMobileServerUrl] = useState("");
+  const [savedServerUrl, setSavedServerUrl] = useState("");
   const [serverUrlError, setServerUrlError] = useState<string | null>(null);
   const [serverSavedToast, setServerSavedToast] = useState(false);
   const [syncAccessKey, setSyncAccessKey] = useState("");
@@ -81,7 +266,10 @@ export function SyncExportView() {
   const [lastResult, setLastResult] = useState<SyncResult | null>(null);
   const [appVersion, setAppVersion] = useState<AppVersionInfo | null>(null);
   const [apkDownloadingToast, setApkDownloadingToast] = useState(false);
+
   const guide = useSectionGuide("sync");
+  const swipeStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
+
   const [meta, setMeta] = useState({
     clientId: "",
     lastSyncedAt: "Never",
@@ -167,7 +355,9 @@ export function SyncExportView() {
   useEffect(() => {
     const savedHost =
       typeof window !== "undefined" ? localStorage.getItem("fintrack_lan_host") || "" : "";
+    const storedUrl = getStoredMobileServerUrl();
     setHostOverride(savedHost);
+    setSavedServerUrl(storedUrl);
     setMobileServerUrl(getEffectiveMobileServerUrl(savedHost || undefined));
     setSyncAccessKey(getStoredSyncKey());
     fetchQr(savedHost);
@@ -183,6 +373,51 @@ export function SyncExportView() {
     };
   }, [fetchQr, fetchAppVersion, loadMeta]);
 
+  const switchMode = (nextMode: SyncMode) => {
+    if (nextMode === activeMode) return;
+    const prevIdx = MODE_ORDER.indexOf(activeMode);
+    const nextIdx = MODE_ORDER.indexOf(nextMode);
+    setSwipeDir(nextIdx >= prevIdx ? 1 : -1);
+    setActiveMode(nextMode);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    swipeStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      ignore: isInteractiveTarget(e.target),
+    };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || start.ignore || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      const idx = MODE_ORDER.indexOf(activeMode);
+      if (dx < 0 && idx < MODE_ORDER.length - 1) {
+        triggerHaptic(10);
+        switchMode(MODE_ORDER[idx + 1]);
+      } else if (dx > 0 && idx > 0) {
+        triggerHaptic(10);
+        switchMode(MODE_ORDER[idx - 1]);
+      }
+    }
+  };
+
+  const portMismatchHint = useMemo(() => {
+    if (!qrData?.backend_port || !savedServerUrl) return null;
+    const savedPort = extractUrlPort(savedServerUrl);
+    if (!savedPort || savedPort === String(qrData.backend_port)) return null;
+    return {
+      savedPort,
+      detectedPort: String(qrData.backend_port),
+    };
+  }, [qrData, savedServerUrl]);
+
   const handleSaveMobileServerUrl = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = mobileServerUrl.trim();
@@ -192,6 +427,7 @@ export function SyncExportView() {
     }
     setServerUrlError(null);
     const saved = setStoredMobileServerUrl(trimmed);
+    setSavedServerUrl(saved);
     setMobileServerUrl(
       saved || getDetectedApiUrl(qrData) || getEffectiveMobileServerUrl(qrData?.lan_ip, qrData?.backend_port)
     );
@@ -227,11 +463,12 @@ export function SyncExportView() {
       return;
     }
     setServerUrlError(null);
-    const target =
-      setStoredMobileServerUrl(trimmed) ||
-      getEffectiveMobileServerUrl(qrData?.lan_ip, qrData?.backend_port);
-    if (typeof window !== "undefined" && target) {
-      window.location.href = target;
+    const target = setStoredMobileServerUrl(trimmed);
+    setSavedServerUrl(target);
+    const effectiveTarget =
+      target || getEffectiveMobileServerUrl(qrData?.lan_ip, qrData?.backend_port);
+    if (typeof window !== "undefined" && effectiveTarget) {
+      window.location.href = effectiveTarget;
     }
   };
 
@@ -295,15 +532,18 @@ export function SyncExportView() {
     window.location.href = resolveApiUrl(`/api/export/csv?dataset=${dataset}`);
   };
 
+  const hasApkUpdate = Boolean(appVersion && appVersion.latest_version !== FINTRACK_CLIENT_VERSION);
+
   return (
     <div className="space-y-6 w-full max-w-full min-w-0">
+      {/* Header + High-Level ? Guide */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Wi-Fi Sync &amp; Backup Export
+            Wi-Fi Sync &amp; Backups
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Sync local IndexedDB with laptop SQLite over home Wi-Fi or export CSV backups.
+            Calm local-first sync with laptop SQLite, Wi-Fi APK updates, and CSV backups.
           </p>
         </div>
         <GuideToggleButton open={guide.open} onClick={guide.toggle} />
@@ -329,410 +569,665 @@ export function SyncExportView() {
         ]}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
-        {/* QR Code Mobile Pairing */}
-        <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full flex flex-col items-center text-center space-y-4">
-          <div className="w-full flex items-center justify-between">
-            <span className="text-sm font-semibold text-white flex items-center gap-2">
-              <QrCode className="h-4 w-4 text-emerald-400" />
-              Pair Mobile PWA
-              <HelpTip text="Scan with your phone on the same Wi-Fi network and add to Home Screen to run FinTrack completely offline." />
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-              <Wifi className="h-3 w-3" /> Same Wi-Fi
-            </span>
-          </div>
+      {/* Focused Mode Switcher Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Sync and Export sections"
+          className="inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
+        >
+          {MODE_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeMode === tab.id;
+            const showPendingDot = tab.id === "sync" && meta.pending > 0;
+            const showUpdateDot = tab.id === "app" && hasApkUpdate;
 
-          <div className="mx-auto rounded-2xl bg-[#0D0D0F] border border-white/10 p-4 shadow-inner">
-            {qrData?.qr_data_url ? (
-              <img
-                src={qrData.qr_data_url}
-                alt="FinTrack LAN Pairing QR"
-                className="h-[200px] w-[200px] rounded-lg mx-auto"
-              />
-            ) : (
-              <div className="h-[200px] w-[200px] flex items-center justify-center text-xs text-zinc-500">
-                Connect to backend for QR
-              </div>
-            )}
-          </div>
-
-          {qrData && (
-            <div className="w-full space-y-2">
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5">
-                <span className="text-xs font-mono text-emerald-400 truncate">
-                  {qrData.pair_url}
-                </span>
-                <button
-                  onClick={handleCopy}
-                  className="shrink-0 flex items-center gap-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-xs text-zinc-200"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? "Copied" : "Copy"}
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-zinc-400">
-                <span>Web UI :{qrData.frontend_port}</span>
-                <span className="truncate">API {qrData.api_url}</span>
-              </div>
-
-              {qrData.is_docker_bridge_guess && (
-                <p className="text-[11px] text-amber-300/90 text-left bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5">
-                  Docker bridge IP detected ({qrData.lan_ip}). Enter your laptop&apos;s Wi-Fi IPv4
-                  below (or set <code className="font-mono">HOST_LAN_IP</code>) so your phone can reach it.
-                </p>
-              )}
-
-              <form onSubmit={handleApplyHost} className="flex gap-2 pt-1 min-w-0">
-                <input
-                  value={hostOverride}
-                  onChange={(e) => {
-                    setHostOverride(e.target.value);
-                    if (hostError) setHostError(null);
-                  }}
-                  placeholder="Override LAN IP (e.g. 192.168.1.42)"
-                  className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
-                />
-                <button
-                  type="submit"
-                  className="shrink-0 rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2 text-xs font-semibold text-white"
-                >
-                  Update QR
-                </button>
-              </form>
-              {hostError && (
-                <p className="text-[11px] text-rose-400 text-left">{hostError}</p>
-              )}
-            </div>
-          )}
-
-          <p className="text-xs text-zinc-500 leading-relaxed">
-            Scan on your phone camera, open in Chrome/Safari, and tap{" "}
-            <strong className="text-zinc-300">Add to Home Screen</strong> to install the offline PWA.
-          </p>
-
-          {/* Configurable Mobile Server URL (useful inside Capacitor APK when laptop LAN IP changes) */}
-          <div className="w-full pt-3 border-t border-white/[0.07] text-left space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Server className="h-3.5 w-3.5 text-amber-400" />
-                Mobile Server URL
-                <HelpTip text="Overrides the server URL used for Wi-Fi sync from the Android APK or PWA if your laptop's IP or backend port changes, without rebuilding the APK." />
-              </span>
-              <div className="flex items-center gap-2">
-                {serverSavedToast && (
-                  <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleUseDetectedLanUrl}
-                  className="rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 transition"
-                >
-                  Use Detected LAN URL
-                </button>
-              </div>
-            </div>
-            <form onSubmit={handleSaveMobileServerUrl} className="flex flex-col sm:flex-row gap-2 min-w-0">
-              <input
-                type="url"
-                value={mobileServerUrl}
-                onChange={(e) => {
-                  setMobileServerUrl(e.target.value);
-                  if (serverUrlError) setServerUrlError(null);
-                }}
-                placeholder={getDetectedApiUrl(qrData) || "http://192.168.0.105:8000"}
-                className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
-              />
-              <div className="flex gap-2 shrink-0">
-                <button
-                  type="submit"
-                  className="flex-1 sm:flex-initial min-h-[38px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-3 py-2 text-xs font-semibold text-emerald-300"
-                >
-                  Save URL
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenMobileServerUrl}
-                  title="Reload app from this Server URL"
-                  className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2 text-xs font-semibold text-zinc-200"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Open
-                </button>
-              </div>
-            </form>
-            {serverUrlError && (
-              <p className="text-[11px] text-rose-400">{serverUrlError}</p>
-            )}
-          </div>
-
-          {/* Optional Sync Access Key (X-FinTrack-Sync-Key) */}
-          <div className="w-full pt-3 border-t border-white/[0.07] text-left space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <KeyRound className="h-3.5 w-3.5 text-emerald-400" />
-                Sync Access Key
-                <HelpTip text="Optional passcode sent as X-FinTrack-Sync-Key on /api/sync and /api/bootstrap when FINTRACK_SYNC_TOKEN is configured on the backend." />
-              </span>
-              {syncKeySavedToast && (
-                <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
-              )}
-            </div>
-            <form onSubmit={handleSaveSyncKey} className="flex flex-col sm:flex-row gap-2 min-w-0">
-              <div className="relative flex-1 min-w-0">
-                <input
-                  type={showSyncKey ? "text" : "password"}
-                  value={syncAccessKey}
-                  onChange={(e) => setSyncAccessKey(e.target.value)}
-                  placeholder="Optional (leave blank if disabled)"
-                  aria-label="Sync Access Key"
-                  className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-9 py-2 text-xs text-white font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSyncKey((v) => !v)}
-                  aria-label={showSyncKey ? "Hide sync access key" : "Show sync access key"}
-                  className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white"
-                >
-                  {showSyncKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-              </div>
+            return (
               <button
-                type="submit"
-                className="shrink-0 min-h-[38px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3.5 py-2 text-xs font-semibold text-zinc-200"
-              >
-                Save Key
-              </button>
-            </form>
-          </div>
-        </div>
-
-        {/* Bidirectional Sync Status & Export */}
-        <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
-          <div className="obsidian-card rounded-2xl p-4 sm:p-6 min-w-0 max-w-full space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Database className="h-4 w-4 text-emerald-400" />
-                  Bidirectional Timestamp Sync
-                </h2>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Compares <code className="font-mono text-zinc-300">updated_at</code> across Mobile IndexedDB and Laptop SQLite
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
-                <Smartphone className="h-4 w-4 text-emerald-400" />
-                <span>⇄</span>
-                <Laptop className="h-4 w-4 text-amber-400" />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
-                <div className="text-zinc-500">Pending Local Edits</div>
-                <div className="text-lg font-bold font-mono text-amber-400 mt-0.5">
-                  {meta.pending}
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
-                <div className="text-zinc-500">Expenses / Months</div>
-                <div className="text-lg font-bold font-mono text-white mt-0.5">
-                  {meta.expenses} <span className="text-xs text-zinc-500">/ {meta.monthly}</span>
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3 col-span-2 sm:col-span-1">
-                <div className="text-zinc-500">Cards · Modes · Notes · Tags</div>
-                <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
-                  {meta.cards} · {meta.modes} · {meta.notes} · {meta.tags}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
-              <div className="text-xs text-zinc-400 space-y-0.5">
-                <div>
-                  Last Sync: <span className="text-zinc-200 font-medium">{meta.lastSyncedAt}</span>
-                </div>
-                <div className="font-mono text-[11px] text-zinc-500 truncate max-w-[260px]">
-                  Device ID: {meta.clientId}
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => handleManualSync(false)}
-                  disabled={syncing}
-                  className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-                  {syncing ? "Syncing..." : "Sync Now"}
-                </motion.button>
-                <button
-                  onClick={() => handleManualSync(true)}
-                  disabled={syncing}
-                  className="w-full sm:w-auto min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-semibold text-xs px-4 py-2.5 transition"
-                >
-                  Full Reconcile
-                </button>
-              </div>
-            </div>
-
-            {lastResult && (
-              <div
-                className={`rounded-xl p-3 text-xs border ${
-                  lastResult.ok
-                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                    : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => switchMode(tab.id)}
+                className={`cursor-pointer flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  isActive
+                    ? "bg-emerald-500 text-black shadow-sm"
+                    : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
                 }`}
               >
-                {lastResult.ok && lastResult.stats ? (
-                  <span>
-                    Sync complete · Pushed {lastResult.stats.pushed_total} (accepted{" "}
-                    {lastResult.stats.inserted + lastResult.stats.updated_from_client}, server-newer{" "}
-                    {lastResult.stats.kept_server}) · Pulled {lastResult.stats.pulled_total} records.
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{tab.label}</span>
+                {showPendingDot && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                      isActive ? "bg-black/20 text-black" : "bg-amber-500/20 text-amber-300"
+                    }`}
+                  >
+                    {meta.pending}
                   </span>
-                ) : (
-                  <span>Sync failed: {lastResult.error}</span>
                 )}
-              </div>
-            )}
-          </div>
+                {showUpdateDot && (
+                  <span
+                    title="APK update available"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isActive ? "bg-black" : "bg-amber-400"
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[11px] text-zinc-500 sm:hidden text-center">
+          Swipe left or right to switch views
+        </span>
+      </div>
 
-          {/* Client & Android APK Wi-Fi OTA Update */}
-          <div className="obsidian-card rounded-2xl p-4 sm:p-6 min-w-0 max-w-full space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Smartphone className="h-4 w-4 text-emerald-400" />
-                  Client &amp; App Version
-                  <HelpTip text="Checks the laptop server for a newer Android APK build and installs it directly over Wi-Fi without needing external apps." />
-                </h2>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Direct Wi-Fi APK distribution from your laptop Docker server
-                </p>
-              </div>
-              {appVersion && appVersion.latest_version !== FINTRACK_CLIENT_VERSION ? (
-                <span className="self-start sm:self-auto rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-300">
-                  Update Available (v{appVersion.latest_version})
-                </span>
-              ) : (
-                <span className="self-start sm:self-auto rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
-                  v{FINTRACK_CLIENT_VERSION}
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
-                <div className="text-zinc-500">Running Client</div>
-                <div className="text-base font-bold font-mono text-white mt-0.5">
-                  v{FINTRACK_CLIENT_VERSION}
+      {/* Swipeable Mode Container */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="w-full max-w-full min-w-0 overflow-hidden"
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          {activeMode === "sync" && (
+            <motion.div
+              key="mode-sync"
+              initial={{ opacity: 0, x: swipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: swipeDir * -24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="space-y-5"
+            >
+              {/* Primary Sync Card */}
+              <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-white flex items-center gap-2">
+                      <Database className="h-4 w-4 text-emerald-400" />
+                      <span>Bidirectional LAN Sync</span>
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Syncs local IndexedDB with laptop SQLite over home Wi-Fi
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
+                    <Smartphone className="h-4 w-4 text-emerald-400" />
+                    <span>⇄</span>
+                    <Laptop className="h-4 w-4 text-amber-400" />
+                  </div>
                 </div>
-              </div>
-              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
-                <div className="text-zinc-500">Server Latest APK</div>
-                <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
-                  {appVersion ? `v${appVersion.latest_version}` : "Offline"}
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3 col-span-2 sm:col-span-1">
-                <div className="text-zinc-500">APK Build Size</div>
-                <div className="text-sm font-mono font-semibold text-zinc-200 mt-0.5">
-                  {appVersion?.apk_available
-                    ? `${(appVersion.apk_size_bytes / (1024 * 1024)).toFixed(2)} MB`
-                    : "Not built"}
-                </div>
-              </div>
-            </div>
 
-            {appVersion?.apk_updated_at && (
-              <div className="text-[11px] text-zinc-500 font-mono">
-                Server APK built: {new Date(appVersion.apk_updated_at).toLocaleString()}
-              </div>
-            )}
+                {/* Per-mode Visual Steps Toggle */}
+                <VisualStepsDrawer
+                  mode="sync"
+                  open={stepsOpenByMode.sync}
+                  onToggle={() =>
+                    setStepsOpenByMode((prev) => ({ ...prev, sync: !prev.sync }))
+                  }
+                />
 
-            {appVersion?.apk_available && (
-              <div className="space-y-2">
-                <a
-                  href={resolveApiUrl(appVersion.download_url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => {
-                    setApkDownloadingToast(true);
-                    setTimeout(() => setApkDownloadingToast(false), 4000);
-                  }}
-                  className={`w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl font-bold text-xs py-3 transition active:scale-[0.99] ${
-                    appVersion.latest_version !== FINTRACK_CLIENT_VERSION
-                      ? "bg-emerald-500 hover:bg-emerald-400 text-black shadow-lg shadow-emerald-500/20"
-                      : "bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300"
-                  }`}
-                >
-                  <Download className="h-4 w-4" />
-                  {appVersion.latest_version !== FINTRACK_CLIENT_VERSION
-                    ? `Update App APK (v${appVersion.latest_version})`
-                    : `Update / Download App APK (v${appVersion.latest_version})`}
-                </a>
-                {apkDownloadingToast && (
-                  <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3 py-2 text-xs font-medium text-emerald-300 text-center">
-                    Downloading APK over Wi-Fi...
+                {/* Mobile Server URL */}
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Server className="h-3.5 w-3.5 text-amber-400" />
+                      Mobile Server URL
+                      <HelpTip text="Direct backend URL used by Android APK or PWA sync (http://<LAN_IP>:<BACKEND_PORT>), editable anytime without rebuilding the APK." />
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {serverSavedToast && (
+                        <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleUseDetectedLanUrl}
+                        className="cursor-pointer rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 transition"
+                      >
+                        Use Detected LAN URL
+                      </button>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleSaveMobileServerUrl}
+                    className="flex flex-col sm:flex-row gap-2 min-w-0"
+                  >
+                    <input
+                      type="url"
+                      value={mobileServerUrl}
+                      onChange={(e) => {
+                        setMobileServerUrl(e.target.value);
+                        if (serverUrlError) setServerUrlError(null);
+                      }}
+                      placeholder={getDetectedApiUrl(qrData) || "http://192.168.0.105:8000"}
+                      className="flex-1 min-w-0 rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
+                    />
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        type="submit"
+                        className="cursor-pointer flex-1 sm:flex-initial min-h-[38px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-3.5 py-2 text-xs font-semibold text-emerald-300"
+                      >
+                        Save URL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenMobileServerUrl}
+                        title="Reload app from this Server URL"
+                        className="cursor-pointer min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2 text-xs font-semibold text-zinc-200"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Open
+                      </button>
+                    </div>
+                  </form>
+
+                  {portMismatchHint && (
+                    <p className="text-[11px] text-amber-300/90 flex items-start gap-1.5 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2.5 py-2">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Detected laptop backend is on port{" "}
+                        <code className="font-mono font-semibold">:{portMismatchHint.detectedPort}</code>{" "}
+                        while your saved URL uses{" "}
+                        <code className="font-mono font-semibold">:{portMismatchHint.savedPort}</code>.
+                        Tap <strong>Use Detected LAN URL</strong> and save to update.
+                      </span>
+                    </p>
+                  )}
+                  {serverUrlError && <p className="text-[11px] text-rose-400">{serverUrlError}</p>}
+                </div>
+
+                {/* Pending Edits, Last Sync & Primary Sync Now CTA */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
+                    <div className="text-zinc-500">Pending Local Edits</div>
+                    <div className="text-xl font-bold font-mono text-amber-400 mt-0.5 tabular-nums">
+                      {meta.pending}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
+                    <div className="text-zinc-500">Last Sync</div>
+                    <div className="text-sm font-semibold text-zinc-100 mt-1">
+                      {meta.lastSyncedAt}
+                    </div>
+                    <div className="font-mono text-[10px] text-zinc-500 truncate mt-0.5">
+                      Device: {meta.clientId}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => handleManualSync(false)}
+                    disabled={syncing}
+                    className="cursor-pointer w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-6 py-2.5 transition disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+                    {syncing ? "Syncing..." : "Sync Now"}
+                  </motion.button>
+
+                  {/* Tucked Secondary Toggles */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQrPanel((v) => !v)}
+                      aria-expanded={showQrPanel}
+                      className={`cursor-pointer min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                        showQrPanel
+                          ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                          : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
+                      }`}
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Pair / QR Code</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowSyncKeyPanel((v) => !v)}
+                      aria-expanded={showSyncKeyPanel}
+                      className={`cursor-pointer min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                        showSyncKeyPanel
+                          ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                          : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
+                      }`}
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>Sync Access Key</span>
+                      {syncAccessKey && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Key saved" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedSync((v) => !v)}
+                      aria-expanded={showAdvancedSync}
+                      className={`cursor-pointer min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                        showAdvancedSync
+                          ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                          : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>Full Reconcile</span>
+                    </button>
+                  </div>
+                </div>
+
+                {lastResult && (
+                  <div
+                    className={`rounded-xl p-3 text-xs border ${
+                      lastResult.ok
+                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                        : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                    }`}
+                  >
+                    {lastResult.ok && lastResult.stats ? (
+                      <span>
+                        Sync complete · Pushed {lastResult.stats.pushed_total} (accepted{" "}
+                        {lastResult.stats.inserted + lastResult.stats.updated_from_client},
+                        server-newer {lastResult.stats.kept_server}) · Pulled{" "}
+                        {lastResult.stats.pulled_total} records.
+                      </span>
+                    ) : (
+                      <span>Sync failed: {lastResult.error}</span>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* One-Click CSV Backup Export */}
-          <div className="obsidian-card rounded-2xl p-6 space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Download className="h-4 w-4 text-amber-400" />
-                One-Click CSV Backup Export
-              </h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Export live SQLite snapshots directly to CSV for Excel or cold backup
-              </p>
-            </div>
+              {/* Tucked Panel 1: Pair / QR Code */}
+              <AnimatePresence initial={false}>
+                {showQrPanel && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="obsidian-card rounded-2xl p-4 sm:p-6 flex flex-col items-center text-center space-y-4">
+                      <div className="w-full flex items-center justify-between">
+                        <span className="text-sm font-semibold text-white flex items-center gap-2">
+                          <QrCode className="h-4 w-4 text-emerald-400" />
+                          Pair Mobile PWA
+                          <HelpTip text="Scan with your phone on the same Wi-Fi network and add to Home Screen to run FinTrack completely offline." />
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                          <Wifi className="h-3 w-3" /> Same Wi-Fi
+                        </span>
+                      </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                onClick={() => downloadCsv("all")}
-                className="sm:col-span-2 w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 py-3 text-xs font-bold text-amber-300 transition active:scale-[0.99]"
-              >
-                <Download className="h-4 w-4" />
-                Download Complete Backup Bundle (.csv)
-              </button>
-              <button
-                onClick={() => downloadCsv("expenses")}
-                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
-              >
-                <span>Expenses + Monthly Matrix</span>
-                <Download className="h-3.5 w-3.5 text-zinc-400" />
-              </button>
-              <button
-                onClick={() => downloadCsv("cards")}
-                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
-              >
-                <span>Credit Cards Vault</span>
-                <Download className="h-3.5 w-3.5 text-zinc-400" />
-              </button>
-              <button
-                onClick={() => downloadCsv("modes")}
-                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
-              >
-                <span>Payment Modes</span>
-                <Download className="h-3.5 w-3.5 text-zinc-400" />
-              </button>
-              <button
-                onClick={() => downloadCsv("notes")}
-                className="flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] px-4 py-2.5 text-xs font-medium text-zinc-200"
-              >
-                <span>Notes & Vouchers</span>
-                <Download className="h-3.5 w-3.5 text-zinc-400" />
-              </button>
-            </div>
-          </div>
-        </div>
+                      <div className="mx-auto rounded-2xl bg-[#0D0D0F] border border-white/10 p-4 shadow-inner">
+                        {qrData?.qr_data_url ? (
+                          <img
+                            src={qrData.qr_data_url}
+                            alt="FinTrack LAN Pairing QR"
+                            className="h-[190px] w-[190px] rounded-lg mx-auto"
+                          />
+                        ) : (
+                          <div className="h-[190px] w-[190px] flex items-center justify-center text-xs text-zinc-500">
+                            Connect to backend for QR
+                          </div>
+                        )}
+                      </div>
+
+                      {qrData && (
+                        <div className="w-full max-w-md space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5">
+                            <span className="text-xs font-mono text-emerald-400 truncate">
+                              {qrData.pair_url}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopy}
+                              className="cursor-pointer shrink-0 flex items-center gap-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-xs text-zinc-200"
+                            >
+                              {copied ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                              {copied ? "Copied" : "Copy"}
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono text-zinc-400">
+                            <span>Web UI :{qrData.frontend_port}</span>
+                            <span className="truncate">API {qrData.api_url}</span>
+                          </div>
+
+                          {qrData.is_docker_bridge_guess && (
+                            <p className="text-[11px] text-amber-300/90 text-left bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5">
+                              Docker bridge IP detected ({qrData.lan_ip}). Enter your laptop&apos;s
+                              Wi-Fi IPv4 below (or set <code className="font-mono">HOST_LAN_IP</code>)
+                              so your phone can reach it.
+                            </p>
+                          )}
+
+                          <form onSubmit={handleApplyHost} className="flex gap-2 pt-1 min-w-0">
+                            <input
+                              value={hostOverride}
+                              onChange={(e) => {
+                                setHostOverride(e.target.value);
+                                if (hostError) setHostError(null);
+                              }}
+                              placeholder="Override LAN IP (e.g. 192.168.1.42)"
+                              className="flex-1 min-w-0 rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white font-mono"
+                            />
+                            <button
+                              type="submit"
+                              className="cursor-pointer shrink-0 rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2 text-xs font-semibold text-white"
+                            >
+                              Update QR
+                            </button>
+                          </form>
+                          {hostError && (
+                            <p className="text-[11px] text-rose-400 text-left">{hostError}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Tucked Panel 2: Optional Sync Access Key */}
+              <AnimatePresence initial={false}>
+                {showSyncKeyPanel && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                          <KeyRound className="h-3.5 w-3.5 text-emerald-400" />
+                          Sync Access Key
+                          <HelpTip text="Optional passcode sent as X-FinTrack-Sync-Key on /api/sync and /api/bootstrap when FINTRACK_SYNC_TOKEN is configured on the backend." />
+                        </span>
+                        {syncKeySavedToast && (
+                          <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
+                        )}
+                      </div>
+                      <form
+                        onSubmit={handleSaveSyncKey}
+                        className="flex flex-col sm:flex-row gap-2 min-w-0"
+                      >
+                        <div className="relative flex-1 min-w-0">
+                          <input
+                            type={showSyncKey ? "text" : "password"}
+                            value={syncAccessKey}
+                            onChange={(e) => setSyncAccessKey(e.target.value)}
+                            placeholder="Optional (leave blank if disabled)"
+                            aria-label="Sync Access Key"
+                            className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-9 py-2 text-xs text-white font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowSyncKey((v) => !v)}
+                            aria-label={showSyncKey ? "Hide sync access key" : "Show sync access key"}
+                            className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white"
+                          >
+                            {showSyncKey ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                        <button
+                          type="submit"
+                          className="cursor-pointer shrink-0 min-h-[38px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-4 py-2 text-xs font-semibold text-zinc-200"
+                        >
+                          Save Key
+                        </button>
+                      </form>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Tucked Panel 3: Full Reconcile & Local Database Counts */}
+              <AnimatePresence initial={false}>
+                {showAdvancedSync && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            Full Database Reconcile
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-0.5">
+                            Re-compares every record across all tables instead of only changes since
+                            your last sync.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleManualSync(true)}
+                          disabled={syncing}
+                          className="cursor-pointer shrink-0 min-h-[40px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 font-semibold text-xs px-4 py-2 transition disabled:opacity-50"
+                        >
+                          Run Full Reconcile
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-white/[0.06]">
+                        <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
+                          <div className="text-zinc-500">Expenses / Months</div>
+                          <div className="text-base font-bold font-mono text-white mt-0.5">
+                            {meta.expenses}{" "}
+                            <span className="text-xs text-zinc-500">/ {meta.monthly}</span>
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
+                          <div className="text-zinc-500">Cards · Modes · Notes · Tags</div>
+                          <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                            {meta.cards} · {meta.modes} · {meta.notes} · {meta.tags}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          )}
+
+          {activeMode === "app" && (
+            <motion.div
+              key="mode-app"
+              initial={{ opacity: 0, x: swipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: swipeDir * -24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <Smartphone className="h-4 w-4 text-emerald-400" />
+                    <span>App &amp; Android APK Updates</span>
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Direct Wi-Fi APK distribution from your laptop Docker server
+                  </p>
+                </div>
+                {hasApkUpdate && appVersion ? (
+                  <span className="self-start sm:self-auto rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                    Update Available (v{appVersion.latest_version})
+                  </span>
+                ) : (
+                  <span className="self-start sm:self-auto rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                    v{FINTRACK_CLIENT_VERSION}
+                  </span>
+                )}
+              </div>
+
+              {/* Per-mode Visual Steps Toggle */}
+              <VisualStepsDrawer
+                mode="app"
+                open={stepsOpenByMode.app}
+                onToggle={() =>
+                  setStepsOpenByMode((prev) => ({ ...prev, app: !prev.app }))
+                }
+              />
+
+              {/* Plain-English Reload vs APK Explanation */}
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3.5 text-xs leading-relaxed text-zinc-200">
+                <strong className="text-emerald-300">Reload vs. APK Install:</strong> Web UI,
+                calculators, and Daily Ledger updates apply automatically when you reload the app or
+                PWA. You only need to install a new APK when native Android wrapper permissions,
+                plugins, or app version builds change.
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
+                  <div className="text-zinc-500">Running Client</div>
+                  <div className="text-lg font-bold font-mono text-white mt-0.5">
+                    v{FINTRACK_CLIENT_VERSION}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
+                  <div className="text-zinc-500">Server Latest APK</div>
+                  <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
+                    {appVersion ? `v${appVersion.latest_version}` : "Offline"}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5 col-span-2 sm:col-span-1">
+                  <div className="text-zinc-500">APK Build Size</div>
+                  <div className="text-sm font-mono font-semibold text-zinc-200 mt-1">
+                    {appVersion?.apk_available
+                      ? `${(appVersion.apk_size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                      : "Not built"}
+                  </div>
+                </div>
+              </div>
+
+              {appVersion?.apk_updated_at && (
+                <div className="text-[11px] text-zinc-500 font-mono">
+                  Server APK built: {new Date(appVersion.apk_updated_at).toLocaleString()}
+                </div>
+              )}
+
+              {appVersion?.apk_available ? (
+                <div className="space-y-2">
+                  <a
+                    href={resolveApiUrl(appVersion.download_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setApkDownloadingToast(true);
+                      setTimeout(() => setApkDownloadingToast(false), 4000);
+                    }}
+                    className={`w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl font-bold text-xs py-3 transition active:scale-[0.99] ${
+                      hasApkUpdate
+                        ? "bg-emerald-500 hover:bg-emerald-400 text-black shadow-lg shadow-emerald-500/20"
+                        : "bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300"
+                    }`}
+                  >
+                    <Download className="h-4 w-4" />
+                    {hasApkUpdate
+                      ? `Update App APK (v${appVersion.latest_version})`
+                      : `Update / Download App APK (v${appVersion.latest_version})`}
+                  </a>
+                  {apkDownloadingToast && (
+                    <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3 py-2 text-xs font-medium text-emerald-300 text-center">
+                      Downloading APK over Wi-Fi...
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 text-xs text-zinc-400">
+                  {appVersion
+                    ? "No debug APK found on the server yet. Build the APK to enable one-tap Wi-Fi updates."
+                    : "Connect to your laptop backend over Wi-Fi to check for APK updates."}
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {activeMode === "backups" && (
+            <motion.div
+              key="mode-backups"
+              initial={{ opacity: 0, x: swipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: swipeDir * -24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5"
+            >
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <Download className="h-4 w-4 text-amber-400" />
+                  <span>One-Click CSV Backups</span>
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Export live SQLite snapshots directly to CSV for Excel or cold backup
+                </p>
+              </div>
+
+              {/* Per-mode Visual Steps Toggle */}
+              <VisualStepsDrawer
+                mode="backups"
+                open={stepsOpenByMode.backups}
+                onToggle={() =>
+                  setStepsOpenByMode((prev) => ({ ...prev, backups: !prev.backups }))
+                }
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => downloadCsv("all")}
+                  className="cursor-pointer sm:col-span-2 w-full min-h-[46px] flex items-center justify-center gap-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 py-3 text-xs font-bold text-amber-300 transition active:scale-[0.99]"
+                >
+                  <Download className="h-4 w-4" />
+                  Download Complete Backup Bundle (.csv)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv("expenses")}
+                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                >
+                  <span>Expenses + Monthly Matrix</span>
+                  <Download className="h-3.5 w-3.5 text-zinc-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv("cards")}
+                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                >
+                  <span>Credit Cards Vault</span>
+                  <Download className="h-3.5 w-3.5 text-zinc-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv("modes")}
+                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                >
+                  <span>Payment Modes</span>
+                  <Download className="h-3.5 w-3.5 text-zinc-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv("notes")}
+                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                >
+                  <span>Notes &amp; Vouchers</span>
+                  <Download className="h-3.5 w-3.5 text-zinc-400" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );
