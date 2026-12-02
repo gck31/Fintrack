@@ -3,6 +3,9 @@ import {
   db,
   type CardPaymentLogRecord,
   type CreditCardRecord,
+  type DailyLedgerEntryRecord,
+  type DailyLedgerPinRecord,
+  type DailyLedgerRecord,
   type ExpenseRecord,
   type GoalProfileRecord,
   type GoalRecord,
@@ -58,6 +61,9 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.goal_profiles.where("_dirty").equals(1).count(),
     db.goals.where("_dirty").equals(1).count(),
     db.wallet_history_logs.where("_dirty").equals(1).count(),
+    db.daily_ledgers.where("_dirty").equals(1).count(),
+    db.daily_ledger_pins.where("_dirty").equals(1).count(),
+    db.daily_ledger_entries.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -104,6 +110,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       dirtyGoalProfiles,
       dirtyGoals,
       dirtyWalletLogs,
+      dirtyDailyLedgers,
+      dirtyDailyLedgerPins,
+      dirtyDailyLedgerEntries,
     ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
@@ -117,6 +126,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       db.goal_profiles.where("_dirty").equals(1).toArray(),
       db.goals.where("_dirty").equals(1).toArray(),
       db.wallet_history_logs.where("_dirty").equals(1).toArray(),
+      db.daily_ledgers.where("_dirty").equals(1).toArray(),
+      db.daily_ledger_pins.where("_dirty").equals(1).toArray(),
+      db.daily_ledger_entries.where("_dirty").equals(1).toArray(),
     ]);
 
     const res = await fetch(resolveApiUrl("/api/sync"), {
@@ -138,6 +150,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         goal_profiles: stripDirty(dirtyGoalProfiles),
         goals: stripDirty(dirtyGoals),
         wallet_history_logs: stripDirty(dirtyWalletLogs),
+        daily_ledgers: stripDirty(dirtyDailyLedgers),
+        daily_ledger_pins: stripDirty(dirtyDailyLedgerPins),
+        daily_ledger_entries: stripDirty(dirtyDailyLedgerEntries),
       }),
     });
 
@@ -159,6 +174,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       goal_profiles?: GoalProfileRecord[];
       goals?: GoalRecord[];
       wallet_history_logs?: WalletHistoryLogRecord[];
+      daily_ledgers?: DailyLedgerRecord[];
+      daily_ledger_pins?: DailyLedgerPinRecord[];
+      daily_ledger_entries?: DailyLedgerEntryRecord[];
     } = data.changes;
 
     await db.transaction(
@@ -176,6 +194,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         db.goal_profiles,
         db.goals,
         db.wallet_history_logs,
+        db.daily_ledgers,
+        db.daily_ledger_pins,
+        db.daily_ledger_entries,
         db.sync_meta,
       ],
       async () => {
@@ -201,6 +222,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           cleanDirty(db.goal_profiles, dirtyGoalProfiles),
           cleanDirty(db.goals, dirtyGoals),
           cleanDirty(db.wallet_history_logs, dirtyWalletLogs),
+          cleanDirty(db.daily_ledgers, dirtyDailyLedgers),
+          cleanDirty(db.daily_ledger_pins, dirtyDailyLedgerPins),
+          cleanDirty(db.daily_ledger_entries, dirtyDailyLedgerEntries),
         ]);
 
         await Promise.all([
@@ -216,6 +240,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           mergeIncomingByTimestamp(db.goal_profiles, changes.goal_profiles || []),
           mergeIncomingByTimestamp(db.goals, changes.goals || []),
           mergeIncomingByTimestamp(db.wallet_history_logs, changes.wallet_history_logs || []),
+          mergeIncomingByTimestamp(db.daily_ledgers, changes.daily_ledgers || []),
+          mergeIncomingByTimestamp(db.daily_ledger_pins, changes.daily_ledger_pins || []),
+          mergeIncomingByTimestamp(db.daily_ledger_entries, changes.daily_ledger_entries || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });

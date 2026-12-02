@@ -187,6 +187,48 @@ export interface WalletHistoryLogRecord {
   _dirty?: number;
 }
 
+export interface DailyLedgerRecord {
+  id: string;
+  month_label: string;
+  year: number;
+  month_num: number;
+  created_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface DailyLedgerPinRecord {
+  id: string;
+  month_label: string;
+  category_key: string;
+  category_label: string;
+  icon_key: string;
+  color_hex: string;
+  sort_order: number;
+  is_pinned: number;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface DailyLedgerEntryRecord {
+  id: string;
+  month_label: string;
+  date_str: string;
+  day_num: number;
+  category_key: string;
+  category_label: string;
+  icon_key: string;
+  color_hex: string;
+  amount: number;
+  note: string;
+  entry_order: number;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
 export interface SyncMetaRecord {
   key: string;
   value: string;
@@ -205,6 +247,9 @@ class FinTrackDB extends Dexie {
   goal_profiles!: Table<GoalProfileRecord, string>;
   goals!: Table<GoalRecord, string>;
   wallet_history_logs!: Table<WalletHistoryLogRecord, string>;
+  daily_ledgers!: Table<DailyLedgerRecord, string>;
+  daily_ledger_pins!: Table<DailyLedgerPinRecord, string>;
+  daily_ledger_entries!: Table<DailyLedgerEntryRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
 
   constructor() {
@@ -230,6 +275,14 @@ class FinTrackDB extends Dexie {
       ...storesV5,
       wallet_history_logs: "id, voucher_id, changed_at, updated_at, is_deleted, _dirty",
     };
+    const storesV7 = {
+      ...storesV6,
+      daily_ledgers: "id, &month_label, year, month_num, updated_at, is_deleted, _dirty",
+      daily_ledger_pins:
+        "id, month_label, [month_label+category_key], sort_order, updated_at, is_deleted, _dirty",
+      daily_ledger_entries:
+        "id, month_label, date_str, [month_label+day_num], category_key, entry_order, updated_at, is_deleted, _dirty",
+    };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
       monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
@@ -252,6 +305,7 @@ class FinTrackDB extends Dexie {
     this.version(4).stores(storesV3);
     this.version(5).stores(storesV5);
     this.version(6).stores(storesV6);
+    this.version(7).stores(storesV7);
   }
 }
 
@@ -867,6 +921,46 @@ export async function deleteWalletVoucherLocal(voucher: NoteVoucherRecord): Prom
     ...voucher,
     is_deleted: 1,
     updated_at: ts,
+    _dirty: 1,
+  });
+}
+
+export async function saveDailyLedgerLocal(item: DailyLedgerRecord): Promise<DailyLedgerRecord> {
+  const next: DailyLedgerRecord = { ...item, updated_at: nowUtcIso(), _dirty: 1 };
+  await db.daily_ledgers.put(next);
+  return next;
+}
+
+export async function saveDailyLedgerPinLocal(item: DailyLedgerPinRecord): Promise<DailyLedgerPinRecord> {
+  const next: DailyLedgerPinRecord = { ...item, updated_at: nowUtcIso(), _dirty: 1 };
+  await db.daily_ledger_pins.put(next);
+  return next;
+}
+
+export async function saveDailyLedgerPinsBulkLocal(items: DailyLedgerPinRecord[]): Promise<void> {
+  if (!items.length) return;
+  const ts = nowUtcIso();
+  await db.daily_ledger_pins.bulkPut(items.map((item) => ({ ...item, updated_at: ts, _dirty: 1 })));
+}
+
+export async function saveDailyLedgerEntryLocal(
+  item: DailyLedgerEntryRecord
+): Promise<DailyLedgerEntryRecord> {
+  const next: DailyLedgerEntryRecord = {
+    ...item,
+    amount: Math.max(0, round2(item.amount)),
+    updated_at: nowUtcIso(),
+    _dirty: 1,
+  };
+  await db.daily_ledger_entries.put(next);
+  return next;
+}
+
+export async function deleteDailyLedgerEntryLocal(item: DailyLedgerEntryRecord): Promise<void> {
+  await db.daily_ledger_entries.put({
+    ...item,
+    is_deleted: 1,
+    updated_at: nowUtcIso(),
     _dirty: 1,
   });
 }

@@ -18,6 +18,9 @@ from .database import db_session, init_db
 from .models import (
     CardPaymentLogItem,
     CreditCardItem,
+    DailyLedgerEntryItem,
+    DailyLedgerItem,
+    DailyLedgerPinItem,
     ExpenseItem,
     GoalItem,
     GoalProfileItem,
@@ -189,6 +192,17 @@ def bootstrap():
         wallet_history_logs = rows_to_dicts(
             conn.execute("SELECT * FROM wallet_history_logs WHERE is_deleted = 0 ORDER BY changed_at DESC").fetchall()
         )
+        daily_ledgers = rows_to_dicts(
+            conn.execute("SELECT * FROM daily_ledgers WHERE is_deleted = 0 ORDER BY year DESC, month_num DESC").fetchall()
+        )
+        daily_ledger_pins = rows_to_dicts(
+            conn.execute("SELECT * FROM daily_ledger_pins WHERE is_deleted = 0 ORDER BY sort_order ASC").fetchall()
+        )
+        daily_ledger_entries = rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM daily_ledger_entries WHERE is_deleted = 0 ORDER BY date_str ASC, entry_order ASC"
+            ).fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -205,6 +219,9 @@ def bootstrap():
         "goal_profiles": goal_profiles,
         "goals": goals,
         "wallet_history_logs": wallet_history_logs,
+        "daily_ledgers": daily_ledgers,
+        "daily_ledger_pins": daily_ledger_pins,
+        "daily_ledger_entries": daily_ledger_entries,
         "summary": summary,
     }
 
@@ -391,6 +408,27 @@ TABLE_CONFIG = {
         "model": WalletHistoryLogItem,
         "order_by": "changed_at DESC",
     },
+    "daily_ledgers": {
+        "cols": ["id", "month_label", "year", "month_num", "created_at", "updated_at", "is_deleted"],
+        "model": DailyLedgerItem,
+        "order_by": "year DESC, month_num DESC",
+    },
+    "daily_ledger_pins": {
+        "cols": [
+            "id", "month_label", "category_key", "category_label", "icon_key", "color_hex",
+            "sort_order", "is_pinned", "updated_at", "is_deleted",
+        ],
+        "model": DailyLedgerPinItem,
+        "order_by": "sort_order ASC",
+    },
+    "daily_ledger_entries": {
+        "cols": [
+            "id", "month_label", "date_str", "day_num", "category_key", "category_label",
+            "icon_key", "color_hex", "amount", "note", "entry_order", "updated_at", "is_deleted",
+        ],
+        "model": DailyLedgerEntryItem,
+        "order_by": "date_str ASC, entry_order ASC",
+    },
 }
 
 
@@ -463,6 +501,9 @@ def sync_bidirectional(payload: SyncPayload):
             goal_profiles=merge_table(conn, "goal_profiles", payload.goal_profiles, payload.last_synced_at, payload.full_sync, stats),
             goals=merge_table(conn, "goals", payload.goals, payload.last_synced_at, payload.full_sync, stats),
             wallet_history_logs=merge_table(conn, "wallet_history_logs", payload.wallet_history_logs, payload.last_synced_at, payload.full_sync, stats),
+            daily_ledgers=merge_table(conn, "daily_ledgers", payload.daily_ledgers, payload.last_synced_at, payload.full_sync, stats),
+            daily_ledger_pins=merge_table(conn, "daily_ledger_pins", payload.daily_ledger_pins, payload.last_synced_at, payload.full_sync, stats),
+            daily_ledger_entries=merge_table(conn, "daily_ledger_entries", payload.daily_ledger_entries, payload.last_synced_at, payload.full_sync, stats),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 

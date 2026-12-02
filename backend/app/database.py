@@ -223,6 +223,52 @@ CREATE TABLE IF NOT EXISTS wallet_history_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wallet_history_voucher ON wallet_history_logs(voucher_id);
+
+CREATE TABLE IF NOT EXISTS daily_ledgers (
+    id TEXT PRIMARY KEY,
+    month_label TEXT NOT NULL UNIQUE,
+    year INTEGER NOT NULL,
+    month_num INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_ledgers_ym ON daily_ledgers(year, month_num);
+
+CREATE TABLE IF NOT EXISTS daily_ledger_pins (
+    id TEXT PRIMARY KEY,
+    month_label TEXT NOT NULL,
+    category_key TEXT NOT NULL,
+    category_label TEXT NOT NULL,
+    icon_key TEXT NOT NULL DEFAULT 'tag',
+    color_hex TEXT NOT NULL DEFAULT '#10B981',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_pinned INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_ledger_pins_month ON daily_ledger_pins(month_label);
+
+CREATE TABLE IF NOT EXISTS daily_ledger_entries (
+    id TEXT PRIMARY KEY,
+    month_label TEXT NOT NULL,
+    date_str TEXT NOT NULL,
+    day_num INTEGER NOT NULL,
+    category_key TEXT NOT NULL,
+    category_label TEXT NOT NULL,
+    icon_key TEXT NOT NULL DEFAULT 'tag',
+    color_hex TEXT NOT NULL DEFAULT '#10B981',
+    amount REAL NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    entry_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_ledger_entries_month ON daily_ledger_entries(month_label);
+CREATE INDEX IF NOT EXISTS idx_daily_ledger_entries_date ON daily_ledger_entries(date_str);
 """
 
 

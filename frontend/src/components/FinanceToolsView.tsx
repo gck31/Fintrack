@@ -6,6 +6,7 @@ import {
   ArrowDownToLine,
   Calculator,
   CalendarClock,
+  CalendarDays,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -27,11 +28,12 @@ import {
 } from "@/lib/calculators";
 import { formatINR, formatIndianCompact } from "@/lib/format";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { DailyLedgerTool } from "./tools/DailyLedgerTool";
 import { GoalProfilesView } from "./tools/GoalProfilesView";
 import { LoanProfilesSection } from "./tools/LoanProfilesSection";
 import { RealValueProjectorView } from "./tools/RealValueProjectorView";
 
-type ActiveTool = "emi" | "sip" | "swp" | "prepay-vs-invest" | "real-value" | "goals";
+type ActiveTool = "emi" | "sip" | "swp" | "prepay-vs-invest" | "real-value" | "goals" | "daily-ledger";
 type TenureUnit = "years" | "months";
 
 const EMI_PRINCIPAL_PRESETS = [
@@ -70,6 +72,7 @@ const TOOL_TABS = [
   { id: "prepay-vs-invest", label: "Prepay vs Invest", icon: Scale },
   { id: "real-value", label: "Real Value", icon: Clock },
   { id: "goals", label: "Goal Profiles", icon: Target },
+  { id: "daily-ledger", label: "Daily Ledger", icon: CalendarDays },
 ] as const;
 
 const GUIDE_BY_TOOL: Record<
@@ -175,6 +178,23 @@ const GUIDE_BY_TOOL: Record<
       {
         title: "Reverse Goal Calculator",
         desc: "Use the Quick Goal Target Calculator below to find the exact Monthly SIP or Lumpsum needed today and save it straight to a profile.",
+      },
+    ],
+  },
+  "daily-ledger": {
+    heading: "Guide: Daily Expense Ledger Notebook",
+    items: [
+      {
+        title: "Icon-First Day Sheets",
+        desc: "Tap any calendar day to log variable daily expenses. Hover (desktop) or press-and-hold (Android) any icon to reveal its category label.",
+      },
+      {
+        title: "Pin Fields & Multi-Entries (+)",
+        desc: "Pin everyday categories so they appear across every day of the month, and tap + on any field to add multiple separate amounts under one category.",
+      },
+      {
+        title: "Offline Auto-Save & Category Summary",
+        desc: "Edits auto-save locally to IndexedDB and sync to laptop SQLite over Wi-Fi. Expand the Monthly Category Summary arrow below the calendar once expenses are logged.",
       },
     ],
   },
@@ -1887,8 +1907,10 @@ export function FinanceToolsView() {
         </div>
       ) : activeTool === "real-value" ? (
         <RealValueProjectorView />
-      ) : (
+      ) : activeTool === "goals" ? (
         <GoalProfilesView />
+      ) : (
+        <DailyLedgerTool />
       )}
     </div>
   );

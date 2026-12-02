@@ -165,6 +165,45 @@ class WalletHistoryLogItem(BaseModel):
     is_deleted: int = 0
 
 
+class DailyLedgerItem(BaseModel):
+    id: str
+    month_label: str
+    year: int
+    month_num: int
+    created_at: str
+    updated_at: str
+    is_deleted: int = 0
+
+
+class DailyLedgerPinItem(BaseModel):
+    id: str
+    month_label: str
+    category_key: str
+    category_label: str
+    icon_key: str = "tag"
+    color_hex: str = "#10B981"
+    sort_order: int = 0
+    is_pinned: int = 1
+    updated_at: str
+    is_deleted: int = 0
+
+
+class DailyLedgerEntryItem(BaseModel):
+    id: str
+    month_label: str
+    date_str: str
+    day_num: int
+    category_key: str
+    category_label: str
+    icon_key: str = "tag"
+    color_hex: str = "#10B981"
+    amount: float = 0.0
+    note: str = ""
+    entry_order: int = 0
+    updated_at: str
+    is_deleted: int = 0
+
+
 class SyncPayload(BaseModel):
     client_id: str = "browser"
     last_synced_at: Optional[str] = None
@@ -181,6 +220,9 @@ class SyncPayload(BaseModel):
     goal_profiles: List[GoalProfileItem] = Field(default_factory=list)
     goals: List[GoalItem] = Field(default_factory=list)
     wallet_history_logs: List[WalletHistoryLogItem] = Field(default_factory=list)
+    daily_ledgers: List[DailyLedgerItem] = Field(default_factory=list)
+    daily_ledger_pins: List[DailyLedgerPinItem] = Field(default_factory=list)
+    daily_ledger_entries: List[DailyLedgerEntryItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -204,6 +246,9 @@ class SyncChanges(BaseModel):
     goal_profiles: List[GoalProfileItem] = Field(default_factory=list)
     goals: List[GoalItem] = Field(default_factory=list)
     wallet_history_logs: List[WalletHistoryLogItem] = Field(default_factory=list)
+    daily_ledgers: List[DailyLedgerItem] = Field(default_factory=list)
+    daily_ledger_pins: List[DailyLedgerPinItem] = Field(default_factory=list)
+    daily_ledger_entries: List[DailyLedgerEntryItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):
