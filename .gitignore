@@ -10,3 +10,4 @@ z.rough
 .venv
 .vscode
 *.tsbuildinfo
+frontend/android/.idea*

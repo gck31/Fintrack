@@ -219,7 +219,7 @@ function VisualStepsDrawer({
                       <span>{item.title}</span>
                     </span>
                     {idx < steps.length - 1 && (
-                      <span className="hidden md:inline text-[11px] font-mono text-zinc-600">
+                      <span className="hidden md:inline text-[11px] font-mono text-zinc-500">
                         →
                       </span>
                     )}
@@ -410,6 +410,7 @@ export function SyncExportView() {
 
   const switchMode = (nextMode: SyncMode) => {
     if (nextMode === activeMode) return;
+    triggerHaptic(10);
     const prevIdx = MODE_ORDER.indexOf(activeMode);
     const nextIdx = MODE_ORDER.indexOf(nextMode);
     setSwipeDir(nextIdx >= prevIdx ? 1 : -1);
@@ -571,17 +572,17 @@ export function SyncExportView() {
 
   return (
     <div className="space-y-6 w-full max-w-full min-w-0">
-      {/* Header + High-Level ? Guide */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Wi-Fi Sync &amp; Backups
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-white">
+            Sync &amp; Backups
           </h1>
-          <p className="text-xs text-zinc-400 mt-1">
+          <p className="hidden lg:block text-xs text-zinc-400 mt-1">
             Calm local-first sync with laptop SQLite, Wi-Fi APK updates, and CSV backups.
           </p>
         </div>
-        <GuideToggleButton open={guide.open} onClick={guide.toggle} />
+        <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
       </div>
 
       <SectionGuide
@@ -624,31 +625,40 @@ export function SyncExportView() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => switchMode(tab.id)}
-                className={`cursor-pointer flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                   isActive
-                    ? "bg-emerald-500 text-black shadow-sm"
+                    ? "text-black"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{tab.label}</span>
-                {showPendingDot && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
-                      isActive ? "bg-black/20 text-black" : "bg-amber-500/20 text-amber-300"
-                    }`}
-                  >
-                    {meta.pending}
-                  </span>
-                )}
-                {showUpdateDot && (
-                  <span
-                    title="APK update available"
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      isActive ? "bg-black" : "bg-amber-400"
-                    }`}
+                {isActive && (
+                  <motion.span
+                    layoutId="syncModePill"
+                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                    className="absolute inset-0 rounded-xl bg-emerald-500 shadow-sm"
                   />
                 )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  {showPendingDot && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono tabular-nums leading-none ${
+                        isActive ? "bg-black/20 text-black" : "bg-amber-500/20 text-amber-300"
+                      }`}
+                    >
+                      {meta.pending}
+                    </span>
+                  )}
+                  {showUpdateDot && (
+                    <span
+                      title="APK update available"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isActive ? "bg-black" : "bg-amber-400"
+                      }`}
+                    />
+                  )}
+                </span>
               </button>
             );
           })}
@@ -663,7 +673,7 @@ export function SyncExportView() {
         data-no-tab-swipe="true"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="w-full max-w-full min-w-0 overflow-hidden"
+        className="touch-pan-y w-full max-w-full min-w-0 min-h-[calc(100dvh-16rem)] overflow-hidden"
       >
         <AnimatePresence mode="wait" initial={false}>
           {activeMode === "sync" && (
@@ -783,10 +793,10 @@ export function SyncExportView() {
                   </div>
                   <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
                     <div className="text-zinc-500">Last Sync</div>
-                    <div className="text-sm font-semibold text-zinc-100 mt-1">
+                    <div className="text-sm font-semibold tabular-nums text-zinc-100 mt-1">
                       {meta.lastSyncedAt}
                     </div>
-                    <div className="font-mono text-[10px] text-zinc-500 truncate mt-0.5">
+                    <div className="font-mono tabular-nums text-[10px] text-zinc-500 truncate mt-0.5">
                       Device: {meta.clientId}
                     </div>
                   </div>
@@ -809,7 +819,7 @@ export function SyncExportView() {
                       type="button"
                       onClick={() => setShowQrPanel((v) => !v)}
                       aria-expanded={showQrPanel}
-                      className={`cursor-pointer min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                      className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                         showQrPanel
                           ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
                           : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
@@ -823,7 +833,7 @@ export function SyncExportView() {
                       type="button"
                       onClick={() => setShowSyncKeyPanel((v) => !v)}
                       aria-expanded={showSyncKeyPanel}
-                      className={`cursor-pointer min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                      className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                         showSyncKeyPanel
                           ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
                           : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
@@ -840,7 +850,7 @@ export function SyncExportView() {
                       type="button"
                       onClick={() => setShowAdvancedSync((v) => !v)}
                       aria-expanded={showAdvancedSync}
-                      className={`cursor-pointer min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                      className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                         showAdvancedSync
                           ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
                           : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300"
@@ -1059,14 +1069,14 @@ export function SyncExportView() {
                       <div className="grid grid-cols-2 gap-3 text-xs pt-2 border-t border-white/[0.06]">
                         <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
                           <div className="text-zinc-500">Expenses / Months</div>
-                          <div className="text-base font-bold font-mono text-white mt-0.5">
+                          <div className="text-base font-bold font-mono tabular-nums text-white mt-0.5">
                             {meta.expenses}{" "}
                             <span className="text-xs text-zinc-500">/ {meta.monthly}</span>
                           </div>
                         </div>
                         <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
                           <div className="text-zinc-500">Cards · Modes · Notes · Tags</div>
-                          <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                          <div className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                             {meta.cards} · {meta.modes} · {meta.notes} · {meta.tags}
                           </div>
                         </div>
@@ -1098,11 +1108,11 @@ export function SyncExportView() {
                   </p>
                 </div>
                 {hasApkUpdate && appVersion ? (
-                  <span className="self-start sm:self-auto rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                  <span className="self-start sm:self-auto rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-1 text-[11px] font-bold font-mono tabular-nums text-amber-300">
                     Update Available (v{appVersion.latest_version})
                   </span>
                 ) : (
-                  <span className="self-start sm:self-auto rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                  <span className="self-start sm:self-auto rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold font-mono tabular-nums text-emerald-300">
                     v{FINTRACK_CLIENT_VERSION}
                   </span>
                 )}
@@ -1128,19 +1138,19 @@ export function SyncExportView() {
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                 <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
                   <div className="text-zinc-500">Running Client</div>
-                  <div className="text-lg font-bold font-mono text-white mt-0.5">
+                  <div className="text-lg font-bold font-mono tabular-nums text-white mt-0.5">
                     v{FINTRACK_CLIENT_VERSION}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
                   <div className="text-zinc-500">Server Latest APK</div>
-                  <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
+                  <div className="text-lg font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                     {appVersion ? `v${appVersion.latest_version}` : "Offline"}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5 col-span-2 sm:col-span-1">
                   <div className="text-zinc-500">APK Build Size</div>
-                  <div className="text-sm font-mono font-semibold text-zinc-200 mt-1">
+                  <div className="text-sm font-mono tabular-nums font-semibold text-zinc-200 mt-1">
                     {appVersion?.apk_available
                       ? `${(appVersion.apk_size_bytes / (1024 * 1024)).toFixed(2)} MB`
                       : "Not built"}
@@ -1149,7 +1159,7 @@ export function SyncExportView() {
               </div>
 
               {appVersion?.apk_updated_at && (
-                <div className="text-[11px] text-zinc-500 font-mono">
+                <div className="text-[11px] text-zinc-500 font-mono tabular-nums">
                   Server APK built: {new Date(appVersion.apk_updated_at).toLocaleString()}
                 </div>
               )}
@@ -1231,7 +1241,7 @@ export function SyncExportView() {
                 <button
                   type="button"
                   onClick={() => downloadCsv("expenses")}
-                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                  className="cursor-pointer min-h-[44px] flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
                 >
                   <span>Expenses + Monthly Matrix</span>
                   <Download className="h-3.5 w-3.5 text-zinc-400" />
@@ -1239,7 +1249,7 @@ export function SyncExportView() {
                 <button
                   type="button"
                   onClick={() => downloadCsv("cards")}
-                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                  className="cursor-pointer min-h-[44px] flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
                 >
                   <span>Credit Cards Vault</span>
                   <Download className="h-3.5 w-3.5 text-zinc-400" />
@@ -1247,7 +1257,7 @@ export function SyncExportView() {
                 <button
                   type="button"
                   onClick={() => downloadCsv("modes")}
-                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                  className="cursor-pointer min-h-[44px] flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
                 >
                   <span>Payment Modes</span>
                   <Download className="h-3.5 w-3.5 text-zinc-400" />
@@ -1255,7 +1265,7 @@ export function SyncExportView() {
                 <button
                   type="button"
                   onClick={() => downloadCsv("notes")}
-                  className="cursor-pointer flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
+                  className="cursor-pointer min-h-[44px] flex items-center justify-between rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.08] px-4 py-3 text-xs font-medium text-zinc-200 transition"
                 >
                   <span>Notes &amp; Vouchers</span>
                   <Download className="h-3.5 w-3.5 text-zinc-400" />

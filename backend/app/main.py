@@ -569,8 +569,15 @@ def upsert_expense(expense_id: str, item: ExpenseItem):
     return data
 
 
+def _latest_apk_version() -> str:
+    return os.environ.get("FINTRACK_LATEST_APK_VERSION", "2.0.0")
+
+
 def _resolve_apk_path() -> Optional[Path]:
     candidates = [
+        Path("/app/apk_releases/app-release.apk"),
+        Path("./frontend/android/app/build/outputs/apk/release/app-release.apk"),
+        Path("../frontend/android/app/build/outputs/apk/release/app-release.apk"),
         Path("/app/apk_releases/app-debug.apk"),
         Path("./frontend/android/app/build/outputs/apk/debug/app-debug.apk"),
         Path("../frontend/android/app/build/outputs/apk/debug/app-debug.apk"),
@@ -583,7 +590,7 @@ def _resolve_apk_path() -> Optional[Path]:
 
 @app.get("/api/app/version")
 def app_version():
-    latest_version = os.environ.get("FINTRACK_LATEST_APK_VERSION", "1.1.0")
+    latest_version = _latest_apk_version()
     apk_path = _resolve_apk_path()
     if apk_path:
         stat = apk_path.stat()
@@ -609,7 +616,7 @@ def download_apk():
     apk_path = _resolve_apk_path()
     if not apk_path:
         raise HTTPException(status_code=404, detail="APK release not found on server")
-    latest_version = os.environ.get("FINTRACK_LATEST_APK_VERSION", "1.1.0")
+    latest_version = _latest_apk_version()
     return FileResponse(
         path=str(apk_path),
         media_type="application/vnd.android.package-archive",
