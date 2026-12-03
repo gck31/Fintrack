@@ -579,16 +579,6 @@ export function DailyLedgerTool() {
     };
   }, [monthPickerOpen]);
 
-  // Close Entry History Modal on Escape
-  useEffect(() => {
-    if (!historyCategoryKey) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setHistoryCategoryKey(null);
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [historyCategoryKey]);
-
   const flushAllPending = useCallback(async () => {
     const pending = Array.from(pendingTimersRef.current.values());
     pendingTimersRef.current.clear();
@@ -599,6 +589,35 @@ export function DailyLedgerTool() {
       await Promise.all(pending.map((p) => p.flush()));
     }
   }, []);
+
+  // Close top overlay / Day Sheet on Escape (matching Android Back priority)
+  useEffect(() => {
+    if (!historyCategoryKey && !showAddPicker && !summaryOpen && selectedDay === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (historyCategoryKey !== null) {
+        e.preventDefault();
+        void flushAllPending().then(() => setHistoryCategoryKey(null));
+        return;
+      }
+      if (showAddPicker) {
+        e.preventDefault();
+        setShowAddPicker(false);
+        return;
+      }
+      if (summaryOpen) {
+        e.preventDefault();
+        setSummaryOpen(false);
+        return;
+      }
+      if (selectedDay !== null) {
+        e.preventDefault();
+        void flushAllPending().then(() => setSelectedDay(null));
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [historyCategoryKey, showAddPicker, summaryOpen, selectedDay, flushAllPending]);
 
   useEffect(() => {
     return () => {
@@ -1423,6 +1442,7 @@ export function DailyLedgerTool() {
 
   const calendarCardElement = (
     <div
+      data-no-tab-swipe="true"
       onTouchStart={handleCalendarTouchStart}
       onTouchEnd={handleCalendarTouchEnd}
       className={`obsidian-card rounded-2xl p-3 sm:p-5 min-w-0 space-y-3 overflow-hidden ${
@@ -1601,6 +1621,7 @@ export function DailyLedgerTool() {
 
   const dayEditorElement = selectedDay ? (
     <div
+      data-no-tab-swipe="true"
       onTouchStart={handleDayTouchStart}
       onTouchEnd={handleDayTouchEnd}
       className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-5 min-w-0 flex flex-col justify-between gap-4 overflow-hidden min-h-[calc(100dvh-13.5rem)] lg:min-h-0"

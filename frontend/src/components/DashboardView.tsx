@@ -1,19 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Archive,
   ArchiveRestore,
   ArrowRight,
-  Calendar,
+  BarChart3,
   CalendarCheck2,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Clock,
-  Flame,
+  Disc,
   Layers,
   List,
   Lock,
@@ -22,6 +20,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -58,12 +57,18 @@ import {
   formatINR,
   getCategoryColor,
   getNextMonthLabel,
+  monthToSortOrder,
   nowUtcIso,
   parseRenewalCountdown,
 } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
 import { CategoryChart, type CategorySlice } from "./CategoryChart";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import {
+  RotaryCategoryDialer,
+  getShortCategoryLabel,
+  type RotaryCategorySlot,
+} from "./RotaryCategoryDialer";
 import { TagColorModal } from "./TagColorModal";
 
 const MODE_QUICK_FILTERS = [
@@ -119,15 +124,30 @@ export function DashboardView() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [showTagColorsModal, setShowTagColorsModal] = useState(false);
+  const [showInsightsModal, setShowInsightsModal] = useState(false);
+  const [showFiltersModal, setShowFiltersModal] = useState(false);
+  const [mobileViewMode, setMobileViewMode] = useState<"dialer" | "list">("dialer");
+  const [dialerCategory, setDialerCategory] = useState<string>("All");
   const [settling, setSettling] = useState(false);
   const [editingAmountId, setEditingAmountId] = useState<string | null>(null);
   const [editingAmountVal, setEditingAmountVal] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<EffectiveMonthExpense | null>(null);
   const [actionTarget, setActionTarget] = useState<EffectiveMonthExpense | null>(null);
   const [actionAmountDraft, setActionAmountDraft] = useState("");
-  const [showMobileChart, setShowMobileChart] = useState(false);
   const [rolloverDrafts, setRolloverDrafts] = useState<Record<string, RolloverItemOverride>>({});
+  const lastProgressTapRef = useRef(0);
   const guide = useSectionGuide("dashboard");
+
+  const handleProgressTap = () => {
+    const now = Date.now();
+    if (now - lastProgressTapRef.current < 320) {
+      lastProgressTapRef.current = 0;
+      triggerHaptic(10);
+      setShowInsightsModal(true);
+    } else {
+      lastProgressTapRef.current = now;
+    }
+  };
 
   // Add Expense form state
   const [newName, setNewName] = useState("");
@@ -191,6 +211,14 @@ export function DashboardView() {
         setShowTagColorsModal(false);
         return true;
       }
+      if (showFiltersModal) {
+        setShowFiltersModal(false);
+        return true;
+      }
+      if (showInsightsModal) {
+        setShowInsightsModal(false);
+        return true;
+      }
       if (editingAmountId !== null) {
         setEditingAmountId(null);
         return true;
@@ -215,7 +243,16 @@ export function DashboardView() {
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [actionTarget, deleteTarget, showAddModal, showSettleModal, showTagColorsModal, editingAmountId]);
+  }, [
+    actionTarget,
+    deleteTarget,
+    showAddModal,
+    showSettleModal,
+    showTagColorsModal,
+    showFiltersModal,
+    showInsightsModal,
+    editingAmountId,
+  ]);
 
   const orderedMonths = useMemo(() => getSortedMonthLabels(monthsMeta), [monthsMeta]);
   const monthMetaMap = useMemo(() => {
@@ -224,11 +261,55 @@ export function DashboardView() {
     return map;
   }, [monthsMeta]);
 
+  const yearMonthGroups = useMemo(() => {
+    const byYear = new Map<number, string[]>();
+    for (const m of orderedMonths) {
+      const sortVal = monthToSortOrder(m);
+      const yr = sortVal < 999999 ? Math.floor(sortVal / 100) : new Date().getFullYear();
+      const list = byYear.get(yr) || [];
+      list.push(m);
+      byYear.set(yr, list);
+    }
+    const currentCalMonth = new Date().getMonth() + 1;
+    const sortDescending = currentCalMonth > 6;
+    const yearsDesc = Array.from(byYear.keys()).sort((a, b) => b - a);
+    return yearsDesc.map((year) => ({
+      year,
+      months: [...(byYear.get(year) || [])].sort((a, b) =>
+        sortDescending
+          ? monthToSortOrder(b) - monthToSortOrder(a)
+          : monthToSortOrder(a) - monthToSortOrder(b)
+      ),
+    }));
+  }, [orderedMonths]);
+
+  const selectedYear = useMemo(() => {
+    const sortVal = monthToSortOrder(selectedMonth);
+    const yr = sortVal < 999999 ? Math.floor(sortVal / 100) : null;
+    if (yr && yearMonthGroups.some((g) => g.year === yr)) {
+      return yr;
+    }
+    return yearMonthGroups[0]?.year ?? new Date().getFullYear();
+  }, [selectedMonth, yearMonthGroups]);
+
+  const monthsForSelectedYear = useMemo(() => {
+    return yearMonthGroups.find((g) => g.year === selectedYear)?.months || [];
+  }, [yearMonthGroups, selectedYear]);
+
   const selectMonth = (month: string) => {
     setSelectedMonth(month);
     setStoredActiveMonth(month);
     setEditingAmountId(null);
   };
+
+  useEffect(() => {
+    if (!orderedMonths.length) return;
+    if (!orderedMonths.includes(selectedMonth)) {
+      const latestMonth = orderedMonths[orderedMonths.length - 1];
+      setSelectedMonth(latestMonth);
+      setStoredActiveMonth(latestMonth);
+    }
+  }, [orderedMonths, selectedMonth]);
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>(DEFAULT_CATEGORIES);
@@ -325,8 +406,10 @@ export function DashboardView() {
     [paymentModes, expenses, monthlyRecords, selectedMonth]
   );
 
+  const showSearchBar = expenses.length > 50;
+
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = showSearchBar ? search.trim().toLowerCase() : "";
     const pool = statusFilter === "archived" ? archivedItems : nonArchivedItems;
 
     return pool.filter((item) => {
@@ -351,6 +434,111 @@ export function DashboardView() {
       return true;
     });
   }, [archivedItems, nonArchivedItems, tierFilter, categoryFilter, modeFilter, statusFilter, search]);
+
+  const dialerBaseItems = useMemo(() => {
+    const q = showSearchBar ? search.trim().toLowerCase() : "";
+    const pool = statusFilter === "archived" ? archivedItems : nonArchivedItems;
+
+    return pool.filter((item) => {
+      const e = item.expense;
+      if (tierFilter !== "all" && e.active !== tierFilter) return false;
+      if (modeFilter !== "all") {
+        const expMode = (e.mode || "").trim().toLowerCase();
+        const filterLower = modeFilter.toLowerCase();
+        if (filterLower === "upi") {
+          if (!expMode.includes("upi")) return false;
+        } else if (expMode !== filterLower) {
+          return false;
+        }
+      }
+      if (statusFilter === "paid" && !item.isPaid) return false;
+      if (statusFilter === "pending" && item.isPaid) return false;
+      if (q) {
+        const hay = `${e.expense} ${e.category} ${e.mode} ${e.remarks} ${e.renewal_note}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [archivedItems, nonArchivedItems, tierFilter, modeFilter, statusFilter, search]);
+
+  const dialerSlots: RotaryCategorySlot[] = useMemo(() => {
+    const map = new Map<string, RotaryCategorySlot>();
+    let totalAll = 0;
+    let paidAll = 0;
+    let unpaidAll = 0;
+
+    for (const item of dialerBaseItems) {
+      totalAll = Math.round((totalAll + item.effectiveAmount) * 100) / 100;
+      if (item.isPaid) paidAll += 1;
+      else unpaidAll += 1;
+
+      const cat = item.expense.category || "Other";
+      let slot = map.get(cat);
+      if (!slot) {
+        slot = {
+          id: cat,
+          label: getShortCategoryLabel(cat),
+          fullLabel: cat,
+          color: getCategoryColor(cat),
+          total: 0,
+          count: 0,
+          paidCount: 0,
+          unpaidCount: 0,
+        };
+        map.set(cat, slot);
+      }
+      slot.total = Math.round((slot.total + item.effectiveAmount) * 100) / 100;
+      slot.count += 1;
+      if (item.isPaid) slot.paidCount += 1;
+      else slot.unpaidCount += 1;
+    }
+
+    const sortedCategories = Array.from(map.values()).sort((a, b) => b.total - a.total);
+    return [
+      {
+        id: "All",
+        label: "All",
+        fullLabel: "All Categories",
+        color: "#10B981",
+        total: totalAll,
+        count: dialerBaseItems.length,
+        paidCount: paidAll,
+        unpaidCount: unpaidAll,
+      },
+      ...sortedCategories,
+    ];
+  }, [dialerBaseItems]);
+
+  const dialerItems = useMemo(() => {
+    if (dialerCategory === "All") return dialerBaseItems;
+    return dialerBaseItems.filter(
+      (item) => (item.expense.category || "Other") === dialerCategory
+    );
+  }, [dialerBaseItems, dialerCategory]);
+
+  useEffect(() => {
+    if (!dialerSlots.some((s) => s.id === dialerCategory)) {
+      setDialerCategory("All");
+    }
+  }, [dialerSlots, dialerCategory]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (tierFilter !== "all") count += 1;
+    if (statusFilter !== "all") count += 1;
+    if (modeFilter !== "all") count += 1;
+    if (categoryFilter !== null) count += 1;
+    return count;
+  }, [tierFilter, statusFilter, modeFilter, categoryFilter]);
+
+  const resetAllFilters = () => {
+    setTierFilter("all");
+    setStatusFilter("all");
+    setModeFilter("all");
+    setCategoryFilter(null);
+    setDialerCategory("All");
+    setSearch("");
+  };
 
   const groupedItems = useMemo(() => {
     const map = new Map<string, { category: string; items: EffectiveMonthExpense[]; subtotal: number }>();
@@ -504,13 +692,6 @@ export function DashboardView() {
     }
   };
 
-  const stepMonth = (dir: -1 | 1) => {
-    const idx = orderedMonths.indexOf(selectedMonth);
-    if (idx < 0) return;
-    const nextIdx = Math.min(orderedMonths.length - 1, Math.max(0, idx + dir));
-    selectMonth(orderedMonths[nextIdx]);
-  };
-
   const activeMonthMeta = monthMetaMap.get(selectedMonth);
   const nextMonthCandidate = getNextMonthLabel(selectedMonth);
   const rolloverReviewItems = useMemo(
@@ -535,7 +716,7 @@ export function DashboardView() {
     return (
       <div key={item.id}>
         {/* Desktop Structured Row */}
-        <div className="hidden md:flex items-center justify-between gap-4 py-3 px-3 rounded-xl hover:bg-white/[0.03] transition relative overflow-hidden">
+        <div className="hidden lg:flex items-center justify-between gap-4 py-3 px-3 rounded-xl hover:bg-white/[0.03] transition relative overflow-hidden">
           <div
             className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full"
             style={{ backgroundColor: catColor }}
@@ -701,7 +882,7 @@ export function DashboardView() {
         <motion.div
           whileTap={{ scale: 0.99 }}
           onClick={() => openActionSheet(resolved)}
-          className="md:hidden cursor-pointer rounded-2xl bg-[#0D0D0F]/90 border border-white/[0.07] hover:border-white/15 p-3.5 relative overflow-hidden"
+          className="lg:hidden cursor-pointer rounded-2xl bg-[#0D0D0F]/90 border border-white/[0.07] hover:border-white/15 p-3.5 relative overflow-hidden"
         >
           <div
             className="absolute left-0 top-0 bottom-0 w-1"
@@ -780,33 +961,27 @@ export function DashboardView() {
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 min-w-0">
+    <div className="space-y-4 sm:space-y-5 w-full max-w-full min-w-0">
+      {/* Clean Single-Row Header */}
+      <div className="flex items-center justify-between gap-3 min-w-0">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-white truncate">
-            Monthly Expense Command
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+            Monthly Command
           </h1>
-          <p className="hidden sm:block text-xs text-zinc-400 mt-0.5">
+          <p className="hidden lg:block text-xs text-zinc-400 mt-0.5">
             Track recurring bills, investments, and monthly settlements offline.
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto min-w-0">
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} />
-          <div className="obsidian-card rounded-xl px-3 py-2 flex items-center gap-1.5 min-w-0 max-w-full">
-            <Flame className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-            <div className="text-xs truncate">
-              <span className="text-zinc-400">All: </span>
-              <span className="font-mono font-bold text-white">{formatINR(totals.grand, true)}</span>
-            </div>
-            <HelpTip text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers for the selected month." />
-          </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
           <button
+            type="button"
             onClick={() => setShowAddModal(true)}
-            className="ml-auto sm:ml-0 min-h-[40px] flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-3.5 py-2 transition active:scale-95 shadow-lg shadow-emerald-500/20 shrink-0"
+            className="min-h-[40px] flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-3.5 py-2 transition active:scale-95 shadow-lg shadow-emerald-500/20 shrink-0"
           >
             <Plus className="h-4 w-4" />
-            Add Expense
+            <span>Add</span>
+            <span className="hidden sm:inline">Expense</span>
           </button>
         </div>
       </div>
@@ -817,166 +992,82 @@ export function DashboardView() {
         heading="Dashboard Quick Guide"
         items={[
           {
-            title: "Per-Month Amounts & Archive",
-            desc: "Tap any ₹ amount to customize it for that month only. Archive hides an item from the selected month without touching other months.",
+            title: "Rotary Dialer & Quick Pay",
+            desc: "Spin or tap the Rotary Category Dialer (or toggle All List) to focus any group. Tap 1-tap Paid checkboxes directly, or tap any row for month-isolated edits.",
           },
           {
-            title: "Budget Streak",
-            desc: "Counts consecutive months (ending at the current month) where your paid Core Active spend stayed ≤ ₹96,810.25.",
+            title: "Double-Tap Progress → Insights",
+            desc: "Double-tap the Monthly Progress card (or tap the chart button) for Core/Periodic/Paused splits, live card caps, and category charts.",
           },
           {
-            title: "Settle & Rollover Month",
-            desc: "Review & adjust next month's amounts, close the active month, and carry active items forward into the next month.",
+            title: "Settle, Rollover & Bottom Swipe",
+            desc: "Close an active month to carry items cleanly into the next month, and swipe left/right along the bottom nav bar to jump between modules.",
           },
         ]}
       />
 
-      {/* 3-Way Breakdown Cards (Compact horizontal snap-scroll carousel on mobile) */}
-      <div className="flex sm:grid sm:grid-cols-3 w-full max-w-full overflow-x-auto sm:overflow-visible snap-x snap-mandatory gap-2.5 sm:gap-4 no-scrollbar pb-1 sm:pb-0">
-        <motion.button
-          whileTap={{ scale: 0.985 }}
-          onClick={() => setTierFilter(tierFilter === 1 ? "all" : 1)}
-          className={`w-[68vw] max-w-[260px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card text-left rounded-2xl p-3.5 sm:p-5 transition-all relative overflow-hidden ${
-            tierFilter === 1 ? "ring-2 ring-emerald-500/70" : "hover:border-emerald-500/30"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
-              <TrendingUp className="h-3 w-3" /> Core Active
-            </span>
-            <span className="text-xs text-zinc-500 font-mono">
-              {nonArchivedItems.filter((i) => i.expense.active === 1).length} items
-            </span>
-          </div>
-          <div className="mt-2 sm:mt-3 text-xl sm:text-3xl font-bold font-mono tabular-nums text-white">
-            {formatINR(totals.core, true)}
-          </div>
-          <p className="hidden sm:block mt-1 text-xs text-zinc-400">
-            Essential recurring bills, EMIs &amp; living baseline
-          </p>
-        </motion.button>
-
-        <motion.button
-          whileTap={{ scale: 0.985 }}
-          onClick={() => setTierFilter(tierFilter === 2 ? "all" : 2)}
-          className={`w-[68vw] max-w-[260px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card text-left rounded-2xl p-3.5 sm:p-5 transition-all relative overflow-hidden ${
-            tierFilter === 2 ? "ring-2 ring-amber-500/70" : "hover:border-amber-500/30"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-400">
-              <Sparkles className="h-3 w-3" /> Periodic / Investment
-            </span>
-            <span className="text-xs text-zinc-500 font-mono">
-              {nonArchivedItems.filter((i) => i.expense.active === 2).length} items
-            </span>
-          </div>
-          <div className="mt-2 sm:mt-3 text-xl sm:text-3xl font-bold font-mono tabular-nums text-white">
-            {formatINR(totals.periodic, true)}
-          </div>
-          <p className="hidden sm:block mt-1 text-xs text-zinc-400">
-            Gold, silver, chit &amp; periodic household outlays
-          </p>
-        </motion.button>
-
-        <motion.button
-          whileTap={{ scale: 0.985 }}
-          onClick={() => setTierFilter(tierFilter === 0 ? "all" : 0)}
-          className={`w-[68vw] max-w-[260px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card text-left rounded-2xl p-3.5 sm:p-5 transition-all relative overflow-hidden ${
-            tierFilter === 0 ? "ring-2 ring-zinc-400/70" : "hover:border-white/20"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-500/15 border border-zinc-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300">
-              <PauseCircle className="h-3 w-3" /> Paused
-            </span>
-            <span className="text-xs text-zinc-500 font-mono">
-              {nonArchivedItems.filter((i) => i.expense.active === 0).length} items
-            </span>
-          </div>
-          <div className="mt-2 sm:mt-3 text-xl sm:text-3xl font-bold font-mono tabular-nums text-zinc-200">
-            {formatINR(totals.paused, true)}
-          </div>
-          <p className="hidden sm:block mt-1 text-xs text-zinc-400">
-            On-hold, optional, or completed EMI items
-          </p>
-        </motion.button>
-      </div>
-
-      {/* Month Selector, Progress & Settle/Rollover */}
-      <div className="obsidian-card rounded-2xl p-3.5 sm:p-5 space-y-3 sm:space-y-4 w-full max-w-full min-w-0">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <Calendar className="h-4 w-4 text-emerald-400" />
-            <span className="text-sm font-semibold text-white">
-              Month Tracker: <span className="text-emerald-400 font-mono">{selectedMonth}</span>
-            </span>
-            <HelpTip text="Tap any expense below to mark it Paid/Pending for this month. Paid items automatically update your Budget Streak and Rewards & Vouchers caps." />
-            {activeMonthMeta?.status === "settled" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                <Lock className="h-2.5 w-2.5" /> Settled
-              </span>
-            )}
-            <span className="text-xs text-zinc-400">
-              ({monthProgress.paidCount}/{monthProgress.totalItems} active paid)
-            </span>
+      {/* Calm Primary Hero Card: Year + Descending Months & Selected Month Progress */}
+      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-3.5 w-full max-w-full min-w-0">
+        {/* Year Selector Pills + Insights & Settle Actions */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {yearMonthGroups.map((group) => {
+              const activeYear = group.year === selectedYear;
+              return (
+                <button
+                  key={group.year}
+                  type="button"
+                  onClick={() => {
+                    if (group.year !== selectedYear && group.months.length > 0) {
+                      selectMonth(group.months[0]);
+                    }
+                  }}
+                  className={`shrink-0 min-h-[34px] rounded-xl px-3 py-1 text-xs font-mono font-bold border transition ${
+                    activeYear
+                      ? "bg-white/15 border-white/25 text-white"
+                      : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {group.year}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-2.5 flex-wrap">
-            <div className="text-xs font-mono">
-              <span className="text-emerald-400 font-semibold">{formatINR(monthProgress.paidAmount)}</span>
-              <span className="text-zinc-600"> / </span>
-              <span className="text-zinc-400">{formatINR(monthProgress.totalActiveAmount)}</span>
-            </div>
-
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
+              onClick={() => setShowInsightsModal(true)}
+              aria-label="Insights"
+              title="Insights"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-emerald-400 transition active:scale-95"
+            >
+              <BarChart3 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={openSettleModal}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-1.5 text-xs font-semibold text-amber-300 transition active:scale-95"
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-1.5 text-xs font-semibold text-amber-300 transition active:scale-95"
             >
               <CalendarCheck2 className="h-3.5 w-3.5" />
-              Settle &amp; Rollover Month
+              <span>Settle</span>
             </button>
-
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => stepMonth(-1)}
-                className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300"
-                aria-label="Previous month"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => stepMonth(1)}
-                className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300"
-                aria-label="Next month"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
           </div>
         </div>
 
-        {/* Tactile Progress Meter */}
-        <div className="h-2.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-          <motion.div
-            initial={false}
-            animate={{ width: `${monthProgress.pct}%` }}
-            transition={{ type: "spring", stiffness: 260, damping: 28 }}
-            className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-emerald-400 to-amber-400"
-          />
-        </div>
-
-        {/* Scrollable Dynamic Month Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          {orderedMonths.map((m) => {
+        {/* Descending Month Pills for Selected Year (latest month on far left) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {monthsForSelectedYear.map((m) => {
             const active = m === selectedMonth;
             const meta = monthMetaMap.get(m);
             const isSettled = meta?.status === "settled";
+            const shortMonth = m.split("-")[0];
             return (
               <button
                 key={m}
+                type="button"
                 onClick={() => selectMonth(m)}
-                className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-mono font-medium transition inline-flex items-center gap-1 ${
+                className={`shrink-0 min-h-[34px] rounded-xl px-3 py-1 text-xs font-mono font-semibold transition inline-flex items-center gap-1 ${
                   active
                     ? "bg-emerald-500 text-black font-bold shadow-md shadow-emerald-500/25"
                     : isSettled
@@ -984,145 +1075,285 @@ export function DashboardView() {
                     : "bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200"
                 }`}
               >
-                <span>{m}</span>
+                <span>{shortMonth}</span>
                 {isSettled && !active && <Check className="h-3 w-3 text-emerald-400" />}
               </button>
             );
           })}
         </div>
 
-        {/* Live Capped Mode Strip linked to Paid toggles */}
-        {dynamicModes.modes.some((m) => m.monthly_limit > 0) && (
-          <div className="pt-2 border-t border-white/[0.06] flex items-center gap-2 overflow-x-auto no-scrollbar">
-            <span className="shrink-0 text-[11px] font-medium text-zinc-500">
-              {dynamicModes.isDynamic ? `Live Caps (${selectedMonth}):` : "Seeded Caps:"}
-            </span>
-            {dynamicModes.modes
-              .filter((m) => m.monthly_limit > 0)
-              .map((m) => {
-                const pct = Math.min(100, Math.round((m.amount_used / m.monthly_limit) * 100));
-                const hex = getTagColorHex(tagColorMap, m.name);
-                const pillStyle = getTagPillStyle(hex);
-                return (
-                  <button
-                    key={m.id}
-                    onClick={() => setModeFilter(modeFilter === m.name ? "all" : m.name)}
-                    style={
-                      modeFilter === m.name
-                        ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
-                        : pillStyle
-                    }
-                    className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-mono border transition flex items-center gap-1.5 hover:brightness-110"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
-                    <span className="font-sans font-semibold">{m.name}</span>
-                    <span className={pct > 80 ? "text-rose-400" : "text-zinc-200"}>
-                      {formatINR(m.amount_used)}/{formatINR(m.monthly_limit)}
-                    </span>
-                  </button>
-                );
-              })}
-          </div>
-        )}
-      </div>
-
-      {/* Category Donut & Bar Breakdown (collapsible on mobile so the expense ledger starts higher) */}
-      <div className="md:hidden">
-        <button
-          type="button"
-          onClick={() => setShowMobileChart((v) => !v)}
-          aria-expanded={showMobileChart}
-          className="cursor-pointer w-full min-h-[42px] obsidian-card rounded-2xl px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-zinc-200"
+        {/* Selected Month Progress Hero KPI (Double-tap -> Insights) */}
+        <div
+          onClick={handleProgressTap}
+          title="Double-tap for Insights"
+          className="pt-1 space-y-2.5 cursor-pointer select-none rounded-xl transition active:opacity-90"
         >
-          <span className="flex items-center gap-2">
-            <span>Category Breakdown</span>
-            {categoryFilter && (
-              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10px] text-emerald-300">
-                {categoryFilter}
-              </span>
-            )}
-          </span>
-          <ChevronDown
-            className={`h-4 w-4 text-zinc-400 transition-transform ${
-              showMobileChart ? "rotate-180 text-emerald-400" : ""
-            }`}
-          />
-        </button>
-        {showMobileChart && (
-          <div className="mt-3">
-            <CategoryChart
-              slices={categorySlices}
-              selectedCategory={categoryFilter}
-              onSelectCategory={setCategoryFilter}
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  {selectedMonth} Progress
+                </span>
+                {activeMonthMeta?.status === "settled" && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    <Lock className="h-2.5 w-2.5" /> Settled
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+                <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">
+                  {formatINR(monthProgress.paidAmount)}
+                </span>
+                <span className="text-xs sm:text-sm font-mono tabular-nums text-zinc-400">
+                  / {formatINR(monthProgress.totalActiveAmount)}
+                </span>
+              </div>
+            </div>
+
+            <div className="text-right shrink-0">
+              <div className="text-xs font-mono font-bold tabular-nums text-emerald-400">
+                {monthProgress.pct}%
+              </div>
+              <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+                {monthProgress.paidCount}/{monthProgress.totalItems} paid
+              </div>
+            </div>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+            <motion.div
+              initial={false}
+              animate={{ width: `${monthProgress.pct}%` }}
+              transition={{ type: "spring", stiffness: 260, damping: 28 }}
+              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-emerald-400 to-amber-400"
             />
           </div>
+        </div>
+      </div>
+
+      {/* Consolidated Sleek Utility Bar */}
+      <div className="flex items-center justify-between gap-2 w-full max-w-full min-w-0">
+        {showSearchBar && (
+          <div className="relative flex-1 min-w-0">
+            <Search className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search expense, card, tag..."
+              className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/[0.08] pl-9 pr-8 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setShowFiltersModal(true)}
+          className={`shrink-0 min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border transition active:scale-95 ${
+            activeFilterCount > 0
+              ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+              : "bg-[#16161A] border-white/[0.08] text-zinc-200 hover:border-white/20"
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-400" />
+          <span className="hidden sm:inline">Filter &amp; Tags</span>
+          <span className="sm:hidden">Filters</span>
+          {activeFilterCount > 0 && (
+            <span className="rounded-full bg-emerald-500 text-black px-1.5 py-0.5 text-[10px] font-mono font-bold leading-none tabular-nums">
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
+
+        {/* Mobile/Tablet View Toggle: Dialer (default) vs All List */}
+        <div className="lg:hidden shrink-0 flex items-center rounded-xl bg-[#16161A] border border-white/[0.08] p-0.5">
+          <button
+            type="button"
+            onClick={() => setMobileViewMode("dialer")}
+            className={`min-h-[34px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+              mobileViewMode === "dialer"
+                ? "bg-emerald-500 text-black shadow-sm"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Disc className="h-3 w-3" />
+            <span>Dialer</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileViewMode("list")}
+            className={`min-h-[34px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+              mobileViewMode === "list"
+                ? "bg-emerald-500 text-black shadow-sm"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <List className="h-3 w-3" />
+            <span>All List</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Active Filter Summary Strip (only shown when filters are applied) */}
+      {activeFilterCount > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          {tierFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => setTierFilter("all")}
+              className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-1 text-zinc-200"
+            >
+              <span>{(ACTIVE_TIER_META[tierFilter] || ACTIVE_TIER_META[1]).short}</span>
+              <X className="h-3 w-3 text-zinc-400" />
+            </button>
+          )}
+          {statusFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter("all")}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-emerald-300 capitalize"
+            >
+              <span>{statusFilter}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {modeFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => setModeFilter("all")}
+              className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] border border-white/10 px-2.5 py-1 text-zinc-200"
+            >
+              <span>{modeFilter}</span>
+              <X className="h-3 w-3 text-zinc-400" />
+            </button>
+          )}
+          {categoryFilter && (
+            <button
+              type="button"
+              onClick={() => setCategoryFilter(null)}
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-amber-300"
+            >
+              <span>{categoryFilter}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={resetAllFilters}
+            className="text-zinc-400 hover:text-white underline underline-offset-2 px-1.5 py-1"
+          >
+            Reset
+          </button>
+        </div>
+      )}
+
+      {/* Mobile (< 1024px): Signature Half-Wheel Rotary Dialer or All List */}
+      <div className="lg:hidden">
+        {loading ? (
+          <div className="obsidian-card rounded-2xl py-12 text-center text-sm text-zinc-500">
+            Loading local ledger...
+          </div>
+        ) : mobileViewMode === "dialer" ? (
+          <RotaryCategoryDialer
+            slots={dialerSlots}
+            activeSlotId={dialerCategory}
+            onSelectSlot={setDialerCategory}
+            items={dialerItems}
+            selectedMonth={selectedMonth}
+            onTogglePaid={handleTogglePaid}
+            onOpenDetails={openActionSheet}
+            tagColors={tagColors}
+            onHaptic={() => triggerHaptic(10)}
+            emptyMessage={
+              statusFilter === "archived"
+                ? `No archived items in ${selectedMonth}.`
+                : "No expenses match the current filters."
+            }
+          />
+        ) : (
+          <div className="obsidian-card rounded-2xl p-3.5 space-y-3 w-full max-w-full min-w-0">
+            {filteredItems.length === 0 ? (
+              <div className="py-12 text-center text-sm text-zinc-500">
+                {statusFilter === "archived"
+                  ? `No archived items in ${selectedMonth}.`
+                  : "No expenses match the current filters."}
+              </div>
+            ) : groupByCategory ? (
+              <div className="space-y-3">
+                {groupedItems.map((group) => {
+                  const collapsed = Boolean(collapsedCategories[group.category]);
+                  const catColor = getCategoryColor(group.category);
+                  return (
+                    <div
+                      key={group.category}
+                      className="rounded-2xl bg-[#0D0D0F]/60 border border-white/[0.06] overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedCategories((prev) => ({
+                            ...prev,
+                            [group.category]: !collapsed,
+                          }))
+                        }
+                        className="w-full flex items-center justify-between px-4 py-3 bg-white/[0.02] hover:bg-white/[0.04] transition"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="h-3 w-3 rounded-full" style={{ backgroundColor: catColor }} />
+                          <span className="text-sm font-bold text-white">{group.category}</span>
+                          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-mono tabular-nums text-zinc-400">
+                            {group.items.length}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-sm font-mono font-bold tabular-nums text-emerald-400">
+                            {formatINR(group.subtotal)}
+                          </span>
+                          <ChevronDown
+                            className={`h-4 w-4 text-zinc-400 transition-transform ${
+                              collapsed ? "-rotate-90" : ""
+                            }`}
+                          />
+                        </div>
+                      </button>
+                      {!collapsed && (
+                        <div className="p-2 space-y-2">{group.items.map(renderExpenseRow)}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-2">{filteredItems.map(renderExpenseRow)}</div>
+            )}
+          </div>
         )}
       </div>
 
-      <div className="hidden md:block">
-        <CategoryChart
-          slices={categorySlices}
-          selectedCategory={categoryFilter}
-          onSelectCategory={setCategoryFilter}
-        />
-      </div>
-
-      {/* Refined Expense Ledger */}
-      <div className="obsidian-card rounded-2xl p-4 sm:p-5 space-y-4 w-full max-w-full min-w-0">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {[
-              { key: "all", label: "All Tiers" },
-              { key: 1, label: "Core" },
-              { key: 2, label: "Periodic" },
-              { key: 0, label: "Paused" },
-            ].map((tab) => (
-              <button
-                key={String(tab.key)}
-                onClick={() => setTierFilter(tab.key as number | "all")}
-                className={`shrink-0 min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  tierFilter === tab.key
-                    ? "bg-white/15 text-white border border-white/20"
-                    : "bg-white/[0.03] text-zinc-400 border border-transparent hover:text-zinc-200"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-
-            <div className="h-4 w-px bg-white/10 mx-1 shrink-0" />
-
-            {(["all", "paid", "pending"] as const).map((st) => (
-              <button
-                key={st}
-                onClick={() => setStatusFilter(st)}
-                className={`shrink-0 min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-medium capitalize transition ${
-                  statusFilter === st
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                    : "bg-white/[0.03] text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                {st}
-              </button>
-            ))}
-
-            <button
-              onClick={() => setStatusFilter(statusFilter === "archived" ? "all" : "archived")}
-              className={`shrink-0 min-h-[36px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition border ${
-                statusFilter === "archived"
-                  ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
-                  : "bg-white/[0.03] text-zinc-400 border-transparent hover:text-zinc-200"
-              }`}
-            >
-              <Archive className="h-3 w-3" />
-              Archived ({archivedItems.length})
-            </button>
+      {/* Desktop (lg:) Spacious Ledger */}
+      <div className="hidden lg:block obsidian-card rounded-2xl p-5 space-y-4 w-full max-w-full min-w-0">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="text-sm font-bold text-white">Expense Ledger</span>
+            <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-mono tabular-nums text-zinc-400">
+              {filteredItems.length} items
+            </span>
           </div>
-
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => setGroupByCategory((v) => !v)}
-              className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border transition ${
                 groupByCategory
                   ? "bg-emerald-500/20 border-emerald-500/35 text-emerald-300"
                   : "bg-[#0D0D0F] border-white/[0.08] text-zinc-400 hover:text-zinc-200"
@@ -1131,66 +1362,15 @@ export function DashboardView() {
               {groupByCategory ? <Layers className="h-3.5 w-3.5" /> : <List className="h-3.5 w-3.5" />}
               {groupByCategory ? "Grouped" : "Flat"}
             </button>
-
             <button
               type="button"
               onClick={() => setShowTagColorsModal(true)}
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:text-white hover:border-emerald-500/35 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold border bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:text-white hover:border-emerald-500/35 transition"
             >
               <Palette className="h-3.5 w-3.5 text-amber-400" />
               Tag Colors
             </button>
-
-            <div className="relative flex-1 min-w-0 sm:w-60">
-              <Search className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search expense, mode, note..."
-                className="w-full rounded-xl bg-[#0D0D0F] border border-white/[0.08] pl-9 pr-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
-              />
-            </div>
           </div>
-        </div>
-
-        {/* Payment Mode Quick-Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          {MODE_QUICK_FILTERS.map((chip) => {
-            const active = modeFilter === chip.key;
-            if (chip.key === "all") {
-              return (
-                <button
-                  key={chip.key}
-                  onClick={() => setModeFilter("all")}
-                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
-                    active
-                      ? "bg-white/15 border-white/30 text-white"
-                      : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              );
-            }
-            const hex = getTagColorHex(tagColorMap, chip.key);
-            const pillStyle = getTagPillStyle(hex);
-            return (
-              <button
-                key={chip.key}
-                onClick={() => setModeFilter(active ? "all" : chip.key)}
-                style={
-                  active
-                    ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
-                    : { ...pillStyle, opacity: 0.78 }
-                }
-                className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold border transition hover:opacity-100"
-              >
-                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
-                {chip.label}
-              </button>
-            );
-          })}
         </div>
 
         {loading ? (
@@ -1212,6 +1392,7 @@ export function DashboardView() {
                   className="rounded-2xl bg-[#0D0D0F]/60 border border-white/[0.06] overflow-hidden"
                 >
                   <button
+                    type="button"
                     onClick={() =>
                       setCollapsedCategories((prev) => ({
                         ...prev,
@@ -1223,12 +1404,12 @@ export function DashboardView() {
                     <div className="flex items-center gap-2.5">
                       <span className="h-3 w-3 rounded-full" style={{ backgroundColor: catColor }} />
                       <span className="text-sm font-bold text-white">{group.category}</span>
-                      <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-mono text-zinc-400">
+                      <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-mono tabular-nums text-zinc-400">
                         {group.items.length} items
                       </span>
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className="text-sm font-mono font-bold text-emerald-400">
+                      <span className="text-sm font-mono font-bold tabular-nums text-emerald-400">
                         {formatINR(group.subtotal)}
                       </span>
                       <ChevronDown
@@ -1239,20 +1420,401 @@ export function DashboardView() {
                     </div>
                   </button>
                   {!collapsed && (
-                    <div className="p-2 sm:p-3 space-y-2 md:space-y-1">
-                      {group.items.map(renderExpenseRow)}
-                    </div>
+                    <div className="p-3 space-y-1">{group.items.map(renderExpenseRow)}</div>
                   )}
                 </div>
               );
             })}
           </div>
         ) : (
-          <div className="space-y-2 md:space-y-0 md:divide-y md:divide-white/[0.05]">
-            {filteredItems.map(renderExpenseRow)}
-          </div>
+          <div className="divide-y divide-white/[0.05]">{filteredItems.map(renderExpenseRow)}</div>
         )}
       </div>
+
+      {/* Insights Slide-Up Sheet (Tier Breakdown, Live Caps & Category Chart) */}
+      <AnimatePresence>
+        {showInsightsModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowInsightsModal(false)}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ y: 36, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 36, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+                    <BarChart3 className="h-4 w-4 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      {selectedMonth} Insights
+                    </h3>
+                    <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+                      <span>Combined baseline:</span>
+                      <span className="font-mono font-bold tabular-nums text-white">
+                        {formatINR(totals.grand, true)}
+                      </span>
+                      <HelpTip text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers for the selected month." />
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowInsightsModal(false)}
+                  aria-label="Close insights"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* 3-Way Breakdown Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.985 }}
+                  onClick={() => setTierFilter(tierFilter === 1 ? "all" : 1)}
+                  className={`obsidian-card text-left rounded-2xl p-4 transition-all ${
+                    tierFilter === 1 ? "ring-2 ring-emerald-500/70" : "hover:border-emerald-500/30"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
+                      <TrendingUp className="h-3 w-3" /> Core Active
+                    </span>
+                    <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                      {nonArchivedItems.filter((i) => i.expense.active === 1).length} items
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white">
+                    {formatINR(totals.core, true)}
+                  </div>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Essential recurring bills, EMIs &amp; living baseline
+                  </p>
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.985 }}
+                  onClick={() => setTierFilter(tierFilter === 2 ? "all" : 2)}
+                  className={`obsidian-card text-left rounded-2xl p-4 transition-all ${
+                    tierFilter === 2 ? "ring-2 ring-amber-500/70" : "hover:border-amber-500/30"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-amber-400">
+                      <Sparkles className="h-3 w-3" /> Periodic / Invest
+                    </span>
+                    <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                      {nonArchivedItems.filter((i) => i.expense.active === 2).length} items
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white">
+                    {formatINR(totals.periodic, true)}
+                  </div>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Gold, silver, chit &amp; periodic household outlays
+                  </p>
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.985 }}
+                  onClick={() => setTierFilter(tierFilter === 0 ? "all" : 0)}
+                  className={`obsidian-card text-left rounded-2xl p-4 transition-all ${
+                    tierFilter === 0 ? "ring-2 ring-zinc-400/70" : "hover:border-white/20"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-500/15 border border-zinc-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300">
+                      <PauseCircle className="h-3 w-3" /> Paused
+                    </span>
+                    <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                      {nonArchivedItems.filter((i) => i.expense.active === 0).length} items
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-xl sm:text-2xl font-bold font-mono tabular-nums text-zinc-200">
+                    {formatINR(totals.paused, true)}
+                  </div>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    On-hold, optional, or completed EMI items
+                  </p>
+                </motion.button>
+              </div>
+
+              {/* Live / Seeded Capped Modes Strip */}
+              {dynamicModes.modes.some((m) => m.monthly_limit > 0) && (
+                <div className="rounded-2xl bg-[#0D0D0F]/70 border border-white/[0.07] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    <span>
+                      {dynamicModes.isDynamic ? `Live Caps (${selectedMonth})` : "Seeded Caps"}
+                    </span>
+                    <span className="text-zinc-500 font-normal normal-case">Tap to filter</span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {dynamicModes.modes
+                      .filter((m) => m.monthly_limit > 0)
+                      .map((m) => {
+                        const pct = Math.min(100, Math.round((m.amount_used / m.monthly_limit) * 100));
+                        const hex = getTagColorHex(tagColorMap, m.name);
+                        const pillStyle = getTagPillStyle(hex);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setModeFilter(modeFilter === m.name ? "all" : m.name)}
+                            style={
+                              modeFilter === m.name
+                                ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
+                                : pillStyle
+                            }
+                            className="rounded-lg px-2.5 py-1.5 text-[11px] font-mono border transition flex items-center gap-1.5 hover:brightness-110"
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
+                            <span className="font-sans font-semibold">{m.name}</span>
+                            <span className={`tabular-nums ${pct > 80 ? "text-rose-400" : "text-zinc-200"}`}>
+                              {formatINR(m.amount_used)}/{formatINR(m.monthly_limit)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              {/* Category Donut & Bar Breakdown */}
+              <CategoryChart
+                slices={categorySlices}
+                selectedCategory={categoryFilter}
+                onSelectCategory={(cat) => {
+                  setCategoryFilter(cat);
+                  setDialerCategory(cat || "All");
+                }}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Filters & Tag Colors Slide-Up Sheet */}
+      <AnimatePresence>
+        {showFiltersModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowFiltersModal(false)}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ y: 36, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 36, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+                    <SlidersHorizontal className="h-4 w-4 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-white">Filters &amp; Tag Colors</h3>
+                    <p className="text-xs text-zinc-400">
+                      Refine by tier, payment status, mode, or tag styling
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowFiltersModal(false)}
+                  aria-label="Close filters"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Tier Filter */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Expense Tier
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { key: "all", label: "All Tiers" },
+                    { key: 1, label: "Core" },
+                    { key: 2, label: "Periodic" },
+                    { key: 0, label: "Paused" },
+                  ].map((tab) => (
+                    <button
+                      key={String(tab.key)}
+                      type="button"
+                      onClick={() => setTierFilter(tab.key as number | "all")}
+                      className={`min-h-[38px] rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition ${
+                        tierFilter === tab.key
+                          ? "bg-white/15 text-white border-white/25"
+                          : "bg-white/[0.03] text-zinc-400 border-white/[0.06] hover:text-zinc-200"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Status Filter */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Status
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(["all", "paid", "pending"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-semibold capitalize border transition ${
+                        statusFilter === st
+                          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
+                          : "bg-white/[0.03] text-zinc-400 border-white/[0.06] hover:text-zinc-200"
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatusFilter(statusFilter === "archived" ? "all" : "archived")
+                    }
+                    className={`min-h-[38px] inline-flex items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+                      statusFilter === "archived"
+                        ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
+                        : "bg-white/[0.03] text-zinc-400 border-white/[0.06] hover:text-zinc-200"
+                    }`}
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    Archived ({archivedItems.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Payment Mode Filter Chips */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Payment Mode
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {MODE_QUICK_FILTERS.map((chip) => {
+                    const active = modeFilter === chip.key;
+                    if (chip.key === "all") {
+                      return (
+                        <button
+                          key={chip.key}
+                          type="button"
+                          onClick={() => setModeFilter("all")}
+                          className={`min-h-[34px] rounded-full px-3 py-1 text-xs font-semibold border transition ${
+                            active
+                              ? "bg-white/15 border-white/30 text-white"
+                              : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    }
+                    const hex = getTagColorHex(tagColorMap, chip.key);
+                    const pillStyle = getTagPillStyle(hex);
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => setModeFilter(active ? "all" : chip.key)}
+                        style={
+                          active
+                            ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
+                            : { ...pillStyle, opacity: 0.8 }
+                        }
+                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border transition hover:opacity-100"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* List Grouping & Tag Colors */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setGroupByCategory((v) => !v)}
+                  className={`min-h-[42px] flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-semibold border transition ${
+                    groupByCategory
+                      ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                      : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {groupByCategory ? (
+                      <Layers className="h-4 w-4" />
+                    ) : (
+                      <List className="h-4 w-4" />
+                    )}
+                    <span>List Grouping</span>
+                  </span>
+                  <span className="font-mono text-[11px]">
+                    {groupByCategory ? "Grouped" : "Flat"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFiltersModal(false);
+                    setShowTagColorsModal(true);
+                  }}
+                  className="min-h-[42px] flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-semibold border bg-[#0D0D0F] border-white/[0.08] text-zinc-200 hover:border-emerald-500/35 transition"
+                >
+                  <span className="flex items-center gap-2">
+                    <Palette className="h-4 w-4 text-amber-400" />
+                    <span>Tag Colors</span>
+                  </span>
+                  <span className="text-[11px] text-zinc-400">Customize</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold text-zinc-400 hover:text-white"
+                >
+                  Reset All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFiltersModal(false)}
+                  className="min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition"
+                >
+                  Done
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Settle & Rollover Month Modal with Pre-Rollover Review */}
       <AnimatePresence>
@@ -1261,12 +1823,14 @@ export function DashboardView() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            onClick={() => setShowSettleModal(false)}
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <motion.div
               initial={{ y: 30, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 30, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
               className="w-full max-w-2xl max-h-[90vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
             >
               <div className="flex items-center justify-between">
@@ -1279,8 +1843,10 @@ export function DashboardView() {
                   </h3>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowSettleModal(false)}
-                  className="p-1.5 rounded-full bg-white/[0.06] text-zinc-400 hover:text-white"
+                  aria-label="Close settle modal"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -1289,19 +1855,19 @@ export function DashboardView() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3.5">
                   <div className="text-xs text-emerald-300 font-medium">Paid in {selectedMonth}</div>
-                  <div className="text-xl font-bold font-mono text-white mt-1">
+                  <div className="text-xl font-bold font-mono tabular-nums text-white mt-1">
                     {formatINR(monthProgress.paidAmount)}
                   </div>
-                  <div className="text-[11px] text-zinc-400 mt-0.5">
+                  <div className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
                     {monthProgress.paidCount} active items settled
                   </div>
                 </div>
                 <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3.5">
                   <div className="text-xs text-amber-300 font-medium">Still Pending</div>
-                  <div className="text-xl font-bold font-mono text-white mt-1">
+                  <div className="text-xl font-bold font-mono tabular-nums text-white mt-1">
                     {formatINR(monthProgress.pendingAmount)}
                   </div>
-                  <div className="text-[11px] text-zinc-400 mt-0.5">
+                  <div className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
                     {monthProgress.pendingCount} items unpaid
                   </div>
                 </div>
@@ -1441,8 +2007,10 @@ export function DashboardView() {
                   </h3>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setDeleteTarget(null)}
-                  className="p-1 text-zinc-400 hover:text-white"
+                  aria-label="Close delete confirmation"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -1495,12 +2063,14 @@ export function DashboardView() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            onClick={() => setShowAddModal(false)}
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
           >
             <motion.form
               initial={{ y: 30, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 30, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
               onSubmit={handleAddExpense}
               className="w-full max-w-md obsidian-card rounded-2xl p-5 space-y-4"
             >
@@ -1509,7 +2079,8 @@ export function DashboardView() {
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="p-1 text-zinc-400 hover:text-white"
+                  aria-label="Close add expense modal"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
                   <X className="h-5 w-5" />
                 </button>

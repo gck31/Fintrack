@@ -23,11 +23,17 @@ export function HelpTip({ text, label = "More info" }: HelpTipProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
+    const onAndroidBack = (e: Event) => {
+      e.preventDefault();
+      setOpen(false);
+    };
     document.addEventListener("mousedown", onDocClick);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("fintrack:android-back", onAndroidBack);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("fintrack:android-back", onAndroidBack);
     };
   }, [open]);
 
@@ -41,7 +47,7 @@ export function HelpTip({ text, label = "More info" }: HelpTipProps) {
         }}
         title={text}
         aria-label={label}
-        className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-400 hover:text-emerald-400 hover:bg-white/[0.06] transition"
+        className="inline-flex min-h-[36px] min-w-[36px] -m-2 items-center justify-center rounded-full text-zinc-400 hover:text-emerald-400 hover:bg-white/[0.06] transition"
       >
         <Info className="h-3.5 w-3.5" />
       </button>
@@ -97,9 +103,27 @@ export function useSectionGuide(storageKey: string) {
 interface GuideToggleButtonProps {
   open: boolean;
   onClick: () => void;
+  compact?: boolean;
 }
 
-export function GuideToggleButton({ open, onClick }: GuideToggleButtonProps) {
+export function GuideToggleButton({ open, onClick, compact = false }: GuideToggleButtonProps) {
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="Toggle quick guide"
+        title="Quick Guide"
+        className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border transition active:scale-95 ${
+          open
+            ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+            : "bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.09] text-zinc-300"
+        }`}
+      >
+        <HelpCircle className="h-4 w-4 text-emerald-400" />
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -138,7 +162,7 @@ export function SectionGuide({ open, onDismiss, heading, items }: SectionGuidePr
           exit={{ opacity: 0, height: 0 }}
           className="overflow-hidden"
         >
-          <div className="rounded-2xl bg-gradient-to-br from-emerald-500/10 via-[#16161A] to-amber-500/10 border border-emerald-500/25 p-4 sm:p-5 space-y-3">
+          <div className="section-guide-card rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
                 <Sparkles className="h-3.5 w-3.5 text-amber-400" />
@@ -158,7 +182,7 @@ export function SectionGuide({ open, onDismiss, heading, items }: SectionGuidePr
               {items.map((item) => (
                 <div
                   key={item.title}
-                  className="rounded-xl bg-[#0D0D0F]/80 border border-white/[0.07] p-3"
+                  className="section-guide-item rounded-xl bg-[#0D0D0F]/80 border border-white/[0.07] p-3"
                 >
                   <div className="text-xs font-bold text-white">{item.title}</div>
                   <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">{item.desc}</p>

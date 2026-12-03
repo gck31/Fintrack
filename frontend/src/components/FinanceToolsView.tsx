@@ -1,14 +1,16 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, type PanInfo } from "framer-motion";
 import {
   ArrowDownToLine,
+  ArrowLeft,
   Calculator,
   CalendarClock,
   CalendarDays,
-  Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   IndianRupee,
@@ -36,6 +38,27 @@ import { RealValueProjectorView } from "./tools/RealValueProjectorView";
 
 type ActiveTool = "emi" | "sip" | "swp" | "prepay-vs-invest" | "real-value" | "goals" | "daily-ledger";
 type TenureUnit = "years" | "months";
+type MobileToolStage = "slider" | "params" | "output" | "left" | "right";
+
+const TOOLS_SESSION_KEY = "fintrack_tools_state_v1";
+
+const VALID_ACTIVE_TOOLS: ReadonlySet<ActiveTool> = new Set([
+  "emi",
+  "sip",
+  "swp",
+  "prepay-vs-invest",
+  "real-value",
+  "goals",
+  "daily-ledger",
+]);
+
+const VALID_MOBILE_STAGES: ReadonlySet<MobileToolStage> = new Set([
+  "slider",
+  "params",
+  "output",
+  "left",
+  "right",
+]);
 
 const EMI_PRINCIPAL_PRESETS = [
   { label: "₹5L", value: 500000 },
@@ -67,14 +90,24 @@ const SWP_CORPUS_PRESETS = [
 ] as const;
 
 const TOOL_TABS = [
-  { id: "emi", label: "EMI & Loans", icon: Landmark },
-  { id: "sip", label: "SIP & Wealth", icon: TrendingUp },
-  { id: "swp", label: "SWP", icon: ArrowDownToLine },
-  { id: "prepay-vs-invest", label: "Prepay vs Invest", icon: Scale },
-  { id: "real-value", label: "Real Value", icon: Clock },
-  { id: "goals", label: "Goal Profiles", icon: Target },
-  { id: "daily-ledger", label: "Daily Ledger", icon: CalendarDays },
+  { id: "emi", label: "EMI & Loans", subtitle: "EMI, prepayments & saved loan profiles", icon: Landmark },
+  { id: "sip", label: "SIP & Wealth", subtitle: "Monthly SIP, step-up & lumpsum", icon: TrendingUp },
+  { id: "swp", label: "SWP", subtitle: "Monthly withdrawal runway & corpus", icon: ArrowDownToLine },
+  { id: "prepay-vs-invest", label: "Prepay vs Invest", subtitle: "Debt savings vs market SIP returns", icon: Scale },
+  { id: "real-value", label: "Real Value", subtitle: "Inflation & asset purchasing power", icon: Clock },
+  { id: "goals", label: "Goal Profiles", subtitle: "Multi-goal SIPs & yearly check-ins", icon: Target },
+  { id: "daily-ledger", label: "Daily Ledger", subtitle: "Calendar daily variable spend notebook", icon: CalendarDays },
 ] as const;
+
+function triggerHaptic(ms = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
 
 const GUIDE_BY_TOOL: Record<
   ActiveTool,
@@ -84,16 +117,16 @@ const GUIDE_BY_TOOL: Record<
     heading: "Guide: EMI Calculator & Saved Loan Profiles",
     items: [
       {
-        title: "Monthly + Annual Prepayments",
-        desc: "Combine regular monthly prepayments with an annual lump-sum prepayment (applied every 12th month) to see exact months and interest saved.",
+        title: "Params → Calculate → 4-Way Output",
+        desc: "Enter loan & prepayment inputs, tap Calculate, then swipe Output: ← Amortization (pinned columns), → Saved Loan Profiles, ↓ Params, ↑ All Tools—with 2-way return swipes.",
       },
       {
-        title: "Monthly vs. Yearly Schedule",
-        desc: "Toggle the amortization table between compact Yearly rollups and detailed Month-by-Month principal/interest rows.",
+        title: "Monthly + Annual Prepayments",
+        desc: "Combine monthly prepayments with annual lump sums and toggle Yearly vs. Month-by-Month schedules to see exact months & interest saved.",
       },
       {
         title: "Loan Profiles & Parked Cash",
-        desc: "Save multiple loans offline, schedule custom month-specific prepayments (e.g., Month 18/36), and test keeping a cash pool invested vs. prepaying.",
+        desc: "Save multiple loans offline, schedule custom month-specific prepayments (e.g., Month 18/36), and test keeping cash invested vs. prepaying.",
       },
     ],
   },
@@ -101,16 +134,16 @@ const GUIDE_BY_TOOL: Record<
     heading: "Guide: SIP, Step-Up SIP & Lumpsum",
     items: [
       {
+        title: "Params → Calculate → 4-Way Output",
+        desc: "Configure SIP, Step-Up, or Lumpsum inputs and tap Calculate. Swipe Output: ← Year Breakdown, → Quick Compare (Standard vs +10% Step-Up vs Real Value), ↓ Params, ↑ All Tools.",
+      },
+      {
         title: "Three Wealth Modes",
         desc: "Switch between fixed Monthly SIP, Step-Up SIP (auto-increase contribution every year), and one-time Lumpsum compounding.",
       },
       {
-        title: "Indian Lakh / Crore View",
-        desc: "Outputs display both compact Indian ₹ Lakh/Crore notation and exact ₹ values with a visual Capital vs. Gains split bar.",
-      },
-      {
         title: "Inflation-Adjusted Real Value",
-        desc: "Enable the Real Value switch to discount future corpus into today's purchasing power using your expected annual inflation rate.",
+        desc: "Toggle Real Value to discount future corpus into today's purchasing power in Indian ₹ Lakh/Crore notation.",
       },
     ],
   },
@@ -118,16 +151,16 @@ const GUIDE_BY_TOOL: Record<
     heading: "Guide: Systematic Withdrawal Plan (SWP)",
     items: [
       {
-        title: "Corpus Sustainability",
-        desc: "Tests how many full months your starting corpus can pay out a fixed monthly withdrawal while earning monthly market returns.",
+        title: "Params → Calculate → 4-Way Output",
+        desc: "Set corpus, withdrawal & return inputs and tap Calculate. Swipe Output: ← Withdrawal Schedule, → Runway Stress Test (-2% / Base / +2%), ↓ Params, ↑ All Tools (2-way returns).",
       },
       {
-        title: "Perpetual vs. Depleting",
-        desc: "When monthly returns exceed or match your withdrawal, your corpus lasts 1,200+ months (perpetual). Otherwise see the exact exhaustion month.",
+        title: "Perpetual vs. Depleting Runway",
+        desc: "See if returns sustain withdrawals indefinitely (1,200+ months) or inspect the exact exhaustion month when draws exceed returns.",
       },
       {
         title: "Year-by-Year Cashflow",
-        desc: "Inspect annual opening balance, total withdrawn, returns earned, and closing corpus across your chosen horizon.",
+        desc: "Review pinned-year opening balance, annual withdrawals, returns earned, and closing corpus across your chosen horizon.",
       },
     ],
   },
@@ -135,16 +168,16 @@ const GUIDE_BY_TOOL: Record<
     heading: "Guide: Prepay Loan vs. Invest Extra Cash",
     items: [
       {
-        title: "Guaranteed vs. Market Return",
-        desc: "Prepaying debt saves guaranteed interest at your loan rate; investing targets higher compounded returns with market volatility.",
+        title: "Params → Calculate → 4-Way Output",
+        desc: "Set surplus cash & rates and tap Calculate. Swipe Output: ← Strategy Breakdown, → Return Sensitivity (-2% / +2% vs loan rate), ↓ Params, ↑ All Tools (2-way returns).",
       },
       {
-        title: "Apples-to-Apples Horizon",
-        desc: "Deploys the exact same monthly surplus over your chosen Years or Months horizon so you can compare net gain vs. interest saved fairly.",
+        title: "Guaranteed vs. Market Return",
+        desc: "Compares risk-free interest saved by prepaying debt against market compounding over the exact same Years or Months horizon.",
       },
       {
         title: "Pre-Tax Consideration",
-        desc: "Results are pre-tax. Factor in capital gains tax on investments and any home-loan tax deductions when making your final call.",
+        desc: "Figures are pre-tax—factor in investment capital gains tax and any home-loan deductions before making your final call.",
       },
     ],
   },
@@ -152,16 +185,16 @@ const GUIDE_BY_TOOL: Record<
     heading: "Guide: Real Value Projector (Purchasing Power)",
     items: [
       {
-        title: "Cash vs. Appreciating Assets",
-        desc: "See how inflation erodes idle Money/Cash (0% growth), or whether Gold and Property outpace inflation over 10–30 years.",
+        title: "Params → Calculate → 4-Way Output",
+        desc: "Pick Cash, Gold, Property, or Car/Bike and tap Calculate. Swipe Output: ← Chart & Table, → Cross-Asset Reality Check, ↓ Params, ↑ All Tools (2-way returns).",
       },
       {
-        title: "Depreciating Assets",
-        desc: "Model Cars, Bikes, or Electronics with annual depreciation alongside inflation to see true economic value over time.",
+        title: "Nominal vs. Today's ₹ Power",
+        desc: "See how inflation erodes idle Cash, whether Gold/Property outpace CPI, or how vehicles depreciate alongside inflation.",
       },
       {
-        title: "Nominal vs. Today's ₹ Chart",
-        desc: "Compare headline future price (Nominal) against inflation-adjusted Real Value in today's ₹ year by year.",
+        title: "Year-by-Year Trajectory",
+        desc: "Compare headline Nominal value against inflation-adjusted Real Value year by year with pinned year columns.",
       },
     ],
   },
@@ -210,35 +243,160 @@ function parsePositiveNumber(raw: string): number {
 
 export function FinanceToolsView() {
   const [activeTool, setActiveTool] = useState<ActiveTool>("emi");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const [mobileStage, setMobileStage] = useState<MobileToolStage>("slider");
+  const [sliderIndex, setSliderIndex] = useState(0);
+  const [sliderDir, setSliderDir] = useState<1 | -1>(1);
+  const [isMobileScreen, setIsMobileScreen] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const workspaceTopRef = useRef<HTMLDivElement | null>(null);
+  const sliderTouchStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
+  const stageSwipeStartRef = useRef<{ x: number; y: number; blocked: boolean } | null>(null);
   const guide = useSectionGuide("tools");
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleOutside = (e: MouseEvent | TouchEvent) => {
-      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
-        setMobileMenuOpen(false);
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const update = () => setIsMobileScreen(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  const isStandaloneWorkspace = activeTool === "goals" || activeTool === "daily-ledger";
+
+  useEffect(() => {
+    const unwindStage = (): boolean => {
+      if (typeof window !== "undefined" && window.innerWidth >= 1024) return false;
+      if (mobileStage === "left" || mobileStage === "right") {
+        setMobileStage("output");
+        return true;
       }
+      if (mobileStage === "output") {
+        setMobileStage("params");
+        return true;
+      }
+      if (mobileStage === "params") {
+        setMobileStage("slider");
+        return true;
+      }
+      return false;
     };
+
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileMenuOpen(false);
+      if (e.defaultPrevented || e.key !== "Escape") return;
+      if (unwindStage()) e.preventDefault();
     };
     const handleAndroidBack = (e: Event) => {
-      e.preventDefault();
-      setMobileMenuOpen(false);
+      if (e.defaultPrevented) return;
+      if (unwindStage()) e.preventDefault();
     };
-    document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("touchstart", handleOutside);
     document.addEventListener("keydown", handleKey);
     window.addEventListener("fintrack:android-back", handleAndroidBack);
     return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("touchstart", handleOutside);
       document.removeEventListener("keydown", handleKey);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [mobileMenuOpen]);
+  }, [mobileStage]);
+
+  const scrollWorkspaceTop = useCallback(() => {
+    setTimeout(() => {
+      workspaceTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 30);
+  }, []);
+
+  const stepSlider = (dir: 1 | -1) => {
+    triggerHaptic(10);
+    setSliderDir(dir);
+    setSliderIndex((prev) => (prev + dir + TOOL_TABS.length) % TOOL_TABS.length);
+  };
+
+  const openToolFromSlider = (toolId: ActiveTool, idx: number) => {
+    triggerHaptic(10);
+    setActiveTool(toolId);
+    setSliderIndex(idx);
+    setMobileStage("params");
+    scrollWorkspaceTop();
+  };
+
+  const handleCalculateMobile = () => {
+    triggerHaptic(10);
+    setMobileStage("output");
+    scrollWorkspaceTop();
+  };
+
+  const handleOutputSwipe = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (!isMobileScreen || mobileStage !== "output") return;
+    const absX = Math.abs(info.offset.x);
+    const absY = Math.abs(info.offset.y);
+    const velX = Math.abs(info.velocity.x);
+    const velY = Math.abs(info.velocity.y);
+
+    if (absX >= absY && (absX > 50 || velX > 280)) {
+      triggerHaptic(10);
+      if (info.offset.x < 0 || info.velocity.x < -280) {
+        if (activeTool === "emi") setShowAmortization(true);
+        if (activeTool === "sip") setShowProjectionTable(true);
+        if (activeTool === "swp") setShowSwpTable(true);
+        setMobileStage("left");
+      } else {
+        setMobileStage("right");
+      }
+      scrollWorkspaceTop();
+      return;
+    }
+
+    if (absY > absX && (absY > 48 || velY > 260)) {
+      if (info.offset.y > 0 || info.velocity.y > 260) {
+        triggerHaptic(10);
+        setMobileStage("params");
+        scrollWorkspaceTop();
+      } else {
+        triggerHaptic(10);
+        setMobileStage("slider");
+      }
+    }
+  };
+
+  const handleStageTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (!isMobileScreen || e.touches.length !== 1) {
+      stageSwipeStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    const target = e.target as HTMLElement | null;
+    const scrollBox = target?.closest('[data-scroll-x="true"]') as HTMLElement | null;
+    const blocked = Boolean(scrollBox && scrollBox.scrollLeft > 2);
+    stageSwipeStartRef.current = { x: t.clientX, y: t.clientY, blocked };
+  };
+
+  const handleLeftStageTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = stageSwipeStartRef.current;
+    stageSwipeStartRef.current = null;
+    if (!start || !isMobileScreen || mobileStage !== "left" || e.changedTouches.length !== 1) return;
+    if (start.blocked) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      triggerHaptic(10);
+      setMobileStage("output");
+      scrollWorkspaceTop();
+    }
+  };
+
+  const handleRightStageTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = stageSwipeStartRef.current;
+    stageSwipeStartRef.current = null;
+    if (!start || !isMobileScreen || mobileStage !== "right" || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (dx < -52 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      triggerHaptic(10);
+      setMobileStage("output");
+      scrollWorkspaceTop();
+    }
+  };
 
   // EMI Calculator State
   const [principal, setPrincipal] = useState(2500000);
@@ -275,6 +433,149 @@ export function FinanceToolsView() {
   const [cmpHorizonValue, setCmpHorizonValue] = useState(10);
   const [cmpLoanRate, setCmpLoanRate] = useState(8.5);
   const [cmpInvestReturn, setCmpInvestReturn] = useState(12);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.sessionStorage.getItem(TOOLS_SESSION_KEY);
+      if (raw) {
+        const s = JSON.parse(raw) as Record<string, unknown>;
+        if (typeof s.activeTool === "string" && VALID_ACTIVE_TOOLS.has(s.activeTool as ActiveTool)) {
+          setActiveTool(s.activeTool as ActiveTool);
+        }
+        if (typeof s.mobileStage === "string" && VALID_MOBILE_STAGES.has(s.mobileStage as MobileToolStage)) {
+          setMobileStage(s.mobileStage as MobileToolStage);
+        }
+        if (typeof s.sliderIndex === "number" && Number.isFinite(s.sliderIndex)) {
+          const clamped = Math.max(0, Math.min(TOOL_TABS.length - 1, Math.round(s.sliderIndex)));
+          setSliderIndex(clamped);
+        }
+        if (typeof s.principal === "number" && Number.isFinite(s.principal)) setPrincipal(s.principal);
+        if (typeof s.annualRate === "number" && Number.isFinite(s.annualRate)) setAnnualRate(s.annualRate);
+        if (s.tenureUnit === "years" || s.tenureUnit === "months") setTenureUnit(s.tenureUnit);
+        if (typeof s.tenureValue === "number" && Number.isFinite(s.tenureValue)) setTenureValue(s.tenureValue);
+        if (typeof s.monthlyPrepayment === "number" && Number.isFinite(s.monthlyPrepayment)) {
+          setMonthlyPrepayment(s.monthlyPrepayment);
+        }
+        if (typeof s.annualPrepayment === "number" && Number.isFinite(s.annualPrepayment)) {
+          setAnnualPrepayment(s.annualPrepayment);
+        }
+        if (s.scheduleView === "yearly" || s.scheduleView === "monthly") setScheduleView(s.scheduleView);
+        if (s.invMode === "sip" || s.invMode === "stepup" || s.invMode === "lumpsum") setInvMode(s.invMode);
+        if (typeof s.sipMonthlyAmount === "number" && Number.isFinite(s.sipMonthlyAmount)) {
+          setSipMonthlyAmount(s.sipMonthlyAmount);
+        }
+        if (typeof s.lumpsumAmount === "number" && Number.isFinite(s.lumpsumAmount)) {
+          setLumpsumAmount(s.lumpsumAmount);
+        }
+        if (typeof s.annualStepUpPct === "number" && Number.isFinite(s.annualStepUpPct)) {
+          setAnnualStepUpPct(s.annualStepUpPct);
+        }
+        if (typeof s.expectedReturnPct === "number" && Number.isFinite(s.expectedReturnPct)) {
+          setExpectedReturnPct(s.expectedReturnPct);
+        }
+        if (typeof s.horizonYears === "number" && Number.isFinite(s.horizonYears)) {
+          setHorizonYears(s.horizonYears);
+        }
+        if (typeof s.adjustForInflation === "boolean") setAdjustForInflation(s.adjustForInflation);
+        if (typeof s.inflationRatePct === "number" && Number.isFinite(s.inflationRatePct)) {
+          setInflationRatePct(s.inflationRatePct);
+        }
+        if (typeof s.swpCorpus === "number" && Number.isFinite(s.swpCorpus)) setSwpCorpus(s.swpCorpus);
+        if (typeof s.swpMonthlyWithdrawal === "number" && Number.isFinite(s.swpMonthlyWithdrawal)) {
+          setSwpMonthlyWithdrawal(s.swpMonthlyWithdrawal);
+        }
+        if (typeof s.swpReturnPct === "number" && Number.isFinite(s.swpReturnPct)) {
+          setSwpReturnPct(s.swpReturnPct);
+        }
+        if (typeof s.swpYears === "number" && Number.isFinite(s.swpYears)) setSwpYears(s.swpYears);
+        if (typeof s.cmpExtraCash === "number" && Number.isFinite(s.cmpExtraCash)) {
+          setCmpExtraCash(s.cmpExtraCash);
+        }
+        if (s.cmpHorizonUnit === "years" || s.cmpHorizonUnit === "months") setCmpHorizonUnit(s.cmpHorizonUnit);
+        if (typeof s.cmpHorizonValue === "number" && Number.isFinite(s.cmpHorizonValue)) {
+          setCmpHorizonValue(s.cmpHorizonValue);
+        }
+        if (typeof s.cmpLoanRate === "number" && Number.isFinite(s.cmpLoanRate)) setCmpLoanRate(s.cmpLoanRate);
+        if (typeof s.cmpInvestReturn === "number" && Number.isFinite(s.cmpInvestReturn)) {
+          setCmpInvestReturn(s.cmpInvestReturn);
+        }
+      }
+    } catch {
+      // Ignore storage access or malformed JSON errors
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(
+        TOOLS_SESSION_KEY,
+        JSON.stringify({
+          activeTool,
+          mobileStage,
+          sliderIndex,
+          principal,
+          annualRate,
+          tenureUnit,
+          tenureValue,
+          monthlyPrepayment,
+          annualPrepayment,
+          scheduleView,
+          invMode,
+          sipMonthlyAmount,
+          lumpsumAmount,
+          annualStepUpPct,
+          expectedReturnPct,
+          horizonYears,
+          adjustForInflation,
+          inflationRatePct,
+          swpCorpus,
+          swpMonthlyWithdrawal,
+          swpReturnPct,
+          swpYears,
+          cmpExtraCash,
+          cmpHorizonUnit,
+          cmpHorizonValue,
+          cmpLoanRate,
+          cmpInvestReturn,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    hydrated,
+    activeTool,
+    mobileStage,
+    sliderIndex,
+    principal,
+    annualRate,
+    tenureUnit,
+    tenureValue,
+    monthlyPrepayment,
+    annualPrepayment,
+    scheduleView,
+    invMode,
+    sipMonthlyAmount,
+    lumpsumAmount,
+    annualStepUpPct,
+    expectedReturnPct,
+    horizonYears,
+    adjustForInflation,
+    inflationRatePct,
+    swpCorpus,
+    swpMonthlyWithdrawal,
+    swpReturnPct,
+    swpYears,
+    cmpExtraCash,
+    cmpHorizonUnit,
+    cmpHorizonValue,
+    cmpLoanRate,
+    cmpInvestReturn,
+  ]);
 
   const tenureMonths = useMemo(() => {
     const clamped = Math.max(0, Math.round(tenureValue));
@@ -374,99 +675,340 @@ export function FinanceToolsView() {
     [cmpExtraCash, cmpHorizonMonths, cmpLoanRate, cmpInvestReturn]
   );
 
-  const activeGuide = GUIDE_BY_TOOL[activeTool];
+  // Right-stage comparison & stress-test scenarios
+  const sipCompareScenarios = useMemo(() => {
+    const standard = calculateInvestmentProjection({
+      mode: "sip",
+      amount: sipMonthlyAmount,
+      annualStepUpPct: 0,
+      expectedAnnualReturn: expectedReturnPct,
+      years: horizonYears,
+      adjustForInflation: false,
+      inflationRate: inflationRatePct,
+    });
+    const stepUp = calculateInvestmentProjection({
+      mode: "stepup",
+      amount: sipMonthlyAmount,
+      annualStepUpPct: 10,
+      expectedAnnualReturn: expectedReturnPct,
+      years: horizonYears,
+      adjustForInflation: false,
+      inflationRate: inflationRatePct,
+    });
+    const realAdj = calculateInvestmentProjection({
+      mode: "sip",
+      amount: sipMonthlyAmount,
+      annualStepUpPct: 0,
+      expectedAnnualReturn: expectedReturnPct,
+      years: horizonYears,
+      adjustForInflation: true,
+      inflationRate: inflationRatePct,
+    });
+    return { standard, stepUp, realAdj };
+  }, [sipMonthlyAmount, expectedReturnPct, horizonYears, inflationRatePct]);
+
+  const swpStressScenarios = useMemo(
+    () =>
+      [
+        { key: "down", label: "Conservative (-2%)", rate: Math.max(1, swpReturnPct - 2) },
+        { key: "base", label: "Base Case", rate: swpReturnPct },
+        { key: "up", label: "Optimistic (+2%)", rate: swpReturnPct + 2 },
+      ].map((item) => ({
+        ...item,
+        result: calculateSwpProjection({
+          initialCorpus: swpCorpus,
+          monthlyWithdrawal: swpMonthlyWithdrawal,
+          expectedAnnualReturn: item.rate,
+          years: swpYears,
+        }),
+      })),
+    [swpCorpus, swpMonthlyWithdrawal, swpReturnPct, swpYears]
+  );
+
+  const cmpSensitivityScenarios = useMemo(
+    () =>
+      [
+        { key: "low", label: "Market -2%", rate: Math.max(1, cmpInvestReturn - 2) },
+        { key: "base", label: "Expected Return", rate: cmpInvestReturn },
+        { key: "high", label: "Market +2%", rate: cmpInvestReturn + 2 },
+      ].map((item) => ({
+        ...item,
+        result: calculatePrepayVsInvest({
+          extraMonthlyCash: cmpExtraCash,
+          horizonMonths: cmpHorizonMonths,
+          loanInterestRate: cmpLoanRate,
+          expectedInvestmentReturn: item.rate,
+        }),
+      })),
+    [cmpExtraCash, cmpHorizonMonths, cmpLoanRate, cmpInvestReturn]
+  );
+
+  const sliderTool = TOOL_TABS[sliderIndex] ?? TOOL_TABS[0];
+  const SliderIcon = sliderTool.icon;
+  const activeGuide = GUIDE_BY_TOOL[isMobileScreen && mobileStage === "slider" ? sliderTool.id : activeTool];
   const activeTabMeta = TOOL_TABS.find((t) => t.id === activeTool) ?? TOOL_TABS[0];
   const ActiveTabIcon = activeTabMeta.icon;
+
+  const mobileStageHeading =
+    mobileStage === "left"
+      ? activeTool === "emi"
+        ? "Amortization Breakup"
+        : activeTool === "prepay-vs-invest"
+        ? "Strategy Breakdown"
+        : activeTool === "real-value"
+        ? "Depreciation Chart & Table"
+        : "Year-by-Year Breakdown"
+      : mobileStage === "right"
+      ? activeTool === "emi"
+        ? "Saved Loan Profiles"
+        : activeTool === "sip"
+        ? "Compare Strategies"
+        : activeTool === "swp"
+        ? "Runway Stress Test"
+        : activeTool === "prepay-vs-invest"
+        ? "Return Sensitivity"
+        : "Cross-Asset Check"
+      : activeTabMeta.label;
 
   return (
     <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
       {/* Page Header */}
       <div className="flex flex-col gap-2.5 sm:gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="min-w-0">
             <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-white flex items-center gap-2">
               <Calculator className="h-5 w-5 sm:h-6 sm:w-6 text-emerald-400 shrink-0" />
               <span>Finance Tools</span>
             </h1>
-            <p className="hidden sm:block text-xs text-zinc-400 mt-1">
+            <p className="hidden lg:block text-xs text-zinc-400 mt-1">
               Loans, wealth compounding, withdrawals, inflation impact, and goal tracking.
             </p>
           </div>
 
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} />
+          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact={isMobileScreen} />
         </div>
 
-        {/* Mobile Compact Active Tool Switcher (< 1024px) */}
-        <div className="lg:hidden relative" ref={mobileMenuRef}>
-          <button
-            type="button"
-            aria-expanded={mobileMenuOpen}
-            aria-haspopup="listbox"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            className="cursor-pointer w-full min-h-[44px] flex items-center justify-between gap-2.5 rounded-2xl bg-[#16161A] border border-white/[0.1] hover:border-emerald-500/40 px-3.5 py-2 text-left transition"
+        <SectionGuide
+          open={guide.open}
+          onDismiss={guide.dismiss}
+          heading={activeGuide.heading}
+          items={activeGuide.items}
+        />
+
+        {/* Mobile (< 1024px) Full-Width Tool Swipe Slider */}
+        {mobileStage === "slider" && (
+          <div
+            data-no-tab-swipe="true"
+            onTouchStart={(e) => {
+              if (e.touches.length !== 1) return;
+              const t = e.touches[0];
+              const target = e.target as HTMLElement | null;
+              const ignore = Boolean(target?.closest(".no-scrollbar, [data-slider-card='true']"));
+              sliderTouchStartRef.current = { x: t.clientX, y: t.clientY, ignore };
+            }}
+            onTouchEnd={(e) => {
+              const start = sliderTouchStartRef.current;
+              sliderTouchStartRef.current = null;
+              if (!start || start.ignore || e.changedTouches.length !== 1) return;
+              const t = e.changedTouches[0];
+              const dx = t.clientX - start.x;
+              const dy = t.clientY - start.y;
+              if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                stepSlider(dx < 0 ? 1 : -1);
+              }
+            }}
+            className="lg:hidden min-h-[calc(100dvh-13rem)] flex flex-col gap-4 pt-1 pb-4"
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="h-7 w-7 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center shrink-0">
-                <ActiveTabIcon className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500 leading-none">
-                  Active Tool
-                </div>
-                <div className="text-xs font-bold text-white truncate mt-0.5">
-                  {activeTabMeta.label}
-                </div>
+            {/* Quick Tap Tool Chips (Top Strip) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {TOOL_TABS.map((tab, idx) => {
+                const Icon = tab.icon;
+                const active = idx === sliderIndex;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => openToolFromSlider(tab.id, idx)}
+                    className={`shrink-0 min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+                      active
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                        : "bg-[#16161A] border-white/[0.07] text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Centered Large Swipeable Tool Card */}
+            <div className="flex-1 flex flex-col justify-center">
+              <div className="relative overflow-hidden rounded-3xl">
+                <AnimatePresence mode="popLayout" custom={sliderDir}>
+                  <motion.div
+                    key={sliderTool.id}
+                    data-slider-card="true"
+                    custom={sliderDir}
+                    initial={{ opacity: 0, x: sliderDir * 56, scale: 0.97 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: sliderDir * -56, scale: 0.97 }}
+                    transition={{ type: "spring", stiffness: 360, damping: 30 }}
+                    drag="x"
+                    dragConstraints={{ left: 0, right: 0 }}
+                    dragElastic={0.38}
+                    dragSnapToOrigin
+                    onDragEnd={(_, info) => {
+                      if (info.offset.x < -45 || info.velocity.x < -260) {
+                        stepSlider(1);
+                      } else if (info.offset.x > 45 || info.velocity.x > 260) {
+                        stepSlider(-1);
+                      }
+                    }}
+                    onClick={() => openToolFromSlider(sliderTool.id, sliderIndex)}
+                    className="touch-pan-y select-none cursor-pointer obsidian-card rounded-3xl p-6 min-h-[210px] flex flex-col justify-between border border-emerald-500/25 shadow-2xl active:scale-[0.99] transition-transform"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center">
+                        <SliderIcon className="h-6 w-6" />
+                      </div>
+                      <span className="rounded-full bg-white/[0.06] border border-white/[0.09] px-3 py-1 text-[11px] font-mono tabular-nums text-zinc-300">
+                        {sliderIndex + 1} / {TOOL_TABS.length}
+                      </span>
+                    </div>
+
+                    <div className="my-4 space-y-1">
+                      <h2 className="text-2xl font-bold tracking-tight text-white">
+                        {sliderTool.label}
+                      </h2>
+                      <p className="text-xs text-zinc-400 leading-relaxed">
+                        {sliderTool.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-white/[0.07]">
+                      <span className="text-[11px] text-zinc-400">
+                        Swipe ‹ › to browse
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400">
+                        Open Tool <ChevronRight className="h-4 w-4" />
+                      </span>
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
               </div>
             </div>
-            <ChevronDown
-              className={`h-4 w-4 text-zinc-400 shrink-0 transition-transform ${
-                mobileMenuOpen ? "rotate-180 text-emerald-400" : ""
-              }`}
-            />
-          </button>
 
-          <AnimatePresence>
-            {mobileMenuOpen && (
-              <motion.div
-                role="listbox"
-                aria-label="Select Finance Tool"
-                initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                transition={{ duration: 0.14 }}
-                className="absolute inset-x-0 top-full mt-1.5 z-40 rounded-2xl bg-[#16161A] border border-white/15 p-1.5 shadow-2xl grid grid-cols-1 gap-1"
+            {/* Slider Controls + Pagination Dots */}
+            <div className="flex items-center justify-between gap-2 px-1">
+              <button
+                type="button"
+                onClick={() => stepSlider(-1)}
+                aria-label="Previous tool"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#16161A] border border-white/[0.08] text-zinc-300 active:scale-95"
               >
-                {TOOL_TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  const active = activeTool === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      onClick={() => {
-                        setActiveTool(tab.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`cursor-pointer w-full min-h-[40px] flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                        active
-                          ? "bg-emerald-500/15 border border-emerald-500/35 text-emerald-300"
-                          : "text-zinc-300 hover:bg-white/[0.05] border border-transparent"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Icon className={`h-4 w-4 ${active ? "text-emerald-400" : "text-zinc-400"}`} />
-                        <span>{tab.label}</span>
-                      </span>
-                      {active && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-                    </button>
-                  );
-                })}
-              </motion.div>
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                {TOOL_TABS.map((tab, idx) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-label={`Select ${tab.label}`}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setSliderDir(idx >= sliderIndex ? 1 : -1);
+                      setSliderIndex(idx);
+                    }}
+                    className={`h-2 rounded-full transition-all ${
+                      idx === sliderIndex
+                        ? "w-6 bg-emerald-400"
+                        : "w-2 bg-white/20 hover:bg-white/40"
+                    }`}
+                  />
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => stepSlider(1)}
+                aria-label="Next tool"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#16161A] border border-white/[0.08] text-zinc-300 active:scale-95"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile (< 1024px) Stage Navigation Bar (when inside a tool) */}
+        {mobileStage !== "slider" && (
+          <div
+            ref={workspaceTopRef}
+            className="lg:hidden flex items-center justify-between gap-2 scroll-mt-16"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(10);
+                if (mobileStage === "left" || mobileStage === "right") {
+                  setMobileStage("output");
+                } else {
+                  setMobileStage("slider");
+                }
+              }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#16161A] border border-white/[0.09] px-3 py-2 text-xs font-semibold text-zinc-200 active:scale-95"
+            >
+              {mobileStage === "left" || mobileStage === "right" ? (
+                <>
+                  <ArrowLeft className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Result</span>
+                </>
+              ) : (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>All Tools</span>
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ActiveTabIcon className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span className="text-xs font-bold text-white truncate">
+                {mobileStageHeading}
+              </span>
+            </div>
+
+            {!isStandaloneWorkspace && mobileStage === "output" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setMobileStage("params");
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.05] border border-white/[0.09] px-3 py-2 text-xs font-semibold text-zinc-300 active:scale-95"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+                <span>Params</span>
+              </button>
+            ) : !isStandaloneWorkspace && (mobileStage === "left" || mobileStage === "right") ? (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setMobileStage("slider");
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.05] border border-white/[0.09] px-3 py-2 text-xs font-semibold text-zinc-300 active:scale-95"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+                <span>Tools</span>
+              </button>
+            ) : (
+              <span className="w-[40px] shrink-0" />
             )}
-          </AnimatePresence>
-        </div>
+          </div>
+        )}
 
         {/* Desktop Full Horizontal Pill Bar (lg:flex) */}
         <div
@@ -474,7 +1016,7 @@ export function FinanceToolsView() {
           aria-label="Calculator Suite"
           className="hidden lg:flex flex-wrap gap-1.5 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-fit max-w-full"
         >
-          {TOOL_TABS.map((tab) => {
+          {TOOL_TABS.map((tab, idx) => {
             const Icon = tab.icon;
             const active = activeTool === tab.id;
             return (
@@ -483,7 +1025,10 @@ export function FinanceToolsView() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setActiveTool(tab.id)}
+                onClick={() => {
+                  setActiveTool(tab.id);
+                  setSliderIndex(idx);
+                }}
                 className={`min-h-[38px] cursor-pointer inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
                   active
                     ? "bg-emerald-500 text-black shadow-sm"
@@ -498,18 +1043,16 @@ export function FinanceToolsView() {
         </div>
       </div>
 
-      <SectionGuide
-        open={guide.open}
-        onDismiss={guide.dismiss}
-        heading={activeGuide.heading}
-        items={activeGuide.items}
-      />
-
+      <div className={mobileStage === "slider" ? "hidden lg:block" : "block"}>
       {activeTool === "emi" ? (
         <div className="space-y-6 w-full max-w-full min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
             {/* EMI Inputs */}
-            <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5">
+            <div
+              className={`${
+                mobileStage === "params" ? "block" : "hidden lg:block"
+              } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <Landmark className="h-4 w-4 text-emerald-400" />
@@ -727,11 +1270,37 @@ export function FinanceToolsView() {
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={handleCalculateMobile}
+                className="lg:hidden w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-[0.98] shadow-lg shadow-emerald-500/20"
+              >
+                Calculate
+              </button>
             </div>
 
             {/* EMI Results */}
-            <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
-              <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+            <div
+              className={`${
+                mobileStage === "output" || mobileStage === "left" ? "block" : "hidden lg:block"
+              } lg:col-span-7 min-w-0 max-w-full space-y-5`}
+            >
+              <motion.div
+                data-no-tab-swipe="true"
+                drag={isMobileScreen && mobileStage === "output"}
+                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                dragElastic={0.4}
+                dragSnapToOrigin
+                onDragEnd={handleOutputSwipe}
+                className={`${
+                  mobileStage === "output" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
+                  isMobileScreen && mobileStage === "output"
+                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    : ""
+                }`}
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -849,10 +1418,61 @@ export function FinanceToolsView() {
                     </span>
                   </div>
                 </div>
-              </div>
+
+                {/* Mobile 4-Way Edge Hints */}
+                <div className="lg:hidden pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setShowAmortization(true);
+                      setMobileStage("left");
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                  >
+                    ← Breakup
+                  </button>
+                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("right");
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                  >
+                    Profiles →
+                  </button>
+                </div>
+              </motion.div>
 
               {/* Collapsible Monthly / Yearly Amortization Schedule */}
-              <div className="obsidian-card rounded-2xl overflow-hidden">
+              <div
+                data-no-tab-swipe="true"
+                onTouchStart={handleStageTouchStart}
+                onTouchEnd={handleLeftStageTouchEnd}
+                className={`${
+                  mobileStage === "left" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl overflow-hidden`}
+              >
+                {mobileStage === "left" && (
+                  <div className="lg:hidden flex items-center justify-between px-4 py-2 bg-white/[0.03] border-b border-white/[0.06] text-[11px]">
+                    <span className="text-zinc-400">Swipe right to return</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      Output →
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4">
                   <button
                     type="button"
@@ -926,11 +1546,11 @@ export function FinanceToolsView() {
                           Enter a positive principal and tenure to view the amortization schedule.
                         </p>
                       ) : scheduleView === "yearly" ? (
-                        <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                        <div data-scroll-x="true" className="overflow-x-auto max-h-[360px] overflow-y-auto">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sticky top-0 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
+                            <thead className="sticky top-0 z-20 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
                               <tr>
-                                <th className="px-4 py-2.5 font-semibold">Year</th>
+                                <th className="sticky left-0 z-30 bg-[#141418] px-4 py-2.5 font-semibold border-r border-white/[0.06] whitespace-nowrap">Year</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Opening</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Principal</th>
                                 {emiResult.totalPrepaid > 0 && (
@@ -943,7 +1563,7 @@ export function FinanceToolsView() {
                             <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
                               {emiResult.yearlySchedule.map((row) => (
                                 <tr key={row.year} className="hover:bg-white/[0.02]">
-                                  <td className="px-4 py-2.5 font-semibold text-zinc-200">Yr {row.year}</td>
+                                  <td className="sticky left-0 z-10 bg-[#16161A] px-4 py-2.5 font-semibold text-zinc-200 border-r border-white/[0.06] whitespace-nowrap">Yr {row.year}</td>
                                   <td className="px-4 py-2.5 text-right text-zinc-400">
                                     {formatINR(row.openingBalance)}
                                   </td>
@@ -967,11 +1587,11 @@ export function FinanceToolsView() {
                           </table>
                         </div>
                       ) : (
-                        <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                        <div data-scroll-x="true" className="overflow-x-auto max-h-[360px] overflow-y-auto">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sticky top-0 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
+                            <thead className="sticky top-0 z-20 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
                               <tr>
-                                <th className="px-4 py-2.5 font-semibold">Month</th>
+                                <th className="sticky left-0 z-30 bg-[#141418] px-4 py-2.5 font-semibold border-r border-white/[0.06] whitespace-nowrap">Month</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Opening</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Principal</th>
                                 {emiResult.totalPrepaid > 0 && (
@@ -984,7 +1604,7 @@ export function FinanceToolsView() {
                             <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
                               {emiResult.monthlySchedule.map((row) => (
                                 <tr key={row.month} className="hover:bg-white/[0.02]">
-                                  <td className="px-4 py-2 font-semibold text-zinc-200">
+                                  <td className="sticky left-0 z-10 bg-[#16161A] px-4 py-2 font-semibold text-zinc-200 border-r border-white/[0.06] whitespace-nowrap">
                                     M{row.month} <span className="text-[10px] text-zinc-500">Y{row.year}</span>
                                   </td>
                                   <td className="px-4 py-2 text-right text-zinc-400">
@@ -1017,28 +1637,58 @@ export function FinanceToolsView() {
             </div>
           </div>
 
-          <LoanProfilesSection
-            currentEmiPrincipal={principal}
-            currentEmiRate={annualRate}
-            currentEmiTenureMonths={tenureMonths}
-            currentScheduleView={scheduleView}
-            onLoadIntoEmi={(loaded) => {
-              setPrincipal(loaded.principal);
-              setAnnualRate(loaded.annualRate);
-              setTenureUnit("months");
-              setTenureValue(loaded.tenureMonths);
-              setScheduleView(loaded.scheduleView);
-              setLoadedCustomPrepayments(loaded.customPrepayments);
-              setShowAmortization(true);
-            }}
-          />
+          <div
+            data-no-tab-swipe="true"
+            onTouchStart={handleStageTouchStart}
+            onTouchEnd={handleRightStageTouchEnd}
+            className={mobileStage === "right" ? "block space-y-2" : "hidden lg:block"}
+          >
+            {mobileStage === "right" && (
+              <div className="lg:hidden flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setMobileStage("output");
+                    scrollWorkspaceTop();
+                  }}
+                  className="font-semibold text-emerald-400"
+                >
+                  ← Output
+                </button>
+                <span className="text-zinc-400">Swipe left to return</span>
+              </div>
+            )}
+            <LoanProfilesSection
+              currentEmiPrincipal={principal}
+              currentEmiRate={annualRate}
+              currentEmiTenureMonths={tenureMonths}
+              currentScheduleView={scheduleView}
+              onLoadIntoEmi={(loaded) => {
+                setPrincipal(loaded.principal);
+                setAnnualRate(loaded.annualRate);
+                setTenureUnit("months");
+                setTenureValue(loaded.tenureMonths);
+                setScheduleView(loaded.scheduleView);
+                setLoadedCustomPrepayments(loaded.customPrepayments);
+                setShowAmortization(true);
+                if (isMobileScreen) {
+                  setMobileStage("output");
+                }
+              }}
+            />
+          </div>
         </div>
       ) : activeTool === "sip" ? (
         /* SIP / Step-Up SIP / Lumpsum Calculator */
         <div className="space-y-6 w-full max-w-full min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
             {/* Investment Inputs */}
-            <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5">
+            <div
+              className={`${
+                mobileStage === "params" ? "block" : "hidden lg:block"
+              } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
+            >
               {/* Mode Selector Tabs */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -1252,7 +1902,7 @@ export function FinanceToolsView() {
                     aria-label="Toggle inflation adjustment"
                     onClick={() => setAdjustForInflation((v) => !v)}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
-                      adjustForInflation ? "bg-emerald-500" : "bg-zinc-700"
+                      adjustForInflation ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-700"
                     }`}
                   >
                     <span
@@ -1281,11 +1931,37 @@ export function FinanceToolsView() {
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={handleCalculateMobile}
+                className="lg:hidden w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-[0.98] shadow-lg shadow-emerald-500/20"
+              >
+                Calculate
+              </button>
             </div>
 
             {/* Investment Results & Breakdown */}
-            <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
-              <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+            <div
+              className={`${
+                mobileStage === "output" || mobileStage === "left" ? "block" : "hidden lg:block"
+              } lg:col-span-7 min-w-0 max-w-full space-y-5`}
+            >
+              <motion.div
+                data-no-tab-swipe="true"
+                drag={isMobileScreen && mobileStage === "output"}
+                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                dragElastic={0.4}
+                dragSnapToOrigin
+                onDragEnd={handleOutputSwipe}
+                className={`${
+                  mobileStage === "output" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
+                  isMobileScreen && mobileStage === "output"
+                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    : ""
+                }`}
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
@@ -1383,10 +2059,62 @@ export function FinanceToolsView() {
                     </span>
                   </div>
                 </div>
-              </div>
+
+                {/* Mobile Edge Hints */}
+                <div className="lg:hidden pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setShowProjectionTable(true);
+                      setMobileStage("left");
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                  >
+                    ← Projection
+                  </button>
+                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("right");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                  >
+                    Compare →
+                  </button>
+                </div>
+              </motion.div>
 
               {/* Year-by-Year Projection Breakdown */}
-              <div className="obsidian-card rounded-2xl overflow-hidden">
+              <div
+                data-no-tab-swipe="true"
+                onTouchStart={handleStageTouchStart}
+                onTouchEnd={handleLeftStageTouchEnd}
+                className={`${
+                  mobileStage === "left" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl overflow-hidden`}
+              >
+                {mobileStage === "left" && (
+                  <div className="lg:hidden flex items-center justify-between px-4 py-2 bg-white/[0.03] border-b border-white/[0.06] text-[11px]">
+                    <span className="text-zinc-400">Swipe right to return</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      Output →
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowProjectionTable((v) => !v)}
@@ -1421,11 +2149,11 @@ export function FinanceToolsView() {
                           Enter a positive investment amount and horizon to view yearly projections.
                         </p>
                       ) : (
-                        <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                        <div data-scroll-x="true" className="overflow-x-auto max-h-[360px] overflow-y-auto">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sticky top-0 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
+                            <thead className="sticky top-0 z-20 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
                               <tr>
-                                <th className="px-4 py-2.5 font-semibold">Year</th>
+                                <th className="sticky left-0 z-30 bg-[#141418] px-4 py-2.5 font-semibold border-r border-white/[0.06] whitespace-nowrap">Year</th>
                                 {invMode === "stepup" && (
                                   <th className="px-4 py-2.5 font-semibold text-right">SIP / mo</th>
                                 )}
@@ -1439,7 +2167,7 @@ export function FinanceToolsView() {
                             <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
                               {invResult.yearlyProjection.map((row) => (
                                 <tr key={row.year} className="hover:bg-white/[0.02]">
-                                  <td className="px-4 py-2.5 font-semibold text-zinc-200">Yr {row.year}</td>
+                                  <td className="sticky left-0 z-10 bg-[#16161A] px-4 py-2.5 font-semibold text-zinc-200 border-r border-white/[0.06] whitespace-nowrap">Yr {row.year}</td>
                                   {invMode === "stepup" && (
                                     <td className="px-4 py-2.5 text-right text-zinc-300">
                                       {formatINR(row.monthlySip)}
@@ -1468,6 +2196,89 @@ export function FinanceToolsView() {
                   )}
                 </AnimatePresence>
               </div>
+
+              {/* Mobile Right Stage: SIP Strategy Quick Compare */}
+              {mobileStage === "right" && (
+                <div
+                  data-no-tab-swipe="true"
+                  onTouchStart={handleStageTouchStart}
+                  onTouchEnd={handleRightStageTouchEnd}
+                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      ← Output
+                    </button>
+                    <span className="text-zinc-400">Swipe left to return</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-white">SIP Strategy Quick Compare</h3>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      {formatINR(sipMonthlyAmount)}/mo · {horizonYears}y
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold text-white">Standard SIP</div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">
+                          Invested {formatIndianCompact(sipCompareScenarios.standard.totalInvested)}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-base font-bold font-mono tabular-nums text-white">
+                          {formatIndianCompact(sipCompareScenarios.standard.maturityValue)}
+                        </div>
+                        <div className="text-[10px] font-mono text-zinc-500">
+                          {expectedReturnPct}% p.a.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#0D0D0F] border border-emerald-500/30 p-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold text-emerald-400">Step-Up +10% p.a.</div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">
+                          +{formatIndianCompact(Math.max(0, sipCompareScenarios.stepUp.maturityValue - sipCompareScenarios.standard.maturityValue))} extra corpus
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-base font-bold font-mono tabular-nums text-emerald-300">
+                          {formatIndianCompact(sipCompareScenarios.stepUp.maturityValue)}
+                        </div>
+                        <div className="text-[10px] font-mono text-emerald-400/75">
+                          Invested {formatIndianCompact(sipCompareScenarios.stepUp.totalInvested)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#0D0D0F] border border-amber-500/25 p-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold text-amber-300">Inflation-Adjusted Real Value</div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">
+                          Today&apos;s purchasing power @ {inflationRatePct}% CPI
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-base font-bold font-mono tabular-nums text-amber-300">
+                          {formatIndianCompact(sipCompareScenarios.realAdj.maturityValue)}
+                        </div>
+                        <div className="text-[10px] font-mono text-zinc-500">
+                          Real value
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1475,7 +2286,11 @@ export function FinanceToolsView() {
         /* SWP (Systematic Withdrawal Plan) Calculator */
         <div className="space-y-6 w-full max-w-full min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
-            <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5">
+            <div
+              className={`${
+                mobileStage === "params" ? "block" : "hidden lg:block"
+              } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <ArrowDownToLine className="h-4 w-4 text-emerald-400" />
@@ -1619,10 +2434,36 @@ export function FinanceToolsView() {
                   className="w-full accent-emerald-500 cursor-pointer"
                 />
               </div>
+
+              <button
+                type="button"
+                onClick={handleCalculateMobile}
+                className="lg:hidden w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-[0.98] shadow-lg shadow-emerald-500/20"
+              >
+                Calculate
+              </button>
             </div>
 
-            <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
-              <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+            <div
+              className={`${
+                mobileStage === "output" || mobileStage === "left" ? "block" : "hidden lg:block"
+              } lg:col-span-7 min-w-0 max-w-full space-y-5`}
+            >
+              <motion.div
+                data-no-tab-swipe="true"
+                drag={isMobileScreen && mobileStage === "output"}
+                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                dragElastic={0.4}
+                dragSnapToOrigin
+                onDragEnd={handleOutputSwipe}
+                className={`${
+                  mobileStage === "output" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
+                  isMobileScreen && mobileStage === "output"
+                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    : ""
+                }`}
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -1687,10 +2528,62 @@ export function FinanceToolsView() {
                     </div>
                   </div>
                 </div>
-              </div>
+
+                {/* Mobile Edge Hints */}
+                <div className="lg:hidden pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setShowSwpTable(true);
+                      setMobileStage("left");
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                  >
+                    ← Schedule
+                  </button>
+                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("right");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                  >
+                    Stress Test →
+                  </button>
+                </div>
+              </motion.div>
 
               {/* Year-by-Year Withdrawal Table */}
-              <div className="obsidian-card rounded-2xl overflow-hidden">
+              <div
+                data-no-tab-swipe="true"
+                onTouchStart={handleStageTouchStart}
+                onTouchEnd={handleLeftStageTouchEnd}
+                className={`${
+                  mobileStage === "left" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl overflow-hidden`}
+              >
+                {mobileStage === "left" && (
+                  <div className="lg:hidden flex items-center justify-between px-4 py-2 bg-white/[0.03] border-b border-white/[0.06] text-[11px]">
+                    <span className="text-zinc-400">Swipe right to return</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      Output →
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowSwpTable((v) => !v)}
@@ -1722,11 +2615,11 @@ export function FinanceToolsView() {
                           Enter a positive initial corpus and horizon to view the withdrawal schedule.
                         </p>
                       ) : (
-                        <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+                        <div data-scroll-x="true" className="overflow-x-auto max-h-[360px] overflow-y-auto">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead className="sticky top-0 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
+                            <thead className="sticky top-0 z-20 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
                               <tr>
-                                <th className="px-4 py-2.5 font-semibold">Year</th>
+                                <th className="sticky left-0 z-30 bg-[#141418] px-4 py-2.5 font-semibold border-r border-white/[0.06] whitespace-nowrap">Year</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Opening</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Withdrawn</th>
                                 <th className="px-4 py-2.5 font-semibold text-right">Returns</th>
@@ -1736,7 +2629,7 @@ export function FinanceToolsView() {
                             <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
                               {swpResult.yearlySchedule.map((row) => (
                                 <tr key={row.year} className="hover:bg-white/[0.02]">
-                                  <td className="px-4 py-2.5 font-semibold text-zinc-200">Yr {row.year}</td>
+                                  <td className="sticky left-0 z-10 bg-[#16161A] px-4 py-2.5 font-semibold text-zinc-200 border-r border-white/[0.06] whitespace-nowrap">Yr {row.year}</td>
                                   <td className="px-4 py-2.5 text-right text-zinc-400">
                                     {formatIndianCompact(row.openingBalance)}
                                   </td>
@@ -1759,6 +2652,70 @@ export function FinanceToolsView() {
                   )}
                 </AnimatePresence>
               </div>
+
+              {/* Mobile Right Stage: SWP Runway Stress Test */}
+              {mobileStage === "right" && (
+                <div
+                  data-no-tab-swipe="true"
+                  onTouchStart={handleStageTouchStart}
+                  onTouchEnd={handleRightStageTouchEnd}
+                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      ← Output
+                    </button>
+                    <span className="text-zinc-400">Swipe left to return</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-white">SWP Runway Stress Test</h3>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      {formatINR(swpMonthlyWithdrawal)}/mo
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {swpStressScenarios.map((sc) => (
+                      <div
+                        key={sc.key}
+                        className={`rounded-xl bg-[#0D0D0F] p-3.5 flex items-center justify-between gap-3 border ${
+                          sc.key === "base"
+                            ? "border-emerald-500/35"
+                            : sc.result.isPerpetual
+                            ? "border-emerald-500/20"
+                            : "border-amber-500/25"
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            {sc.label} · {sc.rate}% p.a.
+                          </div>
+                          <div className="text-[11px] text-zinc-400 mt-0.5">
+                            {sc.result.isPerpetual
+                              ? "Perpetual corpus runway"
+                              : `${sc.result.monthsSustainable} mo (~${(sc.result.monthsSustainable / 12).toFixed(1)}y)`}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-base font-bold font-mono tabular-nums text-emerald-300">
+                            {formatIndianCompact(sc.result.finalRemainingCorpus)}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-500">
+                            Ending corpus
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1766,7 +2723,11 @@ export function FinanceToolsView() {
         /* Prepayment vs. Investing Comparison */
         <div className="space-y-6 w-full max-w-full min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
-            <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5">
+            <div
+              className={`${
+                mobileStage === "params" ? "block" : "hidden lg:block"
+              } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <Scale className="h-4 w-4 text-emerald-400" />
@@ -1905,11 +2866,37 @@ export function FinanceToolsView() {
                   />
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={handleCalculateMobile}
+                className="lg:hidden w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-[0.98] shadow-lg shadow-emerald-500/20"
+              >
+                Calculate
+              </button>
             </div>
 
-            <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
-              {/* Verdict Banner */}
-              <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+            <div
+              className={`${
+                mobileStage === "output" || mobileStage === "left" ? "block" : "hidden lg:block"
+              } lg:col-span-7 min-w-0 max-w-full space-y-5`}
+            >
+              {/* Verdict Banner + Desktop Comparison Cards */}
+              <motion.div
+                data-no-tab-swipe="true"
+                drag={isMobileScreen && mobileStage === "output"}
+                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                dragElastic={0.4}
+                dragSnapToOrigin
+                onDragEnd={handleOutputSwipe}
+                className={`${
+                  mobileStage === "output" ? "block" : "hidden lg:block"
+                } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
+                  isMobileScreen && mobileStage === "output"
+                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    : ""
+                }`}
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -2005,17 +2992,240 @@ export function FinanceToolsView() {
                     </div>
                   </div>
                 </div>
-              </div>
+
+                {/* Mobile Edge Hints */}
+                <div className="lg:hidden pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("left");
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                  >
+                    ← Breakdown
+                  </button>
+                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("right");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                  >
+                    Sensitivity →
+                  </button>
+                </div>
+              </motion.div>
+
+              {/* Mobile Left Stage: Strategy Breakdown Detail */}
+              {mobileStage === "left" && (
+                <div
+                  data-no-tab-swipe="true"
+                  onTouchStart={handleStageTouchStart}
+                  onTouchEnd={handleLeftStageTouchEnd}
+                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-4"
+                >
+                  <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
+                    <span className="text-zinc-400">Swipe right to return</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      Output →
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-white">Prepay vs. Invest Breakdown</h3>
+                    <span className="text-xs font-mono tabular-nums text-zinc-400">
+                      {cmpHorizonMonths} months
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3">
+                    <div className="rounded-xl bg-[#0D0D0F] border border-amber-500/25 p-3.5 space-y-1">
+                      <div className="text-xs font-bold text-amber-400">
+                        Prepay Loan @ {cmpLoanRate}% p.a.
+                      </div>
+                      <div className="text-lg font-bold font-mono tabular-nums text-white">
+                        {formatINR(cmpResult.debtInterestSaved)} interest saved
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-zinc-400">
+                        Effective debt relief: {formatINR(cmpResult.debtEffectiveValue)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#0D0D0F] border border-emerald-500/25 p-3.5 space-y-1">
+                      <div className="text-xs font-bold text-emerald-400">
+                        Invest Extra Cash @ {cmpInvestReturn}% p.a.
+                      </div>
+                      <div className="text-lg font-bold font-mono tabular-nums text-white">
+                        {formatINR(cmpResult.investmentNetGain)} net gain
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-zinc-400">
+                        Projected maturity: {formatINR(cmpResult.investmentMaturity)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile Right Stage: Return Spread Sensitivity */}
+              {mobileStage === "right" && (
+                <div
+                  data-no-tab-swipe="true"
+                  onTouchStart={handleStageTouchStart}
+                  onTouchEnd={handleRightStageTouchEnd}
+                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setMobileStage("output");
+                        scrollWorkspaceTop();
+                      }}
+                      className="font-semibold text-emerald-400"
+                    >
+                      ← Output
+                    </button>
+                    <span className="text-zinc-400">Swipe left to return</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-white">Return Spread Sensitivity</h3>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Loan @ {cmpLoanRate}% p.a.
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {cmpSensitivityScenarios.map((sc) => {
+                      const spread = (sc.rate - cmpLoanRate).toFixed(1);
+                      const winnerLabel =
+                        sc.result.advantageSide === "invest"
+                          ? "Invest Wins"
+                          : sc.result.advantageSide === "prepay"
+                          ? "Prepay Wins"
+                          : "Break-Even";
+                      return (
+                        <div
+                          key={sc.key}
+                          className={`rounded-xl bg-[#0D0D0F] p-3.5 flex items-center justify-between gap-3 border ${
+                            sc.result.advantageSide === "invest"
+                              ? "border-emerald-500/30"
+                              : sc.result.advantageSide === "prepay"
+                              ? "border-amber-500/30"
+                              : "border-white/[0.08]"
+                          }`}
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-white">
+                              {sc.label} ({sc.rate}% p.a.)
+                            </div>
+                            <div className="text-[11px] text-zinc-400 mt-0.5">
+                              Spread: {Number(spread) >= 0 ? `+${spread}%` : `${spread}%`} vs loan
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div
+                              className={`text-xs font-bold ${
+                                sc.result.advantageSide === "invest"
+                                  ? "text-emerald-400"
+                                  : sc.result.advantageSide === "prepay"
+                                  ? "text-amber-400"
+                                  : "text-zinc-300"
+                              }`}
+                            >
+                              {winnerLabel}
+                            </div>
+                            <div className="text-sm font-bold font-mono tabular-nums text-white mt-0.5">
+                              +{formatIndianCompact(Math.abs(sc.result.netDifference))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
       ) : activeTool === "real-value" ? (
-        <RealValueProjectorView />
+        <div className="space-y-3">
+          <RealValueProjectorView
+            mobileStage={
+              isMobileScreen
+                ? mobileStage === "left"
+                  ? "left"
+                  : mobileStage === "right"
+                  ? "right"
+                  : mobileStage === "output"
+                  ? "output"
+                  : "params"
+                : "all"
+            }
+            onCalculate={handleCalculateMobile}
+            onSwipeStage={(dir) => {
+              triggerHaptic(10);
+              if (dir === "left") {
+                setMobileStage("left");
+                scrollWorkspaceTop();
+              } else if (dir === "right") {
+                setMobileStage("right");
+                scrollWorkspaceTop();
+              } else if (dir === "output") {
+                setMobileStage("output");
+                scrollWorkspaceTop();
+              } else if (dir === "down") {
+                setMobileStage("params");
+                scrollWorkspaceTop();
+              } else if (dir === "up") {
+                setMobileStage("slider");
+              }
+            }}
+          />
+          {isMobileScreen && mobileStage === "output" && (
+            <div className="lg:hidden flex items-center justify-between gap-2 px-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setMobileStage("left");
+                  scrollWorkspaceTop();
+                }}
+                className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+              >
+                ← Chart &amp; Table
+              </button>
+              <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setMobileStage("right");
+                  scrollWorkspaceTop();
+                }}
+                className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+              >
+                Cross-Asset →
+              </button>
+            </div>
+          )}
+        </div>
       ) : activeTool === "goals" ? (
         <GoalProfilesView />
       ) : (
         <DailyLedgerTool />
       )}
+      </div>
     </div>
   );
 }

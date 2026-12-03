@@ -1,34 +1,44 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, Reorder, motion, useDragControls, type PanInfo } from "framer-motion";
 import {
   AlertTriangle,
   Award,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   CreditCard,
+  GripVertical,
   History,
   Info,
   Layers,
+  Lock,
+  Plus,
   RefreshCw,
   RotateCcw,
   Shield,
   Sparkles,
+  Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import {
   db,
   logCardPaymentLocal,
   resetCardsBillingCycleLocal,
   saveCreditCardLocal,
+  saveNoteVoucherLocal,
   type CardPaymentLogRecord,
   type CreditCardRecord,
+  type NoteVoucherRecord,
 } from "@/lib/db";
 import { resolveApiUrl } from "@/lib/api";
 import { getStoredActiveMonth } from "@/lib/finance";
-import { formatINR, formatLakhs, ordinalDay } from "@/lib/format";
+import { formatINR, formatLakhs, nowUtcIso, ordinalDay } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
@@ -71,25 +81,243 @@ function parseJsonArray(raw: string | undefined): string[] {
   }
 }
 
+function triggerHaptic(pattern: number | number[] = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
+
+function ruleMatchesCard(rule: NoteVoucherRecord, card: CreditCardRecord): boolean {
+  const kind = (rule.kind || "").toLowerCase();
+  if (kind !== "cashback_rule" && kind !== "card_note" && kind !== "rule") {
+    return false;
+  }
+  const title = (rule.title || "").trim().toLowerCase();
+  const cardName = (card.card || "").trim().toLowerCase();
+  if (!title || !cardName) return false;
+  if (title.includes(cardName) || (title.length >= 3 && cardName.includes(title))) {
+    return true;
+  }
+  const stopWords = new Set(["card", "credit", "bank", "cc", "the", "and", "for"]);
+  const cardTokens = cardName
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !stopWords.has(t));
+  if (!cardTokens.length) return false;
+  return cardTokens.every((tok) => title.includes(tok));
+}
+
+const CARD_THEME_OPTIONS = [
+  { value: "sbi-cashback", label: "Emerald Metallic" },
+  { value: "regalia-gold", label: "Royal Gold" },
+  { value: "amex", label: "Platinum Slate" },
+  { value: "swiggy", label: "Warm Ember" },
+  { value: "sbi", label: "Ocean Blue" },
+  { value: "kotak-pvr", label: "Crimson Velvet" },
+  { value: "uni-upi", label: "Teal Obsidian" },
+  { value: "default", label: "Graphite" },
+];
+
+interface StackCardReorderItemProps {
+  card: CreditCardRecord;
+  index: number;
+  total: number;
+  effectiveDue: number;
+  isSelected: boolean;
+  isReordering: boolean;
+  onStartReorder: (id: string) => void;
+  onEndReorder: () => void;
+  onOpenCard: (index: number) => void;
+}
+
+function StackCardReorderItem({
+  card,
+  index,
+  total,
+  effectiveDue,
+  isSelected,
+  isReordering,
+  onStartReorder,
+  onEndReorder,
+  onOpenCard,
+}: StackCardReorderItemProps) {
+  const dragControls = useDragControls();
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerOriginRef = useRef<{ x: number; y: number; moved: boolean; triggeredHold: boolean }>({
+    x: 0,
+    y: 0,
+    moved: false,
+    triggeredHold: false,
+  });
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearHoldTimer(), []);
+
+  const isFront = index === total - 1;
+
+  return (
+    <Reorder.Item
+      as="div"
+      value={card}
+      dragListener={false}
+      dragControls={dragControls}
+      onDragEnd={onEndReorder}
+      whileDrag={{ scale: 1.03, zIndex: 99 }}
+      style={{ zIndex: isReordering ? 99 : index + 1 }}
+      onPointerDown={(e) => {
+        const nativeEvt = e;
+        pointerOriginRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          moved: false,
+          triggeredHold: false,
+        };
+        clearHoldTimer();
+        holdTimerRef.current = setTimeout(() => {
+          if (!pointerOriginRef.current.moved) {
+            pointerOriginRef.current.triggeredHold = true;
+            triggerHaptic(16);
+            onStartReorder(card.id);
+            try {
+              dragControls.start(nativeEvt);
+            } catch {
+              // Ignore if pointer already lifted
+            }
+          }
+        }, 250);
+      }}
+      onPointerMove={(e) => {
+        const st = pointerOriginRef.current;
+        if (!st.triggeredHold && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8) {
+          st.moved = true;
+          clearHoldTimer();
+        }
+      }}
+      onPointerUp={() => clearHoldTimer()}
+      onPointerCancel={() => clearHoldTimer()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (pointerOriginRef.current.triggeredHold || pointerOriginRef.current.moved) {
+          return;
+        }
+        onOpenCard(index);
+      }}
+      className={`keep-dark-card relative w-full text-left rounded-2xl border p-4 bg-gradient-to-br ${cardGradient(
+        card
+      )} shadow-[0_-6px_20px_rgba(0,0,0,0.55)] cursor-pointer select-none min-h-[120px] transition-shadow ${
+        index > 0 ? "-mt-14" : ""
+      } ${
+        isReordering
+          ? "ring-2 ring-emerald-400/80 shadow-2xl touch-none"
+          : isSelected
+          ? "ring-1 ring-amber-400/50"
+          : ""
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            aria-label={`Reorder ${card.card}`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              clearHoldTimer();
+              pointerOriginRef.current.triggeredHold = true;
+              triggerHaptic(14);
+              onStartReorder(card.id);
+              dragControls.start(e);
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="touch-none p-1 -ml-1 rounded-md text-zinc-400 hover:text-white cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </button>
+          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-zinc-200 shrink-0">
+            {card.network || "CARD"}
+          </span>
+          <span className="text-sm font-bold text-white truncate">{card.card}</span>
+        </div>
+
+        <span className="text-sm font-bold font-mono tabular-nums text-white shrink-0">
+          {formatINR(effectiveDue)}
+        </span>
+      </div>
+
+      {isFront && (
+        <div className="mt-7 flex items-end justify-between text-[11px] text-zinc-300">
+          <span className="inline-flex items-center gap-1 text-zinc-400">
+            Stmt {ordinalDay(card.statement_gen)} · Due {ordinalDay(card.bill_due)}
+          </span>
+          <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+            Tap to open · Hold to reorder <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </div>
+      )}
+    </Reorder.Item>
+  );
+}
+
 export function CardsVaultView() {
   const [cards, setCards] = useState<CreditCardRecord[]>([]);
   const [paymentLogs, setPaymentLogs] = useState<CardPaymentLogRecord[]>([]);
+  const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
   const [dueDrafts, setDueDrafts] = useState<Record<string, string>>({});
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
   const [activeStackIndex, setActiveStackIndex] = useState(0);
-  const [detailCard, setDetailCard] = useState<CreditCardRecord | null>(null);
+  const [detailCardId, setDetailCardId] = useState<string | null>(null);
   const [refreshingIntel, setRefreshingIntel] = useState(false);
   const [intelToast, setIntelToast] = useState<string | null>(null);
+
+  // Mobile (< 1024px) 4-Stage Royal Vault state
+  const [mobileStage, setMobileStage] = useState<0 | 1 | 2 | 3>(0);
+  const [isUnsealing, setIsUnsealing] = useState(false);
+  const [isSealing, setIsSealing] = useState(false);
+  const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
+
+  // Add Card modal state
+  const [showAddCardModal, setShowAddCardModal] = useState(false);
+  const [newCardName, setNewCardName] = useState("");
+  const [newCardNetwork, setNewCardNetwork] = useState("VISA");
+  const [newCardType, setNewCardType] = useState("Cashback");
+  const [newCardLimit, setNewCardLimit] = useState("100000");
+  const [newCardDue, setNewCardDue] = useState("0");
+  const [newCardStmtDay, setNewCardStmtDay] = useState("15");
+  const [newCardDueDay, setNewCardDueDay] = useState("5");
+  const [newCardAnnualFee, setNewCardAnnualFee] = useState("LTF");
+  const [newCardSummary, setNewCardSummary] = useState("");
+  const [newCardTheme, setNewCardTheme] = useState("sbi-cashback");
+
+  // Stage 3 / Detail Sheet inline cashback rule draft
+  const [newCardRuleText, setNewCardRuleText] = useState("");
+  const [reorderingCardId, setReorderingCardId] = useState<string | null>(null);
+
   const focusedDueIdRef = useRef<string | null>(null);
+  const unsealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestCardsRef = useRef<CreditCardRecord[]>([]);
+  const stage1TouchRef = useRef({ startX: 0, startY: 0, atTop: false });
+  const stage1BorderTapRef = useRef(0);
+  const detailSheetTouchRef = useRef({ startX: 0, startY: 0, startedAtTop: false });
   const guide = useSectionGuide("cards");
 
   const loadVault = useCallback(async () => {
-    const [list, logs] = await Promise.all([
+    const [list, logs, nv] = await Promise.all([
       db.credit_cards.where("is_deleted").equals(0).sortBy("row_order"),
       db.card_payment_logs.where("is_deleted").equals(0).reverse().sortBy("paid_at"),
+      db.notes_and_vouchers.where("is_deleted").equals(0).sortBy("row_order"),
     ]);
     setCards(list);
+    latestCardsRef.current = list;
     setPaymentLogs(logs);
+    setNotesVouchers(nv);
     setDueDrafts((prev) => {
       const next: Record<string, string> = {};
       for (const c of list) {
@@ -110,17 +338,50 @@ export function CardsVaultView() {
     return () => {
       window.removeEventListener("fintrack:synced", handler);
       window.removeEventListener("fintrack:local-change", handler);
+      if (unsealTimerRef.current) clearTimeout(unsealTimerRef.current);
     };
   }, [loadVault]);
 
   useEffect(() => {
-    if (!detailCard) return;
+    if (cards.length > 0 && activeStackIndex >= cards.length) {
+      setActiveStackIndex(cards.length - 1);
+    }
+  }, [cards.length, activeStackIndex]);
+
+  useEffect(() => {
+    const closeTopOverlay = (): boolean => {
+      if (showAddCardModal) {
+        setShowAddCardModal(false);
+        return true;
+      }
+      if (detailCardId !== null) {
+        setDetailCardId(null);
+        return true;
+      }
+      if (mobileStage === 3) {
+        setMobileStage(2);
+        return true;
+      }
+      if (mobileStage === 2) {
+        setMobileStage(1);
+        return true;
+      }
+      if (mobileStage === 1) {
+        setMobileStage(0);
+        return true;
+      }
+      return false;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDetailCard(null);
+      if (e.key === "Escape") {
+        closeTopOverlay();
+      }
     };
     const handleAndroidBack = (e: Event) => {
-      e.preventDefault();
-      setDetailCard(null);
+      if (closeTopOverlay()) {
+        e.preventDefault();
+      }
     };
     document.addEventListener("keydown", handleKeyDown);
     window.addEventListener("fintrack:android-back", handleAndroidBack);
@@ -128,7 +389,7 @@ export function CardsVaultView() {
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [detailCard]);
+  }, [showAddCardModal, detailCardId, mobileStage]);
 
   const stats = useMemo(() => {
     const totalLimit = cards.reduce((s, c) => s + c.card_limit, 0);
@@ -151,6 +412,24 @@ export function CardsVaultView() {
     return map;
   }, [paymentLogs]);
 
+  const safeStackIndex = cards.length > 0 ? Math.min(activeStackIndex, cards.length - 1) : 0;
+  const activeCard = cards[safeStackIndex] ?? null;
+
+  const activeDetailCard = useMemo(() => {
+    if (detailCardId) {
+      return cards.find((c) => c.id === detailCardId) ?? null;
+    }
+    if (mobileStage === 3) {
+      return activeCard;
+    }
+    return null;
+  }, [detailCardId, cards, mobileStage, activeCard]);
+
+  const activeDetailRules = useMemo(() => {
+    if (!activeDetailCard) return [];
+    return notesVouchers.filter((nv) => ruleMatchesCard(nv, activeDetailCard));
+  }, [activeDetailCard, notesVouchers]);
+
   const commitInlineDue = async (card: CreditCardRecord, rawVal: string) => {
     const numeric = Math.max(0, Math.round((parseFloat(rawVal) || 0) * 100) / 100);
     if (numeric === card.amount_due) return;
@@ -161,13 +440,7 @@ export function CardsVaultView() {
   };
 
   const handleMarkPaid = async (card: CreditCardRecord) => {
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      try {
-        navigator.vibrate(10);
-      } catch {
-        // Ignore unsupported vibration errors
-      }
-    }
+    triggerHaptic(10);
     const draftVal = dueDrafts[card.id] ?? String(card.amount_due);
     const amountPaid = Math.max(0, Math.round((parseFloat(draftVal) || 0) * 100) / 100);
     const billingMonth = getStoredActiveMonth();
@@ -179,6 +452,7 @@ export function CardsVaultView() {
   };
 
   const handleResetBillingCycle = async (cardId?: string) => {
+    triggerHaptic(10);
     await resetCardsBillingCycleLocal(cardId);
     await loadVault();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
@@ -206,14 +480,183 @@ export function CardsVaultView() {
     }
   };
 
+  const handleAddCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newCardName.trim();
+    if (!cleanName) return;
+    const limitNum = Math.max(0, Math.round((parseFloat(newCardLimit) || 0) * 100) / 100);
+    const dueNum = Math.max(0, Math.round((parseFloat(newCardDue) || 0) * 100) / 100);
+    const stmtDay = parseInt(newCardStmtDay, 10);
+    const dueDay = parseInt(newCardDueDay, 10);
+
+    const record: CreditCardRecord = {
+      id: `cc-custom-${Date.now()}`,
+      row_order: cards.length,
+      card: cleanName,
+      type: newCardType.trim() || "Cashback",
+      network: newCardNetwork.trim() || "VISA",
+      card_limit: limitNum,
+      status: "Active",
+      statement_gen: !Number.isNaN(stmtDay) && stmtDay >= 1 && stmtDay <= 31 ? stmtDay : null,
+      bill_due: !Number.isNaN(dueDay) && dueDay >= 1 && dueDay <= 31 ? dueDay : null,
+      amount_due: dueNum,
+      payment_status: 0,
+      payment_date: "",
+      card_visual_theme: newCardTheme,
+      image_url: "",
+      annual_fee: newCardAnnualFee.trim() || "LTF",
+      fee_waiver_rule: "",
+      reward_rate_summary: newCardSummary.trim(),
+      key_perks: "[]",
+      fine_print_decoded: "[]",
+      last_fetched_at: "",
+      updated_at: nowUtcIso(),
+      is_deleted: 0,
+      _dirty: 1,
+    };
+
+    await saveCreditCardLocal(record);
+    setNewCardName("");
+    setNewCardSummary("");
+    setNewCardDue("0");
+    setShowAddCardModal(false);
+    await loadVault();
+    setActiveStackIndex(cards.length);
+    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
+    if (navigator.onLine) syncWithServer(false).catch(() => {});
+  };
+
+  const handleAddCardRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeDetailCard || !newCardRuleText.trim()) return;
+    triggerHaptic(10);
+    await saveNoteVoucherLocal({
+      id: `nv-rule-${Date.now()}`,
+      row_order: notesVouchers.length,
+      kind: "cashback_rule",
+      title: activeDetailCard.card,
+      content: newCardRuleText.trim(),
+      total_amount: 0,
+      used_amount: 0,
+      remaining_amount: 0,
+      updated_at: nowUtcIso(),
+      is_deleted: 0,
+      _dirty: 1,
+    });
+    setNewCardRuleText("");
+    await loadVault();
+    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
+    if (navigator.onLine) syncWithServer(false).catch(() => {});
+  };
+
+  const handleDeleteCardRule = async (rule: NoteVoucherRecord) => {
+    await saveNoteVoucherLocal({ ...rule, is_deleted: 1 });
+    await loadVault();
+    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
+    if (navigator.onLine) syncWithServer(false).catch(() => {});
+  };
+
+  const openEnvelope = () => {
+    if (isUnsealing || mobileStage !== 0) return;
+    triggerHaptic([10, 30, 12]);
+    setIsUnsealing(true);
+    if (unsealTimerRef.current) clearTimeout(unsealTimerRef.current);
+    unsealTimerRef.current = setTimeout(() => {
+      setIsUnsealing(false);
+      setMobileStage(1);
+    }, 360);
+  };
+
+  const closeEnvelope = () => {
+    if (isSealing || mobileStage === 0) return;
+    triggerHaptic(10);
+    setIsSealing(true);
+    if (unsealTimerRef.current) clearTimeout(unsealTimerRef.current);
+    unsealTimerRef.current = setTimeout(() => {
+      setIsSealing(false);
+      setMobileStage(0);
+    }, 240);
+  };
+
+  const cycleFocusedCard = (dir: 1 | -1) => {
+    if (cards.length <= 1) return;
+    triggerHaptic(10);
+    setSwipeDir(dir);
+    setActiveStackIndex((prev) => (prev + dir + cards.length) % cards.length);
+  };
+
+  const handleStage2DragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    const absX = Math.abs(info.offset.x);
+    const absY = Math.abs(info.offset.y);
+    const velX = Math.abs(info.velocity.x);
+    const velY = Math.abs(info.velocity.y);
+
+    if (absX >= absY && (absX > 48 || velX > 280)) {
+      cycleFocusedCard(info.offset.x < 0 || info.velocity.x < -280 ? 1 : -1);
+      return;
+    }
+
+    if (absY > absX && (absY > 45 || velY > 260)) {
+      if (info.offset.y < 0 || info.velocity.y < -260) {
+        triggerHaptic(10);
+        setMobileStage(3);
+      } else {
+        triggerHaptic(10);
+        setMobileStage(1);
+      }
+    }
+  };
+
+  const closeDetailSheet = () => {
+    if (detailCardId !== null) {
+      setDetailCardId(null);
+    }
+    if (mobileStage === 3) {
+      setMobileStage(2);
+    }
+  };
+
+  const handleStackReorder = (nextOrder: CreditCardRecord[]) => {
+    setCards(nextOrder);
+    latestCardsRef.current = nextOrder;
+  };
+
+  const handleStackReorderEnd = async () => {
+    setReorderingCardId(null);
+    triggerHaptic(10);
+    const ordered = latestCardsRef.current;
+    const changed: CreditCardRecord[] = [];
+    for (let i = 0; i < ordered.length; i++) {
+      if (ordered[i].row_order !== i) {
+        changed.push({ ...ordered[i], row_order: i });
+      }
+    }
+    if (changed.length > 0) {
+      await Promise.all(changed.map((c) => saveCreditCardLocal(c)));
+      await loadVault();
+      window.dispatchEvent(new CustomEvent("fintrack:local-change"));
+      if (navigator.onLine) syncWithServer(false).catch(() => {});
+    }
+  };
+
+  const handleStage1BorderTap = () => {
+    if (reorderingCardId) return;
+    const now = Date.now();
+    if (now - stage1BorderTapRef.current < 320) {
+      stage1BorderTapRef.current = 0;
+      triggerHaptic(10);
+      closeEnvelope();
+    } else {
+      stage1BorderTapRef.current = now;
+    }
+  };
+
   return (
-    <div className="space-y-6 w-full max-w-full min-w-0">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="space-y-5 sm:space-y-6 w-full max-w-full min-w-0">
+      {/* Desktop (lg:) Header */}
+      <div className="hidden lg:flex items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Credit Cards Vault
-          </h1>
+          <h1 className="text-3xl font-bold tracking-tight text-white">Credit Cards Vault</h1>
           <p className="text-xs text-zinc-400 mt-1">
             Track credit limits, statement dues, payment logs, and card perks.
           </p>
@@ -221,6 +664,15 @@ export function CardsVaultView() {
         <div className="flex items-center gap-2 flex-wrap">
           <GuideToggleButton open={guide.open} onClick={guide.toggle} />
           <button
+            type="button"
+            onClick={() => setShowAddCardModal(true)}
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black px-3.5 py-2 text-xs font-semibold transition active:scale-95 shadow-lg shadow-emerald-500/20"
+          >
+            <Plus className="h-4 w-4" />
+            Add Card
+          </button>
+          <button
+            type="button"
             onClick={handleRefreshIntel}
             disabled={refreshingIntel}
             className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] px-3 py-2 text-xs font-semibold text-zinc-200 transition active:scale-95 disabled:opacity-50"
@@ -229,11 +681,32 @@ export function CardsVaultView() {
             Refresh Intel
           </button>
           <button
+            type="button"
             onClick={() => handleResetBillingCycle()}
             className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Start New Billing Cycle
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile (< 1024px) Calm Header */}
+      <div className="flex lg:hidden items-center justify-between gap-2.5 min-w-0">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-white truncate">Cards Vault</h1>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
+          <button
+            type="button"
+            onClick={() => handleResetBillingCycle()}
+            title="Start New Billing Cycle"
+            aria-label="Start New Billing Cycle"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>New Cycle</span>
           </button>
         </div>
       </div>
@@ -244,16 +717,16 @@ export function CardsVaultView() {
         heading="Cards Vault Quick Guide"
         items={[
           {
-            title: "Inline Due Editing",
-            desc: "Type any statement due directly into the ₹ box on a card—utilization bars and totals update immediately and save offline.",
+            title: "Royal Vault & Hold-to-Reorder",
+            desc: "Tap or swipe up to unseal the Royal Vault. Hold & drag cards in the stack to reorder them; pull down or double-tap the stack border to seal.",
           },
           {
-            title: "Mark Paid & Payment Logs",
-            desc: "Clicking Mark Paid logs the exact typed ₹ amount into that card's Payment History drawer and resets its due to ₹0.",
+            title: "4-Way Focused Card Deck",
+            desc: "Tap a card to focus: ‹ Swipe › cards · ↑ Card Details & Cashback Rules · ↓ Exit back to stack.",
           },
           {
-            title: "Tap Card for Decoded Fine Print",
-            desc: "Tap any card header or stack preview to view reward rates, fee waivers, and plain-English category exclusions.",
+            title: "Inline Due & Payment Logs",
+            desc: "Edit any statement due directly in the ₹ box—utilization updates immediately, and Mark Paid logs the exact payment in history.",
           },
         ]}
       />
@@ -264,324 +737,1027 @@ export function CardsVaultView() {
         </div>
       )}
 
-      {/* Vault KPI Strip (Horizontal snap-scroll on mobile) */}
-      <div className="flex sm:grid sm:grid-cols-3 w-full max-w-full overflow-x-auto sm:overflow-visible snap-x snap-mandatory gap-3 sm:gap-4 no-scrollbar pb-1 sm:pb-0">
-        <div className="w-[76vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card rounded-2xl p-4 sm:p-5">
-          <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
-            Total Credit Limit
-          </span>
-          <div className="mt-2 flex items-baseline gap-2.5">
-            <span className="text-3xl font-bold font-mono text-white">
+      {/* ==================== MOBILE (< 1024px): 4-STAGE ROYAL VAULT JOURNEY ==================== */}
+      <div className="lg:hidden space-y-4">
+        {/* Calm Top Summary Strip */}
+        <div className="obsidian-card rounded-2xl p-4 grid grid-cols-2 gap-3">
+          <div className="min-w-0">
+            <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
+              Total Credit Limit
+            </span>
+            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-white truncate">
               {formatLakhs(stats.totalLimit)}
-            </span>
-            <span className="text-xs font-mono text-zinc-500">{formatINR(stats.totalLimit)}</span>
-          </div>
-          <p className="mt-1 text-xs text-emerald-400 flex items-center gap-1">
-            <Shield className="h-3.5 w-3.5" /> Across {cards.length} credit lines
-          </p>
-        </div>
-
-        <div className="w-[76vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card rounded-2xl p-4 sm:p-5">
-          <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
-            Total Amount Due
-          </span>
-          <div className="mt-2 flex items-baseline gap-2.5">
-            <span className="text-3xl font-bold font-mono text-amber-400">
-              {formatINR(stats.totalDue)}
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-zinc-400">
-            {stats.paidCount} of {cards.length} marked paid · {paymentLogs.length} payments logged
-          </p>
-        </div>
-
-        <div className="w-[76vw] max-w-[300px] sm:w-auto sm:max-w-none snap-center shrink-0 obsidian-card rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
-              Overall Utilization
-            </span>
-            <span className="text-sm font-mono font-bold text-emerald-400">
-              {stats.utilization.toFixed(1)}%
-            </span>
-          </div>
-          <div className="mt-3 h-3 w-full rounded-full bg-white/[0.06] overflow-hidden">
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${Math.min(100, stats.utilization)}%` }}
-              className={`h-full rounded-full ${
-                stats.utilization > 30 ? "bg-amber-500" : "bg-emerald-500"
-              }`}
-            />
-          </div>
-          <p className="mt-2 text-xs text-zinc-500">Healthy target: under 30% utilization</p>
-        </div>
-      </div>
-
-      {/* Interactive Visual Card Stack */}
-      {cards.length > 0 && (
-        <div className="obsidian-card rounded-2xl p-4 sm:p-5 w-full max-w-full min-w-0">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-amber-400" />
-              <h2 className="text-sm font-semibold text-white">Interactive Card Stack</h2>
             </div>
-            <span className="text-xs text-zinc-500">Tap card preview for full perks &amp; fine print</span>
+            <div className="text-[11px] text-emerald-400 font-mono tabular-nums mt-0.5">
+              {formatINR(stats.totalLimit)}
+            </div>
           </div>
 
-          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-3">
-            {cards.map((c, idx) => (
-              <button
-                key={c.id}
-                onClick={() => setActiveStackIndex(idx)}
-                className={`shrink-0 min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
-                  idx === activeStackIndex
-                    ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
-                    : "bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                {c.card}
-              </button>
-            ))}
+          <div className="min-w-0 text-right border-l border-white/[0.07] pl-3">
+            <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
+              Total Due
+            </span>
+            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-400 truncate">
+              {formatINR(stats.totalDue)}
+            </div>
+            <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+              {stats.utilization.toFixed(1)}% util · {stats.paidCount}/{cards.length} paid
+            </div>
           </div>
+        </div>
 
-          {cards[activeStackIndex] && (
+        <AnimatePresence mode="wait">
+          {/* STAGE 0: Royal Sealed Envelope Entry */}
+          {mobileStage === 0 && (
             <motion.div
-              key={cards[activeStackIndex].id}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              onClick={() => setDetailCard(cards[activeStackIndex])}
-              className={`keep-dark-card cursor-pointer rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
-                cards[activeStackIndex]
-              )} shadow-2xl hover:brightness-110 transition`}
+              key="vault-stage-0"
+              initial={{ opacity: 0, y: 14, scale: 0.97 }}
+              animate={{
+                opacity: isUnsealing ? 0 : 1,
+                y: isUnsealing ? -18 : 0,
+                scale: isUnsealing ? 1.05 : 1,
+              }}
+              exit={{ opacity: 0, scale: 1.04, y: -12 }}
+              transition={{ duration: 0.32, ease: "easeOut" }}
+              onPanEnd={(_, info) => {
+                if (info.offset.y < -36 || info.velocity.y < -260) {
+                  openEnvelope();
+                }
+              }}
+              className="touch-pan-x"
             >
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200">
-                      {cards[activeStackIndex].network || "Card"}
-                    </span>
-                    <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      {cards[activeStackIndex].type}
-                    </span>
-                    <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] text-zinc-300">
-                      {cards[activeStackIndex].annual_fee || "LTF"}
-                    </span>
-                  </div>
-                  <h3 className="text-xl sm:text-2xl font-bold text-white mt-2">
-                    {cards[activeStackIndex].card}
-                  </h3>
-                  <p className="text-xs text-zinc-300/90 mt-1 max-w-2xl">
-                    {cards[activeStackIndex].reward_rate_summary}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <div className="text-[11px] uppercase tracking-wider text-zinc-400">Current Due</div>
-                  <div className="text-2xl font-bold font-mono text-white">
-                    {formatINR(cards[activeStackIndex].amount_due)}
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 mt-1">
-                    <Info className="h-3 w-3" /> Tap for Card Intel
+              <button
+                type="button"
+                onClick={openEnvelope}
+                aria-label={`Open Royal Cards Vault (${cards.length} cards)`}
+                className="keep-dark-card w-full text-left relative rounded-3xl overflow-hidden border border-amber-500/35 bg-gradient-to-br from-[#1b1812] via-[#131318] to-[#0b0b0e] shadow-[0_24px_60px_rgba(0,0,0,0.65)] min-h-[280px] flex flex-col justify-between p-6 group active:scale-[0.99] transition-transform"
+              >
+                {/* Gold Inner Filigree Frame */}
+                <div className="pointer-events-none absolute inset-3 rounded-2xl border border-amber-400/20" />
+
+                {/* Animated Top Envelope Flap */}
+                <motion.div
+                  animate={{ rotateX: isUnsealing ? -165 : 0 }}
+                  transition={{ duration: 0.34, ease: "easeInOut" }}
+                  style={{ transformOrigin: "top center", perspective: 900 }}
+                  className="pointer-events-none absolute inset-x-0 top-0 h-36 overflow-hidden"
+                >
+                  <svg
+                    viewBox="0 0 400 140"
+                    preserveAspectRatio="none"
+                    className="w-full h-full"
+                  >
+                    <defs>
+                      <linearGradient id="royalFlapGrad" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor="#262015" />
+                        <stop offset="55%" stopColor="#17161c" />
+                        <stop offset="100%" stopColor="#0f0f13" />
+                      </linearGradient>
+                    </defs>
+                    <polygon
+                      points="0,0 400,0 200,126"
+                      fill="url(#royalFlapGrad)"
+                      stroke="rgba(245, 158, 11, 0.38)"
+                      strokeWidth="1.5"
+                    />
+                  </svg>
+                </motion.div>
+
+                {/* Top Corner Vault Label */}
+                <div className="relative z-10 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                    <Lock className="h-3 w-3" />
+                    Royal Vault
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                    {cards.length} Lines
                   </span>
                 </div>
+
+                {/* Center Embossed Wax Seal / Crest Badge */}
+                <div className="relative z-10 my-6 flex flex-col items-center justify-center text-center">
+                  <motion.div
+                    animate={
+                      isUnsealing
+                        ? { scale: 1.2, opacity: 0 }
+                        : { scale: [1, 1.03, 1], opacity: 1 }
+                    }
+                    transition={
+                      isUnsealing
+                        ? { duration: 0.25 }
+                        : { duration: 3.2, repeat: Infinity, ease: "easeInOut" }
+                    }
+                    className="h-20 w-20 rounded-full bg-gradient-to-br from-amber-300 via-amber-500 to-amber-800 p-[2px] shadow-[0_0_32px_rgba(245,158,11,0.35)]"
+                  >
+                    <div className="h-full w-full rounded-full bg-gradient-to-br from-[#231d12] to-[#111115] flex flex-col items-center justify-center border border-amber-200/20">
+                      <Shield className="h-6 w-6 text-amber-300" />
+                      <span className="text-[9px] font-bold uppercase tracking-widest text-amber-200 mt-1">
+                        Sealed
+                      </span>
+                    </div>
+                  </motion.div>
+
+                  <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-black/45 border border-amber-500/30 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-lg">
+                    <span>{cards.length} Cards · Vault</span>
+                  </div>
+                </div>
+
+                {/* Bottom Unseal Hint */}
+                <div className="relative z-10 flex items-center justify-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                  <ChevronUp className="h-3.5 w-3.5 text-amber-400 animate-bounce" />
+                  <span>Tap or swipe up to unseal vault</span>
+                </div>
+              </button>
+            </motion.div>
+          )}
+
+          {/* STAGE 1: Inside the Vault — Card Stack + Add Card */}
+          {mobileStage === 1 && (
+            <motion.div
+              key="vault-stage-1"
+              initial={{ opacity: 0, y: 24, scale: 0.96 }}
+              animate={{
+                opacity: isSealing ? 0 : 1,
+                y: isSealing ? 28 : 0,
+                scale: isSealing ? 0.95 : 1,
+              }}
+              exit={{ opacity: 0, y: 18, scale: 0.97 }}
+              transition={{ type: "spring", stiffness: 320, damping: 28 }}
+              onTouchStart={(e) => {
+                if (reorderingCardId || e.touches.length !== 1) return;
+                const t = e.touches[0];
+                stage1TouchRef.current = {
+                  startX: t.clientX,
+                  startY: t.clientY,
+                  atTop: typeof window !== "undefined" ? window.scrollY <= 4 : true,
+                };
+              }}
+              onTouchEnd={(e) => {
+                if (reorderingCardId || !stage1TouchRef.current.atTop) return;
+                if (typeof window !== "undefined" && window.scrollY > 4) return;
+                const t = e.changedTouches[0];
+                if (!t) return;
+                const deltaY = t.clientY - stage1TouchRef.current.startY;
+                const deltaX = Math.abs(t.clientX - stage1TouchRef.current.startX);
+                if (deltaY > 70 && deltaY > deltaX * 1.3) {
+                  closeEnvelope();
+                }
+              }}
+              className="space-y-3.5"
+            >
+              {/* Stage 1 Action Bar (Icon-only Refresh & Add; double-tap header/border or pull ↓ to seal) */}
+              <div
+                onClick={handleStage1BorderTap}
+                className="flex items-center justify-between gap-2 px-1"
+              >
+                <div className="min-w-0">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-400 block">
+                    Vault Open · {cards.length} Cards
+                  </span>
+                  <span className="text-[11px] text-zinc-400">
+                    Pull ↓ or double-tap here to seal
+                  </span>
+                </div>
+
+                <div
+                  className="flex items-center gap-2 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={handleRefreshIntel}
+                    disabled={refreshingIntel}
+                    aria-label="Refresh card intelligence"
+                    title="Refresh Intel"
+                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-emerald-400 active:scale-95 transition disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${refreshingIntel ? "animate-spin" : ""}`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCardModal(true)}
+                    aria-label="Add credit card"
+                    title="Add Card"
+                    className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black transition active:scale-95 shadow-lg shadow-emerald-500/20"
+                  >
+                    <Plus className="h-4 w-4 stroke-[2.5]" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Tactile Stacked Metallic Card Deck (Hold & Drag Reorderable) */}
+              {cards.length === 0 ? (
+                <div
+                  onClick={handleStage1BorderTap}
+                  className="obsidian-card rounded-2xl p-8 text-center space-y-3"
+                >
+                  <CreditCard className="h-8 w-8 text-zinc-500 mx-auto" />
+                  <p className="text-sm text-zinc-400">No credit cards in your vault yet.</p>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowAddCardModal(true);
+                    }}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 text-black font-bold text-xs px-4 py-2"
+                  >
+                    <Plus className="h-4 w-4" /> Add First Card
+                  </button>
+                </div>
+              ) : (
+                <div
+                  onClick={handleStage1BorderTap}
+                  className="obsidian-card rounded-3xl p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-300">
+                      <Layers className="h-3.5 w-3.5 text-amber-400" />
+                      Tap card to focus · Hold to reorder
+                    </span>
+                    <span>Pull ↓ to seal</span>
+                  </div>
+
+                  <Reorder.Group
+                    as="div"
+                    axis="y"
+                    values={cards}
+                    onReorder={handleStackReorder}
+                    className="pt-1 pb-2"
+                  >
+                    {cards.map((card, idx) => {
+                      const draftVal = parseFloat(dueDrafts[card.id] ?? String(card.amount_due));
+                      const effDue = Number.isNaN(draftVal) ? card.amount_due : draftVal;
+                      return (
+                        <StackCardReorderItem
+                          key={card.id}
+                          card={card}
+                          index={idx}
+                          total={cards.length}
+                          effectiveDue={effDue}
+                          isSelected={idx === safeStackIndex}
+                          isReordering={reorderingCardId === card.id}
+                          onStartReorder={(id) => setReorderingCardId(id)}
+                          onEndReorder={handleStackReorderEnd}
+                          onOpenCard={(selectedIdx) => {
+                            triggerHaptic(10);
+                            setActiveStackIndex(selectedIdx);
+                            setMobileStage(2);
+                          }}
+                        />
+                      );
+                    })}
+                  </Reorder.Group>
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {/* STAGE 2: Focused Literal Card UI & 4-Way Gesture Controls */}
+          {mobileStage === 2 && activeCard && (
+            <motion.div
+              key="vault-stage-2"
+              data-no-tab-swipe="true"
+              initial={{ opacity: 0, scale: 0.95, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ type: "spring", stiffness: 340, damping: 28 }}
+              className="space-y-4"
+            >
+              {/* Deck Navigation Header */}
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setMobileStage(1);
+                  }}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.05] border border-white/[0.09] px-3 py-2 text-xs font-semibold text-zinc-300 active:scale-95"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span>Stack</span>
+                </button>
+
+                <span className="text-xs font-mono font-semibold tabular-nums text-zinc-400">
+                  {safeStackIndex + 1} / {cards.length}
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => cycleFocusedCard(-1)}
+                    aria-label="Previous card"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] border border-white/[0.09] text-zinc-300 active:scale-95"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cycleFocusedCard(1)}
+                    aria-label="Next card"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] border border-white/[0.09] text-zinc-300 active:scale-95"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* 4-Way Draggable Literal Credit Card */}
+              <div className="relative overflow-hidden rounded-3xl py-2">
+                <AnimatePresence mode="popLayout" custom={swipeDir}>
+                  <motion.div
+                    key={activeCard.id}
+                    custom={swipeDir}
+                    initial={{ opacity: 0, x: swipeDir * 64, scale: 0.96 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={{ opacity: 0, x: swipeDir * -64, scale: 0.96 }}
+                    transition={{ type: "spring", stiffness: 360, damping: 30 }}
+                    drag
+                    dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                    dragElastic={0.45}
+                    dragSnapToOrigin
+                    onDragEnd={handleStage2DragEnd}
+                    whileDrag={{ scale: 0.985 }}
+                    className={`keep-dark-card touch-none select-none cursor-grab active:cursor-grabbing rounded-3xl border p-6 bg-gradient-to-br ${cardGradient(
+                      activeCard
+                    )} shadow-[0_22px_50px_rgba(0,0,0,0.65)] min-h-[236px] flex flex-col justify-between relative overflow-hidden`}
+                  >
+                    {/* Top Row: EMV Chip + Network & Type */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-8 w-11 rounded-md bg-gradient-to-br from-amber-200/80 via-amber-400/70 to-amber-600/80 border border-amber-100/30 shadow-inner" />
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-md bg-black/35 border border-white/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-white">
+                          {activeCard.network || "CARD"}
+                        </span>
+                        <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-1 text-[10px] font-semibold text-amber-300">
+                          {activeCard.type}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Center: Card Name & Current Due */}
+                    <div className="my-4 space-y-2">
+                      <h2 className="text-xl font-bold tracking-tight text-white truncate">
+                        {activeCard.card}
+                      </h2>
+                      <div>
+                        <span className="text-[10px] uppercase tracking-widest text-zinc-400 block">
+                          Current Due
+                        </span>
+                        <span className="text-3xl font-bold font-mono tabular-nums text-white">
+                          {formatINR(
+                            Math.max(
+                              0,
+                              parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
+                                0
+                            )
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Bottom Row: Statement / Due Dates + 1-Tap Mark Paid */}
+                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.1]">
+                      <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-300">
+                        <span>Stmt {ordinalDay(activeCard.statement_gen)}</span>
+                        <span className="text-zinc-600">·</span>
+                        <span>Due {ordinalDay(activeCard.bill_due)}</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleMarkPaid(activeCard);
+                        }}
+                        className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition active:scale-95 ${
+                          activeCard.payment_status &&
+                          (parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
+                            0) === 0
+                            ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                            : "bg-amber-500 hover:bg-amber-400 border-amber-300/60 text-black shadow-lg shadow-amber-500/20"
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {activeCard.payment_status &&
+                        (parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
+                          0) === 0
+                          ? `Paid${activeCard.payment_date ? ` · ${activeCard.payment_date}` : ""}`
+                          : "Mark Paid"}
+                      </button>
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+
+              {/* Minimal Directional Edge Hints + Accessible Details Action */}
+              <div className="flex items-center justify-between px-2">
+                <span className="text-[11px] text-zinc-400">
+                  ‹ Swipe › cards · ↑ Details · ↓ Exit
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setMobileStage(3);
+                  }}
+                  className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.05] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-emerald-400 active:scale-95"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  <span>Details</span>
+                </button>
               </div>
             </motion.div>
           )}
+        </AnimatePresence>
+      </div>
+
+      {/* ==================== DESKTOP (lg:): SPACIOUS VAULT EXPERIENCE ==================== */}
+      <div className="hidden lg:block space-y-6">
+        {/* Vault KPI Strip */}
+        <div className="grid grid-cols-3 gap-4">
+          <div className="obsidian-card rounded-2xl p-5">
+            <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
+              Total Credit Limit
+            </span>
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span className="text-3xl font-bold font-mono tabular-nums text-white">
+                {formatLakhs(stats.totalLimit)}
+              </span>
+              <span className="text-xs font-mono tabular-nums text-zinc-500">
+                {formatINR(stats.totalLimit)}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-emerald-400 flex items-center gap-1 tabular-nums">
+              <Shield className="h-3.5 w-3.5" /> Across {cards.length} credit lines
+            </p>
+          </div>
+
+          <div className="obsidian-card rounded-2xl p-5">
+            <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
+              Total Amount Due
+            </span>
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span className="text-3xl font-bold font-mono tabular-nums text-amber-400">
+                {formatINR(stats.totalDue)}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-zinc-400 tabular-nums">
+              {stats.paidCount} of {cards.length} marked paid · {paymentLogs.length} payments logged
+            </p>
+          </div>
+
+          <div className="obsidian-card rounded-2xl p-5 flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wider text-zinc-400 font-medium">
+                Overall Utilization
+              </span>
+              <span className="text-sm font-mono font-bold tabular-nums text-emerald-400">
+                {stats.utilization.toFixed(1)}%
+              </span>
+            </div>
+            <div className="mt-3 h-3 w-full rounded-full bg-white/[0.06] overflow-hidden">
+              <motion.div
+                initial={{ width: 0 }}
+                animate={{ width: `${Math.min(100, stats.utilization)}%` }}
+                className={`h-full rounded-full ${
+                  stats.utilization > 30 ? "bg-amber-500" : "bg-emerald-500"
+                }`}
+              />
+            </div>
+            <p className="mt-2 text-xs text-zinc-500">Healthy target: under 30% utilization</p>
+          </div>
         </div>
-      )}
 
-      {/* All 9 Cards Grid with Inline Editable Dues + History Drawer */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {cards.map((card) => {
-          const draftStr = dueDrafts[card.id] ?? String(card.amount_due);
-          const effectiveDue = Math.max(0, parseFloat(draftStr) || 0);
-          const util =
-            card.card_limit > 0 ? Math.min(100, (effectiveDue / card.card_limit) * 100) : 0;
-          const isPaid = Boolean(card.payment_status);
-          const cardLogs = logsByCard.get(card.id) || [];
-          const historyOpen = Boolean(expandedHistory[card.id]);
+        {/* Interactive Visual Card Stack */}
+        {cards.length > 0 && (
+          <div className="obsidian-card rounded-2xl p-5 w-full max-w-full min-w-0">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-amber-400" />
+                <h2 className="text-sm font-semibold text-white">Interactive Card Stack</h2>
+              </div>
+              <span className="text-xs text-zinc-500">
+                Tap card preview for full perks, rules &amp; fine print
+              </span>
+            </div>
 
-          return (
-            <motion.div
-              key={card.id}
-              whileHover={{ y: -2 }}
-              className={`keep-dark-card min-w-0 max-w-full rounded-2xl border p-4 sm:p-5 bg-gradient-to-br ${cardGradient(
-                card
-              )} flex flex-col justify-between gap-4`}
-            >
-              <div>
-                {/* Card Header (tap title area to open Detail Sheet) */}
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDetailCard(card)}
-                    className="text-left group flex-1 min-w-0"
-                  >
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-zinc-200">
-                        {card.network}
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-3">
+              {cards.map((c, idx) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setActiveStackIndex(idx)}
+                  className={`shrink-0 min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-medium border transition ${
+                    idx === safeStackIndex
+                      ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
+                      : "bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {c.card}
+                </button>
+              ))}
+            </div>
+
+            {activeCard && (
+              <motion.div
+                key={activeCard.id}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                onClick={() => setDetailCardId(activeCard.id)}
+                className={`keep-dark-card cursor-pointer rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
+                  activeCard
+                )} shadow-2xl hover:brightness-110 transition`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200">
+                        {activeCard.network || "Card"}
                       </span>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                        {card.type}
+                      <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                        {activeCard.type}
+                      </span>
+                      <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] text-zinc-300">
+                        {activeCard.annual_fee || "LTF"}
                       </span>
                     </div>
-                    <h3 className="text-base font-bold text-white mt-2 flex items-center gap-1.5 group-hover:text-emerald-300 transition">
-                      <CreditCard className="h-4 w-4 text-zinc-400 shrink-0" />
-                      <span className="truncate">{card.card}</span>
-                    </h3>
-                    {card.reward_rate_summary && (
-                      <p className="text-[11px] text-zinc-400 mt-1 line-clamp-2">
-                        {card.reward_rate_summary}
-                      </p>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDetailCard(card)}
-                    aria-label={`View ${card.card} intelligence`}
-                    className="shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.14] text-zinc-300"
-                    title="View Card Intel & Fine Print"
-                  >
-                    <Info className="h-4 w-4" />
-                  </button>
+                    <h3 className="text-2xl font-bold text-white mt-2">{activeCard.card}</h3>
+                    <p className="text-xs text-zinc-300/90 mt-1 max-w-2xl">
+                      {activeCard.reward_rate_summary}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[11px] uppercase tracking-wider text-zinc-400">
+                      Current Due
+                    </div>
+                    <div className="text-2xl font-bold font-mono tabular-nums text-white">
+                      {formatINR(activeCard.amount_due)}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 mt-1">
+                      <Info className="h-3 w-3" /> Tap for Card Intel
+                    </span>
+                  </div>
                 </div>
+              </motion.div>
+            )}
+          </div>
+        )}
 
-                {/* Always-Editable Inline Amount Due + Limit */}
-                <div className="mt-4 flex items-end justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
-                      <span>Amount Due</span>
-                      <HelpTip text="Type statement balance directly here. Clicking Mark Paid records this amount in Payment History and resets due to ₹0." />
-                    </label>
-                    <div className="flex items-center min-h-[42px] rounded-xl bg-black/40 border border-white/15 focus-within:border-emerald-500/60 px-2.5 py-1.5">
-                      <span className="text-sm font-mono text-zinc-400 mr-1">₹</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.01"
-                        min="0"
-                        value={draftStr}
-                        onFocus={() => {
-                          focusedDueIdRef.current = card.id;
-                        }}
-                        onChange={(e) =>
-                          setDueDrafts((prev) => ({ ...prev, [card.id]: e.target.value }))
-                        }
-                        onBlur={(e) => {
-                          if (focusedDueIdRef.current === card.id) {
-                            focusedDueIdRef.current = null;
+        {/* All Cards Grid with Inline Editable Dues + History Drawer */}
+        <div className="grid grid-cols-2 xl:grid-cols-3 gap-4">
+          {cards.map((card) => {
+            const draftStr = dueDrafts[card.id] ?? String(card.amount_due);
+            const effectiveDue = Math.max(0, parseFloat(draftStr) || 0);
+            const util =
+              card.card_limit > 0 ? Math.min(100, (effectiveDue / card.card_limit) * 100) : 0;
+            const isPaid = Boolean(card.payment_status);
+            const cardLogs = logsByCard.get(card.id) || [];
+            const historyOpen = Boolean(expandedHistory[card.id]);
+
+            return (
+              <motion.div
+                key={card.id}
+                whileHover={{ y: -2 }}
+                className={`keep-dark-card min-w-0 max-w-full rounded-2xl border p-5 bg-gradient-to-br ${cardGradient(
+                  card
+                )} flex flex-col justify-between gap-4`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailCardId(card.id)}
+                      className="text-left group flex-1 min-w-0"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-zinc-200">
+                          {card.network}
+                        </span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                          {card.type}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold text-white mt-2 flex items-center gap-1.5 group-hover:text-emerald-300 transition">
+                        <CreditCard className="h-4 w-4 text-zinc-400 shrink-0" />
+                        <span className="truncate">{card.card}</span>
+                      </h3>
+                      {card.reward_rate_summary && (
+                        <p className="text-[11px] text-zinc-400 mt-1 line-clamp-2">
+                          {card.reward_rate_summary}
+                        </p>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDetailCardId(card.id)}
+                      aria-label={`View ${card.card} intelligence`}
+                      className="shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.14] text-zinc-300"
+                      title="View Card Intel & Fine Print"
+                    >
+                      <Info className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Always-Editable Inline Amount Due + Limit */}
+                  <div className="mt-4 flex items-end justify-between gap-3">
+                    <div className="flex-1 min-w-0">
+                      <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
+                        <span>Amount Due</span>
+                        <HelpTip text="Type statement balance directly here. Clicking Mark Paid records this amount in Payment History and resets due to ₹0." />
+                      </label>
+                      <div className="flex items-center min-h-[42px] rounded-xl bg-black/40 border border-white/15 focus-within:border-emerald-500/60 px-2.5 py-1.5">
+                        <span className="text-sm font-mono text-zinc-400 mr-1">₹</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.01"
+                          min="0"
+                          value={draftStr}
+                          onFocus={() => {
+                            focusedDueIdRef.current = card.id;
+                          }}
+                          onChange={(e) =>
+                            setDueDrafts((prev) => ({ ...prev, [card.id]: e.target.value }))
                           }
-                          commitInlineDue(card, e.target.value);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        className="w-full bg-transparent text-lg font-bold font-mono text-white focus:outline-none tabular-nums"
+                          onBlur={(e) => {
+                            if (focusedDueIdRef.current === card.id) {
+                              focusedDueIdRef.current = null;
+                            }
+                            commitInlineDue(card, e.target.value);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="w-full bg-transparent text-lg font-bold font-mono text-white focus:outline-none tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 pb-1">
+                      <div className="text-[11px] text-zinc-500">Limit</div>
+                      <div className="text-xs font-mono font-semibold tabular-nums text-zinc-300">
+                        {card.card_limit > 0 ? formatLakhs(card.card_limit) : "₹0 / Shared"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Utilization Bar */}
+                  <div className="mt-3">
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Utilization</span>
+                      <span className="font-mono tabular-nums">{util.toFixed(1)}%</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-black/40 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          util > 30 ? "bg-amber-500" : "bg-emerald-500"
+                        }`}
+                        style={{ width: `${Math.max(effectiveDue > 0 ? 3 : 0, util)}%` }}
                       />
                     </div>
                   </div>
-
-                  <div className="text-right shrink-0 pb-1">
-                    <div className="text-[11px] text-zinc-500">Limit</div>
-                    <div className="text-xs font-mono font-semibold text-zinc-300">
-                      {card.card_limit > 0 ? formatLakhs(card.card_limit) : "₹0 / Shared"}
-                    </div>
-                  </div>
                 </div>
 
-                {/* Utilization Bar */}
-                <div className="mt-3">
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Utilization</span>
-                    <span className="font-mono">{util.toFixed(1)}%</span>
+                {/* Statement / Due Badges + Mark Paid */}
+                <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-black/30 px-2 py-1 border border-white/[0.06]">
+                        <Sparkles className="h-3 w-3 text-zinc-400" />
+                        Stmt {ordinalDay(card.statement_gen)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-black/30 px-2 py-1 border border-white/[0.06]">
+                        <CalendarClock className="h-3 w-3 text-amber-400" />
+                        Due {ordinalDay(card.bill_due)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {isPaid && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetBillingCycle(card.id)}
+                          title="Reset cycle for this card"
+                          aria-label={`Reset cycle for ${card.card}`}
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-zinc-400 hover:text-white"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleMarkPaid(card)}
+                        className={`min-h-[40px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                          isPaid && effectiveDue === 0
+                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
+                            : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35"
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {isPaid && effectiveDue === 0
+                          ? `Paid${card.payment_date ? ` · ${card.payment_date}` : ""}`
+                          : "Mark Paid"}
+                      </button>
+                    </div>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-black/40 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        util > 30 ? "bg-amber-500" : "bg-emerald-500"
-                      }`}
-                      style={{ width: `${Math.max(effectiveDue > 0 ? 3 : 0, util)}%` }}
-                    />
+
+                  {/* Collapsible Payment History Drawer */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedHistory((prev) => ({ ...prev, [card.id]: !historyOpen }))
+                      }
+                      className="w-full min-h-[40px] flex items-center justify-between rounded-xl bg-black/25 hover:bg-black/40 px-3 py-1.5 text-[11px] text-zinc-400 transition"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <History className="h-3 w-3 text-emerald-400" />
+                        Payment History ({cardLogs.length})
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          historyOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {historyOpen && (
+                      <div className="mt-1.5 rounded-xl bg-black/35 border border-white/[0.06] p-2.5 space-y-1.5 max-h-32 overflow-y-auto">
+                        {cardLogs.length === 0 ? (
+                          <div className="text-[11px] text-zinc-500 text-center py-1">
+                            No payments logged yet. Click &ldquo;Mark Paid&rdquo; to record.
+                          </div>
+                        ) : (
+                          cardLogs.map((log) => (
+                            <div
+                              key={log.id}
+                              className="flex items-center justify-between text-[11px] border-b last:border-b-0 border-white/[0.05] pb-1 last:pb-0"
+                            >
+                              <span className="text-zinc-300">
+                                {log.billing_month || "Cycle"} ·{" "}
+                                <span className="text-zinc-500">
+                                  {new Date(log.paid_at).toLocaleDateString()}
+                                </span>
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                                {formatINR(log.amount_paid)}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
                   </div>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ==================== STAGE 3 & DESKTOP CARD INTELLIGENCE SHEET ==================== */}
+      <AnimatePresence>
+        {activeDetailCard && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={closeDetailSheet}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ y: 44, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 44, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1) return;
+                const t = e.touches[0];
+                detailSheetTouchRef.current = {
+                  startX: t.clientX,
+                  startY: t.clientY,
+                  startedAtTop: e.currentTarget.scrollTop <= 2,
+                };
+              }}
+              onTouchEnd={(e) => {
+                const st = detailSheetTouchRef.current;
+                if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
+                const t = e.changedTouches[0];
+                if (!t) return;
+                const deltaY = t.clientY - st.startY;
+                const deltaX = Math.abs(t.clientX - st.startX);
+                if (deltaY > 65 && deltaY > deltaX * 1.2) {
+                  triggerHaptic(10);
+                  closeDetailSheet();
+                }
+              }}
+              className="w-full max-w-xl max-h-[90vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+            >
+              {/* Swipe-Down Handle & Header */}
+              <motion.div
+                onPanEnd={(_, info) => {
+                  if (info.offset.y > 55 && Math.abs(info.offset.y) > Math.abs(info.offset.x)) {
+                    triggerHaptic(10);
+                    closeDetailSheet();
+                  }
+                }}
+                className="touch-none space-y-2"
+              >
+                <div className="mx-auto h-1 w-10 rounded-full bg-white/20 sm:hidden" />
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-widest text-amber-400">
+                    Card Details &amp; Intel
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closeDetailSheet}
+                    aria-label="Close card intelligence sheet"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </motion.div>
+
+              {/* Realistic Metallic Card Art Showcase */}
+              <div
+                className={`keep-dark-card rounded-2xl border p-5 sm:p-6 bg-gradient-to-br ${cardGradient(
+                  activeDetailCard
+                )} relative overflow-hidden shadow-2xl`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="h-8 w-11 rounded-md bg-gradient-to-br from-amber-200/80 via-amber-400/70 to-amber-600/80 border border-amber-100/30" />
+                  <span className="rounded-md bg-black/30 border border-white/15 px-2.5 py-1 text-xs font-bold uppercase tracking-widest text-white">
+                    {activeDetailCard.network || "CARD"}
+                  </span>
+                </div>
+
+                {activeDetailCard.image_url && (
+                  <img
+                    src={activeDetailCard.image_url}
+                    alt={activeDetailCard.card}
+                    className="mt-3 h-14 object-contain rounded-lg opacity-90"
+                  />
+                )}
+
+                <div className="mt-5">
+                  <div className="text-[11px] uppercase tracking-widest text-zinc-300/75">
+                    {activeDetailCard.type} · {activeDetailCard.status}
+                  </div>
+                  <h2 className="text-2xl font-bold text-white tracking-tight mt-0.5">
+                    {activeDetailCard.card}
+                  </h2>
+                </div>
+
+                <div className="mt-5 flex items-center justify-between text-xs font-mono text-zinc-300">
+                  <span className="tabular-nums">
+                    Limit:{" "}
+                    <strong className="text-white">
+                      {activeDetailCard.card_limit > 0
+                        ? formatINR(activeDetailCard.card_limit)
+                        : "Shared"}
+                    </strong>
+                  </span>
+                  <span>
+                    Stmt {ordinalDay(activeDetailCard.statement_gen)} · Due{" "}
+                    {ordinalDay(activeDetailCard.bill_due)}
+                  </span>
                 </div>
               </div>
 
-              {/* Statement / Due Badges + Mark Paid */}
-              <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-300">
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-black/30 px-2 py-1 border border-white/[0.06]">
-                      <Sparkles className="h-3 w-3 text-zinc-400" />
-                      Stmt {ordinalDay(card.statement_gen)}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-black/30 px-2 py-1 border border-white/[0.06]">
-                      <CalendarClock className="h-3 w-3 text-amber-400" />
-                      Due {ordinalDay(card.bill_due)}
-                    </span>
-                  </div>
+              {/* Always-Editable Inline Amount Due + Utilization + Mark Paid */}
+              {(() => {
+                const draftStr =
+                  dueDrafts[activeDetailCard.id] ?? String(activeDetailCard.amount_due);
+                const effDue = Math.max(0, parseFloat(draftStr) || 0);
+                const util =
+                  activeDetailCard.card_limit > 0
+                    ? Math.min(100, (effDue / activeDetailCard.card_limit) * 100)
+                    : 0;
+                const isPaid = Boolean(activeDetailCard.payment_status);
 
-                  <div className="flex items-center gap-1.5">
-                    {isPaid && (
-                      <button
-                        type="button"
-                        onClick={() => handleResetBillingCycle(card.id)}
-                        title="Reset cycle for this card"
-                        aria-label={`Reset cycle for ${card.card}`}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-zinc-400 hover:text-white"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleMarkPaid(card)}
-                      className={`min-h-[40px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                        isPaid && effectiveDue === 0
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
-                          : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35"
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      {isPaid && effectiveDue === 0
-                        ? `Paid${card.payment_date ? ` · ${card.payment_date}` : ""}`
-                        : "Mark Paid"}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Collapsible Payment History Drawer */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedHistory((prev) => ({ ...prev, [card.id]: !historyOpen }))
-                    }
-                    className="w-full min-h-[40px] flex items-center justify-between rounded-xl bg-black/25 hover:bg-black/40 px-3 py-1.5 text-[11px] text-zinc-400 transition"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <History className="h-3 w-3 text-emerald-400" />
-                      Payment History ({cardLogs.length})
-                    </span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${
-                        historyOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-
-                  {historyOpen && (
-                    <div className="mt-1.5 rounded-xl bg-black/35 border border-white/[0.06] p-2.5 space-y-1.5 max-h-32 overflow-y-auto">
-                      {cardLogs.length === 0 ? (
-                        <div className="text-[11px] text-zinc-500 text-center py-1">
-                          No payments logged yet. Click &ldquo;Mark Paid&rdquo; to record.
+                return (
+                  <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-3.5">
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <label className="text-[11px] text-zinc-400 flex items-center gap-1 mb-1">
+                          <span>Inline Amount Due (₹)</span>
+                          <HelpTip text="Edit statement due directly. Mark Paid logs the exact ₹ amount to Payment History and resets due to ₹0." />
+                        </label>
+                        <div className="flex items-center min-h-[44px] rounded-xl bg-[#16161A] border border-white/15 focus-within:border-emerald-500/60 px-3 py-1.5">
+                          <span className="text-sm font-mono text-zinc-400 mr-1.5">₹</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.01"
+                            min="0"
+                            value={draftStr}
+                            onFocus={() => {
+                              focusedDueIdRef.current = activeDetailCard.id;
+                            }}
+                            onChange={(e) =>
+                              setDueDrafts((prev) => ({
+                                ...prev,
+                                [activeDetailCard.id]: e.target.value,
+                              }))
+                            }
+                            onBlur={(e) => {
+                              if (focusedDueIdRef.current === activeDetailCard.id) {
+                                focusedDueIdRef.current = null;
+                              }
+                              commitInlineDue(activeDetailCard, e.target.value);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="w-full bg-transparent text-xl font-bold font-mono text-white focus:outline-none tabular-nums"
+                          />
                         </div>
-                      ) : (
-                        cardLogs.map((log) => (
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isPaid && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetBillingCycle(activeDetailCard.id)}
+                            title="Reset cycle for this card"
+                            aria-label={`Reset cycle for ${activeDetailCard.card}`}
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-300"
+                          >
+                            <RotateCcw className="h-4 w-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleMarkPaid(activeDetailCard)}
+                          className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold border transition active:scale-95 ${
+                            isPaid && effDue === 0
+                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
+                              : "bg-amber-500 hover:bg-amber-400 text-black border-amber-400"
+                          }`}
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          {isPaid && effDue === 0
+                            ? `Paid${
+                                activeDetailCard.payment_date
+                                  ? ` · ${activeDetailCard.payment_date}`
+                                  : ""
+                              }`
+                            : "Mark Paid"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                        <span>Utilization</span>
+                        <span className="font-mono font-semibold tabular-nums text-zinc-200">
+                          {util.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            util > 30 ? "bg-amber-500" : "bg-emerald-500"
+                          }`}
+                          style={{ width: `${Math.max(effDue > 0 ? 3 : 0, util)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Payment History Logs */}
+              {(() => {
+                const detailLogs = logsByCard.get(activeDetailCard.id) || [];
+                return (
+                  <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+                        <History className="h-3.5 w-3.5 text-emerald-400" />
+                        Payment History ({detailLogs.length})
+                      </h4>
+                    </div>
+                    {detailLogs.length === 0 ? (
+                      <p className="text-xs text-zinc-500">
+                        No payments logged yet. Tap &ldquo;Mark Paid&rdquo; to record a cycle payment.
+                      </p>
+                    ) : (
+                      <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                        {detailLogs.map((log) => (
                           <div
                             key={log.id}
-                            className="flex items-center justify-between text-[11px] border-b last:border-b-0 border-white/[0.05] pb-1 last:pb-0"
+                            className="flex items-center justify-between text-xs border-b last:border-b-0 border-white/[0.05] pb-1.5 last:pb-0"
                           >
                             <span className="text-zinc-300">
                               {log.billing_month || "Cycle"} ·{" "}
@@ -589,166 +1765,320 @@ export function CardsVaultView() {
                                 {new Date(log.paid_at).toLocaleDateString()}
                               </span>
                             </span>
-                            <span className="font-mono font-semibold text-emerald-400">
+                            <span className="font-mono font-bold tabular-nums text-emerald-400">
                               {formatINR(log.amount_paid)}
                             </span>
                           </div>
-                        ))
-                      )}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Fee & Waiver Badges */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5">
+                  <div className="text-[11px] text-zinc-500 uppercase tracking-wider">
+                    Annual Fee
+                  </div>
+                  <div className="text-sm font-bold text-white mt-1">
+                    {activeDetailCard.annual_fee || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5">
+                  <div className="text-[11px] text-zinc-500 uppercase tracking-wider">
+                    Fee Waiver
+                  </div>
+                  <div className="text-sm font-semibold text-emerald-400 mt-1">
+                    {activeDetailCard.fee_waiver_rule || "—"}
+                  </div>
                 </div>
               </div>
-            </motion.div>
-          );
-        })}
-      </div>
 
-      {/* CRED-Style Card Intelligence Detail Sheet */}
+              {/* TL;DR Reward Rate */}
+              {activeDetailCard.reward_rate_summary && (
+                <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-4">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    <Award className="h-4 w-4" />
+                    TL;DR Reward Rate
+                  </div>
+                  <p className="text-sm text-zinc-100 mt-1.5 leading-relaxed">
+                    {activeDetailCard.reward_rate_summary}
+                  </p>
+                </div>
+              )}
+
+              {/* Cashback Routing Rules for this Card */}
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 text-emerald-400" />
+                  Cashback Routing Rules ({activeDetailRules.length})
+                </h4>
+
+                {activeDetailRules.length > 0 ? (
+                  <ul className="space-y-2">
+                    {activeDetailRules.map((rule) => (
+                      <li
+                        key={rule.id}
+                        className="rounded-xl bg-[#0D0D0F] border border-emerald-500/20 px-3.5 py-2.5 text-xs text-zinc-200 flex items-start justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
+                            {rule.title}
+                          </span>
+                          <p className="mt-0.5 leading-relaxed">{rule.content}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCardRule(rule)}
+                          aria-label="Delete routing rule"
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-rose-400 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    No routing rules saved for {activeDetailCard.card} yet.
+                  </p>
+                )}
+
+                <form onSubmit={handleAddCardRule} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newCardRuleText}
+                    onChange={(e) => setNewCardRuleText(e.target.value)}
+                    placeholder={`Add routing note for ${activeDetailCard.card}...`}
+                    className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[40px] shrink-0 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-3.5 py-2 transition active:scale-95"
+                  >
+                    + Rule
+                  </button>
+                </form>
+              </div>
+
+              {/* Key Perks */}
+              {parseJsonArray(activeDetailCard.key_perks).length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    Key Perks &amp; Milestones
+                  </h4>
+                  <ul className="space-y-2">
+                    {parseJsonArray(activeDetailCard.key_perks).map((perk, idx) => (
+                      <li
+                        key={idx}
+                        className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] px-3.5 py-2.5 text-xs text-zinc-200 flex items-start gap-2.5"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mt-1.5 shrink-0" />
+                        <span>{perk}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Fine Print Decoded */}
+              {parseJsonArray(activeDetailCard.fine_print_decoded).length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                    Fine Print Decoded (Caps &amp; Exclusions)
+                  </h4>
+                  <ul className="space-y-2">
+                    {parseJsonArray(activeDetailCard.fine_print_decoded).map((rule, idx) => (
+                      <li
+                        key={idx}
+                        className="rounded-xl bg-amber-500/5 border border-amber-500/20 px-3.5 py-2.5 text-xs text-zinc-300 flex items-start gap-2.5"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mt-1.5 shrink-0" />
+                        <span>{rule}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {activeDetailCard.last_fetched_at && (
+                <p className="text-[11px] text-zinc-500 text-right font-mono">
+                  Intel updated: {new Date(activeDetailCard.last_fetched_at).toLocaleString()}
+                </p>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ==================== ADD CREDIT CARD MODAL ==================== */}
       <AnimatePresence>
-        {detailCard && (
+        {showAddCardModal && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => setDetailCard(null)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setShowAddCardModal(false)}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
-            <motion.div
-              initial={{ y: 40, opacity: 0 }}
+            <motion.form
+              initial={{ y: 36, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 40, opacity: 0 }}
+              exit={{ y: 36, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xl max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-6 space-y-5"
+              onSubmit={handleAddCard}
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-widest text-amber-400">
-                  Card Intelligence Sheet
-                </span>
+                <h3 className="text-base font-bold text-white">Add Credit Card</h3>
                 <button
-                  onClick={() => setDetailCard(null)}
-                  aria-label="Close card intelligence sheet"
+                  type="button"
+                  onClick={() => setShowAddCardModal(false)}
+                  aria-label="Close add card modal"
                   className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              {/* Realistic Metallic Card Art Showcase */}
-              <div
-                className={`keep-dark-card rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
-                  detailCard
-                )} relative overflow-hidden shadow-2xl`}
-              >
-                <div className="flex items-center justify-between">
-                  {/* Metallic EMV Chip */}
-                  <div className="h-8 w-11 rounded-md bg-gradient-to-br from-amber-200/80 via-amber-400/70 to-amber-600/80 border border-amber-100/30" />
-                  <span className="rounded-md bg-black/30 border border-white/15 px-2.5 py-1 text-xs font-bold uppercase tracking-widest text-white">
-                    {detailCard.network || "CARD"}
-                  </span>
-                </div>
-
-                {detailCard.image_url && (
-                  <img
-                    src={detailCard.image_url}
-                    alt={detailCard.card}
-                    className="mt-3 h-14 object-contain rounded-lg opacity-90"
+              <div className="space-y-3">
+                <div>
+                  <label className="text-[11px] text-zinc-400">Card Name</label>
+                  <input
+                    required
+                    placeholder="e.g. HDFC Millennia"
+                    value={newCardName}
+                    onChange={(e) => setNewCardName(e.target.value)}
+                    className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
                   />
-                )}
-
-                <div className="mt-6">
-                  <div className="text-[11px] uppercase tracking-widest text-zinc-300/75">
-                    {detailCard.type} · {detailCard.status}
-                  </div>
-                  <h2 className="text-2xl font-bold text-white tracking-tight mt-0.5">
-                    {detailCard.card}
-                  </h2>
                 </div>
 
-                <div className="mt-5 flex items-center justify-between text-xs font-mono text-zinc-300">
-                  <span>
-                    Limit:{" "}
-                    <strong className="text-white">
-                      {detailCard.card_limit > 0 ? formatINR(detailCard.card_limit) : "Shared"}
-                    </strong>
-                  </span>
-                  <span>
-                    Stmt {ordinalDay(detailCard.statement_gen)} · Due {ordinalDay(detailCard.bill_due)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Fee & Waiver Badges */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5">
-                  <div className="text-[11px] text-zinc-500 uppercase tracking-wider">Annual Fee</div>
-                  <div className="text-sm font-bold text-white mt-1">
-                    {detailCard.annual_fee || "—"}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5">
-                  <div className="text-[11px] text-zinc-500 uppercase tracking-wider">Fee Waiver</div>
-                  <div className="text-sm font-semibold text-emerald-400 mt-1">
-                    {detailCard.fee_waiver_rule || "—"}
-                  </div>
-                </div>
-              </div>
-
-              {/* TL;DR Reward Rate */}
-              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-4">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
-                  <Award className="h-4 w-4" />
-                  TL;DR Reward Rate
-                </div>
-                <p className="text-sm text-zinc-100 mt-1.5 leading-relaxed">
-                  {detailCard.reward_rate_summary}
-                </p>
-              </div>
-
-              {/* Key Perks */}
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                  Key Perks &amp; Milestones
-                </h4>
-                <ul className="space-y-2">
-                  {parseJsonArray(detailCard.key_perks).map((perk, idx) => (
-                    <li
-                      key={idx}
-                      className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] px-3.5 py-2.5 text-xs text-zinc-200 flex items-start gap-2.5"
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Network</label>
+                    <select
+                      value={newCardNetwork}
+                      onChange={(e) => setNewCardNetwork(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mt-1.5 shrink-0" />
-                      <span>{perk}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+                      <option value="VISA">VISA</option>
+                      <option value="Mastercard">Mastercard</option>
+                      <option value="Amex">Amex</option>
+                      <option value="RuPay">RuPay</option>
+                      <option value="Diners">Diners</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Category / Type</label>
+                    <input
+                      placeholder="Cashback / Travel"
+                      value={newCardType}
+                      onChange={(e) => setNewCardType(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
+                    />
+                  </div>
+                </div>
 
-              {/* Fine Print Decoded */}
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
-                  Fine Print Decoded (Caps &amp; Exclusions)
-                </h4>
-                <ul className="space-y-2">
-                  {parseJsonArray(detailCard.fine_print_decoded).map((rule, idx) => (
-                    <li
-                      key={idx}
-                      className="rounded-xl bg-amber-500/5 border border-amber-500/20 px-3.5 py-2.5 text-xs text-zinc-300 flex items-start gap-2.5"
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Credit Limit (₹)</label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="1"
+                      value={newCardLimit}
+                      onChange={(e) => setNewCardLimit(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Current Due (₹)</label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      value={newCardDue}
+                      onChange={(e) => setNewCardDue(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Statement Day</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={newCardStmtDay}
+                      onChange={(e) => setNewCardStmtDay(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Due Day</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={newCardDueDay}
+                      onChange={(e) => setNewCardDueDay(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Annual Fee</label>
+                    <input
+                      placeholder="LTF or ₹1,000"
+                      value={newCardAnnualFee}
+                      onChange={(e) => setNewCardAnnualFee(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400">Metallic Finish</label>
+                    <select
+                      value={newCardTheme}
+                      onChange={(e) => setNewCardTheme(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mt-1.5 shrink-0" />
-                      <span>{rule}</span>
-                    </li>
-                  ))}
-                </ul>
+                      {CARD_THEME_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-zinc-400">Reward Rate Summary</label>
+                  <input
+                    placeholder="e.g. 5% on Amazon, Flipkart & Swiggy"
+                    value={newCardSummary}
+                    onChange={(e) => setNewCardSummary(e.target.value)}
+                    className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
+                  />
+                </div>
               </div>
 
-              {detailCard.last_fetched_at && (
-                <p className="text-[11px] text-zinc-500 text-right font-mono">
-                  Intel updated: {new Date(detailCard.last_fetched_at).toLocaleString()}
-                </p>
-              )}
-            </motion.div>
+              <button
+                type="submit"
+                className="w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 text-sm transition"
+              >
+                Save Card Offline &amp; Queue Sync
+              </button>
+            </motion.form>
           </motion.div>
         )}
       </AnimatePresence>

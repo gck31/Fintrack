@@ -1,115 +1,132 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowUpRight,
-  Calendar,
+  Check,
   Gift,
   History,
-  Minus,
   Pencil,
   Plus,
-  Sparkles,
   Tag,
-  Ticket,
   Trash2,
+  Wallet,
   X,
-  Zap,
 } from "lucide-react";
 import {
   createWalletVoucherLocal,
   db,
   deleteWalletVoucherLocal,
-  saveNoteVoucherLocal,
-  savePaymentModeLocal,
   updateWalletBalanceLocal,
-  type ExpenseRecord,
-  type MonthMetaRecord,
-  type MonthlyRecord,
   type NoteVoucherRecord,
-  type PaymentModeRecord,
-  type TagColorRecord,
   type WalletHistoryLogRecord,
 } from "@/lib/db";
-import { buildTagColorMap, getTagColorHex, getTagPillStyle } from "@/lib/colors";
-import {
-  computeDynamicModesForMonth,
-  getModeTxOffset,
-  getSortedMonthLabels,
-  getStoredActiveMonth,
-  setModeTxOffset,
-  setStoredActiveMonth,
-} from "@/lib/finance";
-import { formatINR, nowUtcIso } from "@/lib/format";
+import { getStoredActiveMonth } from "@/lib/finance";
+import { formatINR } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
-import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { GuideToggleButton, SectionGuide, useSectionGuide } from "./HelpUI";
 
 const WALLET_PRESETS = [
+  "Amazon Pay",
+  "Flipkart",
   "BigBasket",
   "Myntra",
   "Nykaa",
   "Tata Play",
-  "Amazon Pay",
-  "PayzApp",
   "CRED Wallet",
 ] as const;
 
+function getPlatformAccent(title: string): { dot: string; badge: string } {
+  const name = title.toLowerCase();
+  if (name.includes("amazon")) {
+    return {
+      dot: "#F59E0B",
+      badge: "bg-amber-500/15 border-amber-500/30 text-amber-300",
+    };
+  }
+  if (name.includes("flipkart")) {
+    return {
+      dot: "#38BDF8",
+      badge: "bg-sky-500/15 border-sky-500/30 text-sky-300",
+    };
+  }
+  if (name.includes("bigbasket")) {
+    return {
+      dot: "#10B981",
+      badge: "bg-emerald-500/15 border-emerald-500/30 text-emerald-300",
+    };
+  }
+  if (name.includes("myntra")) {
+    return {
+      dot: "#F43F5E",
+      badge: "bg-rose-500/15 border-rose-500/30 text-rose-300",
+    };
+  }
+  if (name.includes("nykaa")) {
+    return {
+      dot: "#EC4899",
+      badge: "bg-pink-500/15 border-pink-500/30 text-pink-300",
+    };
+  }
+  if (name.includes("tata")) {
+    return {
+      dot: "#818CF8",
+      badge: "bg-indigo-500/15 border-indigo-500/30 text-indigo-300",
+    };
+  }
+  return {
+    dot: "#10B981",
+    badge: "bg-emerald-500/15 border-emerald-500/30 text-emerald-300",
+  };
+}
+
+function triggerHaptic(ms = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
+
 export function ModesOptimizerView() {
-  const [modes, setModes] = useState<PaymentModeRecord[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
-  const [monthlyRecords, setMonthlyRecords] = useState<MonthlyRecord[]>([]);
-  const [monthsMeta, setMonthsMeta] = useState<MonthMetaRecord[]>([]);
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
   const [walletLogs, setWalletLogs] = useState<WalletHistoryLogRecord[]>([]);
-  const [tagColors, setTagColors] = useState<TagColorRecord[]>([]);
-  const [activeMonth, setActiveMonth] = useState<string>(getStoredActiveMonth);
-  const [newRuleText, setNewRuleText] = useState("");
-  const [newRuleTitle, setNewRuleTitle] = useState("SBI Cashback CC");
 
-  // Wallet & Voucher Manager state
+  // Add Wallet modal state
   const [showAddWallet, setShowAddWallet] = useState(false);
   const [newWalletName, setNewWalletName] = useState("");
   const [newWalletBalance, setNewWalletBalance] = useState("5000");
+
+  // Inline 1-tap Update Balance state on vault card
+  const [quickEditWalletId, setQuickEditWalletId] = useState<string | null>(null);
+  const [quickBalanceInput, setQuickBalanceInput] = useState("");
+
+  // Wallet Detail & History modal state
   const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
   const [editBalanceInput, setEditBalanceInput] = useState("");
   const [editBalanceNote, setEditBalanceNote] = useState("");
+  const modalTouchRef = useRef({ startX: 0, startY: 0, startedAtTop: false });
   const guide = useSectionGuide("rewards");
 
   const loadAll = useCallback(async () => {
-    const [m, exps, mrs, mMeta, nv, tColors, wLogs] = await Promise.all([
-      db.payment_modes.where("is_deleted").equals(0).sortBy("row_order"),
-      db.expenses.where("is_deleted").equals(0).toArray(),
-      db.monthly_records.toArray(),
-      db.months_meta.where("is_deleted").equals(0).toArray(),
+    const [nv, wLogs] = await Promise.all([
       db.notes_and_vouchers.where("is_deleted").equals(0).sortBy("row_order"),
-      db.tag_colors.where("is_deleted").equals(0).toArray(),
       db.wallet_history_logs.where("is_deleted").equals(0).reverse().sortBy("changed_at"),
     ]);
-    setModes(m);
-    setExpenses(exps);
-    setMonthlyRecords(mrs);
-    setMonthsMeta(mMeta);
     setNotesVouchers(nv);
-    setTagColors(tColors);
     setWalletLogs(wLogs);
   }, []);
-
-  const tagColorMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
-
-  const orderedMonths = useMemo(() => getSortedMonthLabels(monthsMeta), [monthsMeta]);
 
   useEffect(() => {
     loadAll();
     const handler = () => loadAll();
-    const monthHandler = () => setActiveMonth(getStoredActiveMonth());
     window.addEventListener("fintrack:synced", handler);
     window.addEventListener("fintrack:local-change", handler);
-    window.addEventListener("fintrack:month-changed", monthHandler);
     return () => {
       window.removeEventListener("fintrack:synced", handler);
       window.removeEventListener("fintrack:local-change", handler);
-      window.removeEventListener("fintrack:month-changed", monthHandler);
     };
   }, [loadAll]);
 
@@ -121,6 +138,10 @@ export function ModesOptimizerView() {
       }
       if (showAddWallet) {
         setShowAddWallet(false);
+        return true;
+      }
+      if (quickEditWalletId !== null) {
+        setQuickEditWalletId(null);
         return true;
       }
       return false;
@@ -137,34 +158,30 @@ export function ModesOptimizerView() {
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [selectedWalletId, showAddWallet]);
-
-  const handleSelectMonth = (m: string) => {
-    setActiveMonth(m);
-    setStoredActiveMonth(m);
-  };
-
-  const dynamicState = useMemo(
-    () => computeDynamicModesForMonth(modes, expenses, monthlyRecords, activeMonth),
-    [modes, expenses, monthlyRecords, activeMonth]
-  );
-
-  const effectiveModes = dynamicState.modes;
-
-  const cappedModes = useMemo(
-    () => effectiveModes.filter((m) => m.monthly_limit > 0),
-    [effectiveModes]
-  );
-
-  const cashbackRules = useMemo(
-    () => notesVouchers.filter((n) => n.kind === "cashback_rule" || n.kind === "card_note"),
-    [notesVouchers]
-  );
+  }, [selectedWalletId, showAddWallet, quickEditWalletId]);
 
   const vouchers = useMemo(
     () => notesVouchers.filter((n) => n.kind === "voucher"),
     [notesVouchers]
   );
+
+  const vaultStats = useMemo(() => {
+    let totalUnused = 0;
+    let totalPool = 0;
+    let activeCount = 0;
+    for (const v of vouchers) {
+      const rem = Math.max(0, v.remaining_amount);
+      totalUnused += rem;
+      totalPool += Math.max(0, v.total_amount);
+      if (rem > 0) activeCount += 1;
+    }
+    return {
+      totalUnused: Math.round(totalUnused * 100) / 100,
+      totalPool: Math.round(totalPool * 100) / 100,
+      activeCount,
+      totalCount: vouchers.length,
+    };
+  }, [vouchers]);
 
   const logsByWallet = useMemo(() => {
     const map = new Map<string, WalletHistoryLogRecord[]>();
@@ -231,62 +248,13 @@ export function ModesOptimizerView() {
     setEditBalanceNote("");
   };
 
-  const bumpTxCount = async (displayedMode: PaymentModeRecord, delta: number) => {
-    if (displayedMode.tx_count + delta < 0) return;
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      try {
-        navigator.vibrate(10);
-      } catch {
-        // Ignore unsupported vibration errors
-      }
-    }
-    if (dynamicState.isDynamic) {
-      const currentOffset = getModeTxOffset(activeMonth, displayedMode.id);
-      setModeTxOffset(activeMonth, displayedMode.id, currentOffset + delta);
-    }
-    const storedMode = modes.find((m) => m.id === displayedMode.id) || displayedMode;
-    const nextStoredCount = Math.max(0, displayedMode.tx_count + delta);
-    await savePaymentModeLocal({
-      ...storedMode,
-      amount_used: displayedMode.amount_used,
-      remaining_balance: displayedMode.remaining_balance,
-      tx_count: nextStoredCount,
-    });
-    await loadAll();
-    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
-    if (navigator.onLine) syncWithServer(false).catch(() => {});
-  };
-
-  const adjustVoucherSpend = async (voucher: NoteVoucherRecord, deltaSpend: number) => {
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      try {
-        navigator.vibrate(10);
-      } catch {
-        // Ignore unsupported vibration errors
-      }
-    }
-    const nextRemaining = Math.min(
-      voucher.total_amount,
-      Math.max(0, voucher.remaining_amount - deltaSpend)
-    );
-    const note =
-      deltaSpend < 0 && nextRemaining === voucher.total_amount
-        ? "Reset to pool balance"
-        : deltaSpend > 0
-        ? `Quick spend ₹${deltaSpend}`
-        : "Balance adjustment";
-    await updateWalletBalanceLocal(voucher, nextRemaining, activeMonth, note);
-    await loadAll();
-    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
-    if (navigator.onLine) syncWithServer(false).catch(() => {});
-  };
-
   const handleCreateWallet = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newWalletName.trim();
     if (!name) return;
+    triggerHaptic(10);
     const initialBal = Math.max(0, Number(newWalletBalance) || 0);
-    await createWalletVoucherLocal(name, initialBal, notesVouchers.length, activeMonth);
+    await createWalletVoucherLocal(name, initialBal, notesVouchers.length, getStoredActiveMonth());
     setNewWalletName("");
     setNewWalletBalance("5000");
     setShowAddWallet(false);
@@ -295,11 +263,35 @@ export function ModesOptimizerView() {
     if (navigator.onLine) syncWithServer(false).catch(() => {});
   };
 
+  const handleSaveQuickBalance = async (e: React.FormEvent, wallet: NoteVoucherRecord) => {
+    e.preventDefault();
+    const parsed = parseFloat(quickBalanceInput);
+    if (Number.isNaN(parsed) || parsed < 0) return;
+    triggerHaptic(10);
+    const nextBal = Math.max(0, parsed);
+    setQuickEditWalletId(null);
+    await updateWalletBalanceLocal(
+      wallet,
+      nextBal,
+      getStoredActiveMonth(),
+      "Balance check update"
+    );
+    await loadAll();
+    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
+    if (navigator.onLine) syncWithServer(false).catch(() => {});
+  };
+
   const handleUpdateSelectedWalletBalance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedWallet) return;
+    triggerHaptic(10);
     const nextBal = Math.max(0, Number(editBalanceInput) || 0);
-    await updateWalletBalanceLocal(selectedWallet, nextBal, activeMonth, editBalanceNote);
+    await updateWalletBalanceLocal(
+      selectedWallet,
+      nextBal,
+      getStoredActiveMonth(),
+      editBalanceNote
+    );
     setEditBalanceInput(String(nextBal));
     setEditBalanceNote("");
     await loadAll();
@@ -308,438 +300,335 @@ export function ModesOptimizerView() {
   };
 
   const handleDeleteWallet = async (wallet: NoteVoucherRecord) => {
+    triggerHaptic(10);
     await deleteWalletVoucherLocal(wallet);
     if (selectedWalletId === wallet.id) setSelectedWalletId(null);
-    await loadAll();
-    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
-    if (navigator.onLine) syncWithServer(false).catch(() => {});
-  };
-
-  const addRule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newRuleText.trim()) return;
-    await saveNoteVoucherLocal({
-      id: `nv-rule-${Date.now()}`,
-      row_order: notesVouchers.length,
-      kind: "cashback_rule",
-      title: newRuleTitle.trim() || "Routing Rule",
-      content: newRuleText.trim(),
-      total_amount: 0,
-      used_amount: 0,
-      remaining_amount: 0,
-      updated_at: nowUtcIso(),
-      is_deleted: 0,
-      _dirty: 1,
-    });
-    setNewRuleText("");
+    if (quickEditWalletId === wallet.id) setQuickEditWalletId(null);
     await loadAll();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
     if (navigator.onLine) syncWithServer(false).catch(() => {});
   };
 
   return (
-    <div className="space-y-6 w-full max-w-full min-w-0">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Rewards &amp; Vouchers
+    <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
+      {/* Minimal Single-Row Header */}
+      <div className="flex items-center justify-between gap-3 min-w-0">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+            Wallets &amp; Vouchers
           </h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Track monthly card milestone caps, cashback routes, and wallet balances.
+          <p className="hidden lg:block text-xs text-zinc-400 mt-0.5">
+            Track unused balances across shopping, grocery, and bill wallets offline.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} />
-          <div
-            className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium border ${
-              dynamicState.isDynamic
-                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                : "bg-white/[0.04] border-white/[0.08] text-zinc-400"
-            }`}
+        <div className="flex items-center gap-2 shrink-0">
+          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
+          <button
+            type="button"
+            onClick={() => setShowAddWallet(true)}
+            aria-label="Add wallet or voucher"
+            title="Add Wallet"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black transition active:scale-95 shadow-lg shadow-emerald-500/20"
           >
-            <Calendar className="h-3.5 w-3.5" />
-            <span>
-              {dynamicState.isDynamic
-                ? `Live from ${activeMonth} (${dynamicState.paidExpenseCount} paid)`
-                : `Seed Baseline · ${activeMonth}`}
-            </span>
-          </div>
+            <Plus className="h-4 w-4 stroke-[2.5]" />
+          </button>
         </div>
       </div>
 
       <SectionGuide
         open={guide.open}
         onDismiss={guide.dismiss}
-        heading="How Rewards & Vouchers Work"
+        heading="Pure Unused Balance Vault"
         items={[
           {
-            title: "Monthly Milestone Caps",
-            desc: "Tracks cards/wallets with monthly reward targets or caps (Amex ₹20k, Regalia Gold ₹50k, PayzApp ₹3k, Swiggy HDFC ₹2.5k).",
+            title: "1-Tap Update Balance",
+            desc: "Rechecked your balance on Amazon, Flipkart, or Myntra? Tap Update Balance on the card and save the exact amount left—deltas log automatically.",
           },
           {
-            title: "Cashback Routing Playbook",
-            desc: "Reference rules for maximizing cashback (e.g., SBI Cashback CC → Park+ for 0% fee Amazon Pay GCs on excluded bills).",
+            title: "Balance Over Time & Log",
+            desc: "Tap any wallet or voucher card to view its Balance Over Time trajectory chart and full change log history.",
           },
           {
-            title: "Prepaid Voucher Pools",
-            desc: "Track remaining balances on bulk-purchased Myntra (₹25,000) and Amazon Pay (₹10,000) voucher pools as you spend.",
+            title: "Delete at ₹0",
+            desc: "Once a wallet or voucher balance hits ₹0, a Delete button appears so you can clear spent entries cleanly.",
           },
         ]}
       />
 
-      {/* Active Month Selector linked to Dashboard Paid toggles */}
-      <div className="obsidian-card rounded-2xl p-3.5 flex items-center gap-2 w-full max-w-full min-w-0 overflow-x-auto no-scrollbar">
-        <span className="shrink-0 text-xs font-semibold text-zinc-400 px-1">Month:</span>
-        {orderedMonths.map((m) => (
-          <button
-            key={m}
-            onClick={() => handleSelectMonth(m)}
-            className={`shrink-0 rounded-xl px-2.5 py-1 text-xs font-mono font-medium transition ${
-              m === activeMonth
-                ? "bg-emerald-500 text-black font-bold"
-                : "bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200"
-            }`}
-          >
-            {m}
-          </button>
-        ))}
-      </div>
-
-      {/* Capped Milestone Trackers */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-          <div>
-            <h2 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-              <Zap className="h-4 w-4 text-amber-400" />
-              Monthly Milestone Trackers
-              <HelpTip text="These bars update automatically when you mark expenses Paid on the Dashboard. Use - / + to log ad-hoc transactions manually." />
-            </h2>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
-              Synced with paid expenses for {activeMonth}
-            </p>
+      {/* Calm Primary Hero Card: Total Unused Balance */}
+      <div className="obsidian-card rounded-2xl p-5 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <Wallet className="h-3.5 w-3.5 text-emerald-400" />
+            Total Unused Balance
+          </span>
+          <div className="mt-1.5 text-3xl sm:text-4xl font-bold font-mono tabular-nums text-white">
+            {formatINR(vaultStats.totalUnused)}
           </div>
+          <p className="text-xs text-zinc-400 mt-1 tabular-nums">
+            {vaultStats.activeCount} active {vaultStats.activeCount === 1 ? "platform" : "platforms"}
+            {vaultStats.totalPool > 0 && ` · ${formatINR(vaultStats.totalPool)} total loaded`}
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {cappedModes.map((m) => {
-            const pct = m.monthly_limit > 0 ? Math.min(100, (m.amount_used / m.monthly_limit) * 100) : 0;
-            const remaining = Math.max(0, m.monthly_limit - m.amount_used);
-            const tagHex = getTagColorHex(tagColorMap, m.name);
-            const pillStyle = getTagPillStyle(tagHex);
+        <div className="hidden sm:flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 border border-emerald-500/30">
+          <Gift className="h-6 w-6 text-emerald-400" />
+        </div>
+      </div>
+
+      {/* Platform Wallet Vault Grid */}
+      {vouchers.length === 0 ? (
+        <div className="obsidian-card rounded-2xl p-8 text-center space-y-3">
+          <Wallet className="h-8 w-8 text-zinc-500 mx-auto" />
+          <p className="text-sm text-zinc-400">
+            No active wallets or vouchers yet. Tap <strong className="text-emerald-400">+</strong> to add one.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowAddWallet(true)}
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 text-black font-bold text-xs px-4 py-2"
+          >
+            <Plus className="h-4 w-4" /> Add Platform Wallet
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {vouchers.map((v) => {
+            const remPct =
+              v.total_amount > 0
+                ? Math.min(100, Math.max(0, (v.remaining_amount / v.total_amount) * 100))
+                : 0;
+            const logs = logsByWallet.get(v.id) || [];
+            const lastTimestamp = logs[0]?.changed_at || v.updated_at;
+            const isExhausted = v.remaining_amount <= 0;
+            const isQuickEditing = quickEditWalletId === v.id;
+            const accent = getPlatformAccent(v.title);
+
             return (
-              <div key={m.id} className="obsidian-card rounded-2xl p-4 space-y-3 min-w-0 max-w-full">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
+              <div
+                key={v.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => openWalletModal(v)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openWalletModal(v);
+                  }
+                }}
+                className="cursor-pointer obsidian-card rounded-2xl hover:border-emerald-500/35 p-4 sm:p-5 space-y-3.5 transition flex flex-col justify-between"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
                     <span
-                      style={pillStyle}
-                      className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-bold"
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold ${accent.badge}`}
                     >
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: tagHex }} />
-                      {m.name}
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: accent.dot }}
+                      />
+                      <span className="truncate max-w-[160px]">{v.title}</span>
                     </span>
-                    <div className="text-[11px] text-zinc-400 mt-1">
-                      {m.type} {m.notes ? `· ${m.notes}` : ""}
+
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+                      <History className="h-3 w-3" />
+                      {logs.length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] text-zinc-400">Current Unused Balance</div>
+                      <div
+                        className={`text-2xl font-bold font-mono tabular-nums mt-0.5 ${
+                          isExhausted ? "text-rose-400" : "text-emerald-400"
+                        }`}
+                      >
+                        {formatINR(v.remaining_amount)}
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-[10px] text-zinc-500">Updated</div>
+                      <div className="text-[11px] font-mono text-zinc-400">
+                        {new Date(lastTimestamp).toLocaleDateString()}
+                      </div>
                     </div>
                   </div>
-                  <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono font-semibold text-amber-300">
-                    Cap {formatINR(m.monthly_limit)}
-                  </span>
-                </div>
 
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5 font-mono">
-                    <span className="text-zinc-300">{formatINR(m.amount_used)} used</span>
-                    <span className="text-emerald-400">{formatINR(remaining)} left</span>
-                  </div>
-                  <div className="h-2.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.max(m.amount_used > 0 ? 4 : 0, pct)}%` }}
-                      className={`h-full rounded-full ${
-                        pct > 80 ? "bg-rose-500" : pct > 50 ? "bg-amber-500" : "bg-emerald-500"
-                      }`}
+                  <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all"
+                      style={{ width: `${remPct}%` }}
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1 border-t border-white/[0.06] text-xs">
-                  <span className="text-zinc-400 font-mono">{m.tx_count} txs</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => bumpTxCount(m, -1)}
-                      disabled={m.tx_count <= 0}
-                      aria-label={`Decrement ${m.name} transactions`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 disabled:opacity-35 transition active:scale-90"
+                {/* 1-Tap Latest Balance Update & Exhausted Delete */}
+                <div className="pt-1" onClick={(e) => e.stopPropagation()}>
+                  {isQuickEditing ? (
+                    <form
+                      onSubmit={(e) => handleSaveQuickBalance(e, v)}
+                      className="flex items-center gap-1.5"
                     >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => bumpTxCount(m, 1)}
-                      aria-label={`Increment ${m.name} transactions`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 transition active:scale-90"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>
+                      <div className="flex-1 min-w-0 flex items-center min-h-[40px] rounded-xl bg-[#0D0D0F] border border-emerald-500/50 px-2.5">
+                        <span className="text-xs font-mono text-zinc-400 mr-1">₹</span>
+                        <input
+                          autoFocus
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          step="0.01"
+                          value={quickBalanceInput}
+                          onChange={(e) => setQuickBalanceInput(e.target.value)}
+                          aria-label={`Latest balance for ${v.title}`}
+                          className="w-full bg-transparent text-sm font-mono font-bold tabular-nums text-white focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        aria-label="Save balance"
+                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold transition"
+                      >
+                        <Check className="h-4 w-4 stroke-[2.5]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQuickEditWalletId(null)}
+                        aria-label="Cancel balance update"
+                        className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickEditWalletId(v.id);
+                          setQuickBalanceInput(String(v.remaining_amount));
+                        }}
+                        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-300 active:scale-95 transition"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Update Balance</span>
+                      </button>
+
+                      {isExhausted && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteWallet(v)}
+                          aria-label={`Delete ${v.title}`}
+                          className="min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 px-3 py-2 text-xs font-semibold text-rose-300 active:scale-95 transition"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
-      </div>
+      )}
 
-      {/* Cashback Routing Playbook & Voucher Balance Trackers side-by-side */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full max-w-full min-w-0">
-        {/* Cashback Routing Rules */}
-        <div className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-7 min-w-0 max-w-full space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-emerald-400" />
-              Cashback Routing Playbook
-              <HelpTip text="Best-route cheat sheet for earning 5% cashback on categories that normally earn 0% directly on SBI Cashback CC." />
-            </h2>
-          </div>
-
-          <div className="space-y-2.5">
-            {cashbackRules.map((rule, idx) => (
-              <div
-                key={rule.id}
-                className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-3.5 flex items-start gap-3"
-              >
-                <span className="shrink-0 mt-0.5 h-6 w-6 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold flex items-center justify-center">
-                  {idx + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-amber-300">{rule.title}</span>
-                    {rule.content.toLowerCase().includes("park plus") && (
-                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                        0% Fee · Top Route
-                      </span>
-                    )}
-                    {rule.content.toLowerCase().includes("magicpin") && (
-                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                        Small Fee
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-zinc-300 mt-1 leading-relaxed">{rule.content}</p>
-                </div>
-                <ArrowUpRight className="h-4 w-4 text-zinc-600 shrink-0" />
-              </div>
-            ))}
-          </div>
-
-          <form onSubmit={addRule} className="flex flex-col sm:flex-row gap-2 pt-2 min-w-0">
-            <input
-              value={newRuleTitle}
-              onChange={(e) => setNewRuleTitle(e.target.value)}
-              placeholder="Card / Channel"
-              className="w-full sm:w-40 min-w-0 min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
-            />
-            <input
-              value={newRuleText}
-              onChange={(e) => setNewRuleText(e.target.value)}
-              placeholder="Add cashback routing rule or note..."
-              className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
-            />
-            <button
-              type="submit"
-              className="min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
-            >
-              Add Rule
-            </button>
-          </form>
-        </div>
-
-        {/* Wallet & Voucher Trackers */}
-        <div className="obsidian-card rounded-2xl p-4 sm:p-5 lg:col-span-5 min-w-0 max-w-full space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Ticket className="h-4 w-4 text-amber-400" />
-              Wallets &amp; Vouchers
-              <HelpTip text="Create prepaid wallet/voucher pools, adjust balances anytime, or tap any card to view its balance chart and change history." />
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowAddWallet((v) => !v)}
-              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add Wallet</span>
-            </button>
-          </div>
-
-          {showAddWallet && (
-            <form
+      {/* ==================== ADD WALLET MODAL ==================== */}
+      <AnimatePresence>
+        {showAddWallet && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowAddWallet(false)}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.form
+              initial={{ y: 36, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 36, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
               onSubmit={handleCreateWallet}
-              className="rounded-xl bg-[#0D0D0F] border border-emerald-500/30 p-3.5 space-y-3"
+              className="w-full max-w-md obsidian-card rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
             >
-              <div className="flex flex-wrap gap-1.5">
-                {WALLET_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setNewWalletName(preset)}
-                    className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium border transition ${
-                      newWalletName === preset
-                        ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
-                        : "bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:text-white"
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  required
-                  value={newWalletName}
-                  onChange={(e) => setNewWalletName(e.target.value)}
-                  placeholder="Wallet or voucher name..."
-                  className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  step={100}
-                  value={newWalletBalance}
-                  onChange={(e) => setNewWalletBalance(e.target.value)}
-                  placeholder="Balance ₹"
-                  aria-label="Initial wallet balance"
-                  className="w-full sm:w-28 min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
-                />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Tag className="h-4 w-4 text-emerald-400" />
+                  Add Platform Wallet / Voucher
+                </h3>
                 <button
-                  type="submit"
-                  className="cursor-pointer min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
+                  type="button"
+                  onClick={() => setShowAddWallet(false)}
+                  aria-label="Close add wallet modal"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
                 >
-                  Save
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-            </form>
-          )}
 
-          <div className="space-y-3.5">
-            {vouchers.length === 0 ? (
-              <div className="rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-5 text-center text-xs text-zinc-400">
-                No active wallets or vouchers. Tap <strong className="text-emerald-400">Add Wallet</strong> to start tracking one.
-              </div>
-            ) : (
-              vouchers.map((v) => {
-                const remPct =
-                  v.total_amount > 0
-                    ? Math.min(100, Math.max(0, (v.remaining_amount / v.total_amount) * 100))
-                    : 0;
-                const logCount = (logsByWallet.get(v.id) || []).length;
-                const isExhausted = v.remaining_amount <= 0;
-                return (
-                  <div
-                    key={v.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openWalletModal(v)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        openWalletModal(v);
-                      }
-                    }}
-                    className="cursor-pointer rounded-xl bg-[#0D0D0F] border border-white/[0.08] hover:border-emerald-500/35 p-4 space-y-3 transition"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Tag className="h-4 w-4 text-emerald-400 shrink-0" />
-                        <span className="text-sm font-bold text-white truncate">{v.title}</span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs font-mono text-zinc-400">
-                          Pool {formatINR(v.total_amount)}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                          <History className="h-3 w-3" />
-                          {logCount}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-baseline justify-between">
-                      <div>
-                        <div className="text-[11px] text-zinc-500">Current Balance</div>
-                        <div
-                          className={`text-xl font-bold font-mono ${
-                            isExhausted ? "text-rose-400" : "text-emerald-400"
-                          }`}
-                        >
-                          {formatINR(v.remaining_amount)}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-[11px] text-zinc-500">Used</div>
-                        <div className="text-sm font-mono text-zinc-300">
-                          {formatINR(v.used_amount)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all"
-                        style={{ width: `${remPct}%` }}
-                      />
-                    </div>
-
-                    <div
-                      className="flex flex-wrap items-center gap-2 pt-1"
-                      onClick={(e) => e.stopPropagation()}
+              <div className="space-y-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Quick Presets
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {WALLET_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setNewWalletName(preset)}
+                      className={`min-h-[34px] rounded-xl px-2.5 py-1 text-xs font-medium border transition ${
+                        newWalletName === preset
+                          ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                          : "bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:text-white"
+                      }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => adjustVoucherSpend(v, 500)}
-                        disabled={isExhausted}
-                        className="cursor-pointer flex-1 min-w-[76px] min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 disabled:opacity-40 active:scale-95 transition"
-                      >
-                        - ₹500
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => adjustVoucherSpend(v, 1000)}
-                        disabled={isExhausted}
-                        className="cursor-pointer flex-1 min-w-[76px] min-h-[40px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] py-2 text-xs font-semibold text-zinc-200 disabled:opacity-40 active:scale-95 transition"
-                      >
-                        - ₹1,000
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openWalletModal(v)}
-                        className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-300 active:scale-95 transition"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        <span>Edit</span>
-                      </button>
-                      {isExhausted && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteWallet(v)}
-                          className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 px-3 py-2 text-xs font-semibold text-rose-300 active:scale-95 transition"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Delete Wallet</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </div>
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-      {/* Wallet & Voucher Pop-Up History & Balance Editor Modal */}
+              <div className="space-y-3">
+                <div>
+                  <label className="text-[11px] text-zinc-400">Platform / Wallet Name</label>
+                  <input
+                    required
+                    value={newWalletName}
+                    onChange={(e) => setNewWalletName(e.target.value)}
+                    placeholder="e.g. Amazon Pay or Custom"
+                    className="mt-1 w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-zinc-400">Current Balance (₹)</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    step="0.01"
+                    value={newWalletBalance}
+                    onChange={(e) => setNewWalletBalance(e.target.value)}
+                    placeholder="5000"
+                    className="mt-1 w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 text-sm transition"
+              >
+                Add to Vault
+              </button>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ==================== WALLET DETAIL & BALANCE OVER TIME SHEET ==================== */}
       <AnimatePresence>
         {selectedWallet && (
           <motion.div
@@ -750,20 +639,47 @@ export function ModesOptimizerView() {
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <motion.div
-              initial={{ y: 32, opacity: 0 }}
+              initial={{ y: 36, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 32, opacity: 0 }}
+              exit={{ y: 36, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1) return;
+                const t = e.touches[0];
+                modalTouchRef.current = {
+                  startX: t.clientX,
+                  startY: t.clientY,
+                  startedAtTop: e.currentTarget.scrollTop <= 2,
+                };
+              }}
+              onTouchEnd={(e) => {
+                const st = modalTouchRef.current;
+                if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
+                const t = e.changedTouches[0];
+                if (!t) return;
+                const deltaY = t.clientY - st.startY;
+                const deltaX = Math.abs(t.clientX - st.startX);
+                if (deltaY > 65 && deltaY > deltaX * 1.2) {
+                  triggerHaptic(10);
+                  setSelectedWalletId(null);
+                }
+              }}
               className="w-full max-w-xl max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
             >
+              <div className="mx-auto h-1 w-10 rounded-full bg-white/20 sm:hidden" />
+
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-white flex items-center gap-2">
                     <Gift className="h-4 w-4 text-emerald-400" />
                     <span>{selectedWallet.title}</span>
                   </h3>
-                  <p className="text-xs text-zinc-400 mt-0.5 font-mono">
-                    Current: <strong className="text-emerald-400">{formatINR(selectedWallet.remaining_amount)}</strong> · Pool {formatINR(selectedWallet.total_amount)}
+                  <p className="text-xs text-zinc-400 mt-0.5 font-mono tabular-nums">
+                    Current:{" "}
+                    <strong className="text-emerald-400">
+                      {formatINR(selectedWallet.remaining_amount)}
+                    </strong>{" "}
+                    · Peak {formatINR(selectedWallet.total_amount)}
                   </p>
                 </div>
                 <button
@@ -781,17 +697,20 @@ export function ModesOptimizerView() {
                 onSubmit={handleUpdateSelectedWalletBalance}
                 className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-3"
               >
-                <div className="text-xs font-semibold text-zinc-200">Update Current Balance</div>
+                <div className="text-xs font-semibold text-zinc-200">
+                  Enter Latest Exact Balance
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
                     type="number"
+                    inputMode="decimal"
                     min={0}
                     step="0.01"
                     value={editBalanceInput}
                     onChange={(e) => setEditBalanceInput(e.target.value)}
                     placeholder="New balance ₹"
                     aria-label="New wallet balance"
-                    className="min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-sm font-mono text-white"
+                    className="min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white"
                   />
                   <input
                     type="text"
@@ -803,7 +722,7 @@ export function ModesOptimizerView() {
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex gap-2">
+                  <div>
                     {selectedWallet.remaining_amount <= 0 && (
                       <button
                         type="button"
@@ -824,12 +743,12 @@ export function ModesOptimizerView() {
                 </div>
               </form>
 
-              {/* Balance Over Time SVG Chart */}
+              {/* Balance Over Time SVG Chart (Light/Dark theme-aware) */}
               {walletChart && (
                 <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-zinc-200">Balance Over Time</span>
-                    <span className="font-mono text-[11px] text-zinc-400">
+                    <span className="font-mono tabular-nums text-[11px] text-zinc-400">
                       Peak {formatINR(walletChart.maxVal)}
                     </span>
                   </div>
@@ -844,7 +763,8 @@ export function ModesOptimizerView() {
                       y1={walletChart.height - 14}
                       x2={walletChart.width - 14}
                       y2={walletChart.height - 14}
-                      stroke="rgba(255,255,255,0.1)"
+                      stroke="currentColor"
+                      className="text-zinc-500/25"
                       strokeWidth="1"
                     />
                     <path
@@ -860,7 +780,7 @@ export function ModesOptimizerView() {
                         cy={pt.y}
                         r="4"
                         fill="#10B981"
-                        stroke="#0D0D0F"
+                        className="stroke-[#0D0D0F]"
                         strokeWidth="1.5"
                       >
                         <title>{`${pt.label}: ${formatINR(pt.balance)}`}</title>
@@ -896,7 +816,7 @@ export function ModesOptimizerView() {
                             {new Date(log.changed_at).toLocaleString()}
                           </div>
                         </div>
-                        <div className="text-right shrink-0 font-mono">
+                        <div className="text-right shrink-0 font-mono tabular-nums">
                           <div
                             className={`font-bold ${
                               log.delta > 0

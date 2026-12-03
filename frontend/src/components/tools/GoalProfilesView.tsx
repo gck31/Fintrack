@@ -103,6 +103,41 @@ export function GoalProfilesView() {
     };
   }, [loadData]);
 
+  useEffect(() => {
+    if (!checkinGoalId && !showGoalForm && !showProfileForm) return;
+    const closeTop = (): boolean => {
+      if (checkinGoalId !== null) {
+        setCheckinGoalId(null);
+        return true;
+      }
+      if (showGoalForm) {
+        setShowGoalForm(false);
+        return true;
+      }
+      if (showProfileForm) {
+        setShowProfileForm(false);
+        return true;
+      }
+      return false;
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && closeTop()) {
+        e.preventDefault();
+      }
+    };
+    const handleAndroidBack = (e: Event) => {
+      if (closeTop()) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("fintrack:android-back", handleAndroidBack);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("fintrack:android-back", handleAndroidBack);
+    };
+  }, [checkinGoalId, showGoalForm, showProfileForm]);
+
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === selectedProfileId) ?? null,
     [profiles, selectedProfileId]
@@ -385,25 +420,25 @@ export function GoalProfilesView() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">Profile Target</div>
-              <div className="text-base font-bold font-mono text-white mt-0.5">
+              <div className="text-base font-bold font-mono tabular-nums text-white mt-0.5">
                 {formatIndianCompact(profileSummary.totalTarget)}
               </div>
             </div>
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">Saved So Far</div>
-              <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+              <div className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                 {formatIndianCompact(profileSummary.totalCurrent)}
               </div>
             </div>
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">Overall Progress</div>
-              <div className="text-base font-bold font-mono text-amber-400 mt-0.5">
+              <div className="text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5">
                 {profileSummary.pct.toFixed(1)}%
               </div>
             </div>
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">Active Monthly SIP</div>
-              <div className="text-base font-bold font-mono text-emerald-300 mt-0.5">
+              <div className="text-base font-bold font-mono tabular-nums text-emerald-300 mt-0.5">
                 {formatINR(profileSummary.activeSips)}
               </div>
             </div>
@@ -555,7 +590,7 @@ export function GoalProfilesView() {
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-bold text-white truncate">{goal.title}</h3>
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums border ${
                               goal.is_actively_investing
                                 ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
                                 : "bg-zinc-500/15 border-zinc-500/30 text-zinc-400"
@@ -566,7 +601,7 @@ export function GoalProfilesView() {
                               : "Paused / Lump"}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-500 mt-0.5 font-mono">
+                        <p className="text-[11px] text-zinc-500 mt-0.5 font-mono tabular-nums">
                           Horizon: {goal.target_years} yr{goal.target_years === 1 ? "" : "s"} · Gap{" "}
                           <span className="text-amber-400">{formatIndianCompact(gap)}</span>
                         </p>
@@ -594,7 +629,7 @@ export function GoalProfilesView() {
 
                     {/* Progress Bar */}
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-mono">
+                      <div className="flex items-center justify-between text-xs font-mono tabular-nums">
                         <span className="text-emerald-400 font-bold">
                           {formatIndianCompact(goal.current_value)}
                         </span>
@@ -611,7 +646,7 @@ export function GoalProfilesView() {
                       {gap > 0 && (
                         <div className="text-[11px] text-zinc-500">
                           Est. SIP needed for remaining gap (@12%):{" "}
-                          <span className="font-mono text-zinc-300">{formatINR(suggestedSip)}/mo</span>
+                          <span className="font-mono tabular-nums text-zinc-300">{formatINR(suggestedSip)}/mo</span>
                         </div>
                       )}
                     </div>
@@ -765,22 +800,22 @@ export function GoalProfilesView() {
           <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 flex items-center justify-between">
             <div>
               <div className="text-[11px] text-emerald-300/80">Required Monthly SIP</div>
-              <div className="text-xl font-bold font-mono text-emerald-300 mt-0.5">
+              <div className="text-xl font-bold font-mono tabular-nums text-emerald-300 mt-0.5">
                 {formatINR(plannerResult.requiredMonthlySip)}
               </div>
             </div>
-            <span className="text-[11px] font-mono text-zinc-400">
+            <span className="text-[11px] font-mono tabular-nums text-zinc-400">
               Invested: {formatIndianCompact(plannerResult.totalSipInvested)}
             </span>
           </div>
           <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 flex items-center justify-between">
             <div>
               <div className="text-[11px] text-amber-400">Required Lumpsum Today</div>
-              <div className="text-xl font-bold font-mono text-amber-300 mt-0.5">
+              <div className="text-xl font-bold font-mono tabular-nums text-amber-300 mt-0.5">
                 {formatIndianCompact(plannerResult.requiredLumpsum)}
               </div>
             </div>
-            <span className="text-[11px] font-mono text-zinc-400">
+            <span className="text-[11px] font-mono tabular-nums text-zinc-400">
               {formatINR(plannerResult.requiredLumpsum)}
             </span>
           </div>

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { motion } from "framer-motion";
@@ -34,15 +34,25 @@ import {
 } from "@/lib/theme";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
-  { href: "/cards", label: "Cards Vault", shortLabel: "Cards", icon: CreditCard },
-  { href: "/modes", label: "Rewards & Vouchers", shortLabel: "Rewards", icon: Zap },
-  { href: "/tools", label: "Finance Tools", shortLabel: "Tools", icon: Calculator },
-  { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw },
+  { href: "/cards", label: "Cards Vault", shortLabel: "Cards", icon: CreditCard, isCenter: false },
+  { href: "/modes", label: "Wallets & Vouchers", shortLabel: "Vault", icon: Zap, isCenter: false },
+  { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard, isCenter: true },
+  { href: "/tools", label: "Finance Tools", shortLabel: "Tools", icon: Calculator, isCenter: false },
+  { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw, isCenter: false },
+];
+
+const DESKTOP_NAV_ITEMS = [
+  NAV_ITEMS[2],
+  NAV_ITEMS[0],
+  NAV_ITEMS[1],
+  NAV_ITEMS[3],
+  NAV_ITEMS[4],
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const bottomNavSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -162,6 +172,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ? new Date(lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : "Never";
 
+  const handleBottomNavTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) {
+      bottomNavSwipeRef.current = null;
+      return;
+    }
+    bottomNavSwipeRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handleBottomNavTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const start = bottomNavSwipeRef.current;
+    bottomNavSwipeRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = Math.abs(e.changedTouches[0].clientY - start.y);
+    const currentIdx = NAV_ITEMS.findIndex((item) => item.href === pathname);
+    if (currentIdx < 0) return;
+
+    if (dx > 48 && dx > dy * 1.3 && currentIdx > 0) {
+      navigator.vibrate?.(10);
+      router.push(NAV_ITEMS[currentIdx - 1].href);
+    } else if (dx < -48 && Math.abs(dx) > dy * 1.3 && currentIdx < NAV_ITEMS.length - 1) {
+      navigator.vibrate?.(10);
+      router.push(NAV_ITEMS[currentIdx + 1].href);
+    }
+  };
+
   return (
     <div className="fintrack-shell flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
       {/* Desktop Sidebar */}
@@ -188,7 +228,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 space-y-1.5 px-3 py-5">
-          {NAV_ITEMS.map((item) => {
+          {DESKTOP_NAV_ITEMS.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
             return (
@@ -296,13 +336,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={toggleTheme}
                 aria-label={theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
-                className="cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-[#16161A] border border-white/[0.09] text-zinc-200 active:scale-95 transition"
+                className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#16161A] border border-white/[0.09] text-zinc-200 active:scale-95 transition"
               >
-                {theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-zinc-700" />}
+                {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-zinc-700" />}
               </button>
               <span
                 title="Consecutive months Core Active ≤ ₹96,810.25"
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-mono font-bold border ${
+                className={`min-h-[40px] inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-mono font-bold border ${
                   streak.isWithinBudget
                     ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
                     : "bg-rose-500/15 border-rose-500/35 text-rose-300"
@@ -313,7 +353,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
               <button
                 onClick={() => triggerSync(false)}
-                className="min-h-[36px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+                className="min-h-[40px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
               >
                 {online ? (
                   <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
@@ -332,17 +372,51 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-1.5">
+      {/* Mobile Bottom Tab Bar (Home centered at 3/5, supports horizontal swipe between tabs) */}
+      <nav
+        onTouchStart={handleBottomNavTouchStart}
+        onTouchEnd={handleBottomNavTouchEnd}
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-1.5 touch-pan-y"
+      >
         <div className="h-16 grid grid-cols-5 gap-1 items-center">
           {NAV_ITEMS.map((item) => {
             const active = pathname === item.href;
             const Icon = item.icon;
+            if (item.isCenter) {
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => navigator.vibrate?.(10)}
+                  aria-label={item.shortLabel}
+                  className="relative flex flex-col items-center justify-center -mt-3.5 min-h-[44px] min-w-[44px]"
+                >
+                  <motion.div
+                    whileTap={{ scale: 0.88 }}
+                    transition={{ type: "spring", stiffness: 520, damping: 28 }}
+                    className={`flex h-12 w-12 min-h-[44px] min-w-[44px] items-center justify-center rounded-full border transition-all ring-4 ring-[#141418] ${
+                      active
+                        ? "bg-gradient-to-br from-emerald-400 to-emerald-600 border-emerald-300/60 text-black shadow-[0_6px_22px_rgba(16,185,129,0.45)]"
+                        : "bg-[#1C1C22] border-white/15 text-zinc-300 shadow-lg shadow-black/40 hover:border-emerald-500/40"
+                    }`}
+                  >
+                    <Icon className={`h-5 w-5 ${active ? "text-black stroke-[2.25]" : "text-zinc-300"}`} />
+                  </motion.div>
+                  <span
+                    className={`mt-1 text-[10px] leading-none font-bold tracking-tight ${
+                      active ? "text-emerald-400" : "text-zinc-400"
+                    }`}
+                  >
+                    {item.shortLabel}
+                  </span>
+                </Link>
+              );
+            }
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className="relative flex flex-col items-center justify-center h-12 min-w-0 rounded-xl active:scale-95 transition-transform"
+                className="relative flex flex-col items-center justify-center min-h-[44px] min-w-[44px] h-12 rounded-xl active:scale-95 transition-transform"
               >
                 {active && (
                   <motion.div

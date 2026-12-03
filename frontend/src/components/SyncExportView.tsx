@@ -587,19 +587,19 @@ export function SyncExportView() {
       <SectionGuide
         open={guide.open}
         onDismiss={guide.dismiss}
-        heading="How Local Wi-Fi Sync Works"
+        heading="Sync, App & Backups Guide"
         items={[
           {
-            title: "Phone IndexedDB ⇄ Laptop SQLite",
-            desc: "Your phone stores everything offline in IndexedDB (Dexie). Your laptop persists the canonical database in ./data/finance.db with zero cloud servers.",
+            title: "3-Mode Swipe Overview",
+            desc: "Swipe or tap across Sync (Phone IndexedDB ⇄ Laptop SQLite over Wi-Fi), App & APK updates, and Backups for JSON/CSV exports.",
           },
           {
             title: "Timestamp Conflict Merge",
-            desc: "When you tap Sync Now over Wi-Fi, both devices compare updated_at timestamps per record so the newest edit always wins.",
+            desc: "Tapping Sync Now compares per-record updated_at timestamps between devices so the newest offline or desktop edit always wins.",
           },
           {
-            title: "Persistent LAN QR",
-            desc: "Enter your laptop's Wi-Fi IPv4 once if Docker uses a bridge IP—it saves to SQLite so QR pairing survives restarts.",
+            title: "Zero-Cloud Privacy & LAN QR",
+            desc: "All data stays locally in IndexedDB and ./data/finance.db. Enter your laptop's Wi-Fi IPv4 once if needed so QR pairing persists.",
           },
         ]}
       />
@@ -660,6 +660,7 @@ export function SyncExportView() {
 
       {/* Swipeable Mode Container */}
       <div
+        data-no-tab-swipe="true"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         className="w-full max-w-full min-w-0 overflow-hidden"

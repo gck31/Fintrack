@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { motion, type PanInfo } from "framer-motion";
 import {
   Banknote,
   Building2,
@@ -43,12 +44,56 @@ function parsePositive(raw: string): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-export function RealValueProjectorView() {
+const REAL_VALUE_STORAGE_KEY = "fintrack_real_value_state_v1";
+
+interface RealValueProjectorViewProps {
+  mobileStage?: "params" | "output" | "left" | "right" | "all";
+  onCalculate?: () => void;
+  onSwipeStage?: (dir: "left" | "right" | "up" | "down" | "output") => void;
+}
+
+export function RealValueProjectorView({
+  mobileStage = "all",
+  onCalculate,
+  onSwipeStage,
+}: RealValueProjectorViewProps) {
   const [assetType, setAssetType] = useState<RealValueAssetType>("money");
   const [currentValue, setCurrentValue] = useState(1000000);
   const [years, setYears] = useState(15);
   const [inflationRate, setInflationRate] = useState(6);
   const [annualRate, setAnnualRate] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  const stageSwipeRef = useRef<{ x: number; y: number; blocked: boolean } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = sessionStorage.getItem(REAL_VALUE_STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.assetType) setAssetType(saved.assetType);
+        if (typeof saved.currentValue === "number") setCurrentValue(saved.currentValue);
+        if (typeof saved.years === "number") setYears(saved.years);
+        if (typeof saved.inflationRate === "number") setInflationRate(saved.inflationRate);
+        if (typeof saved.annualRate === "number") setAnnualRate(saved.annualRate);
+      }
+    } catch {
+      // Ignore invalid stored state
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || typeof window === "undefined") return;
+    try {
+      sessionStorage.setItem(
+        REAL_VALUE_STORAGE_KEY,
+        JSON.stringify({ assetType, currentValue, years, inflationRate, annualRate })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hydrated, assetType, currentValue, years, inflationRate, annualRate]);
 
   const activePreset = ASSET_PRESETS.find((a) => a.id === assetType) ?? ASSET_PRESETS[0];
   const isDepreciating = assetType === "car_bike" || assetType === "depreciating";
@@ -104,10 +149,93 @@ export function RealValueProjectorView() {
     };
   }, [result.yearlyProjection, currentValue]);
 
+  const crossAssetComparison = useMemo(() => {
+    const compareTypes: Array<{
+      id: RealValueAssetType;
+      label: string;
+      rate: number;
+      icon: React.ComponentType<{ className?: string }>;
+    }> = [
+      { id: "money", label: "Money / Cash", rate: 0, icon: Banknote },
+      { id: "gold", label: "Gold", rate: 9, icon: Coins },
+      { id: "property", label: "Property", rate: 7.5, icon: Building2 },
+      { id: "car_bike", label: "Car / Bike", rate: 15, icon: Car },
+    ];
+    return compareTypes.map((item) => ({
+      ...item,
+      res: calculateRealValueProjection({
+        assetType: item.id,
+        currentValue,
+        years,
+        inflationRate,
+        annualRate: item.rate,
+      }),
+    }));
+  }, [currentValue, years, inflationRate]);
+
+  const handleOutputDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (!onSwipeStage) return;
+    const absX = Math.abs(info.offset.x);
+    const absY = Math.abs(info.offset.y);
+    const velX = Math.abs(info.velocity.x);
+    const velY = Math.abs(info.velocity.y);
+    if (absX >= absY && (absX > 50 || velX > 280)) {
+      if (info.offset.x < 0 || info.velocity.x < -280) {
+        onSwipeStage("left");
+      } else {
+        onSwipeStage("right");
+      }
+      return;
+    }
+    if (absY > absX && (absY > 48 || velY > 260)) {
+      if (info.offset.y > 0 || info.velocity.y > 260) {
+        onSwipeStage("down");
+      } else {
+        onSwipeStage("up");
+      }
+    }
+  };
+
+  const handleReturnSwipeTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    const scrollBox = target?.closest('[data-scroll-x="true"]') as HTMLElement | null;
+    stageSwipeRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      blocked: Boolean(scrollBox && scrollBox.scrollLeft > 2),
+    };
+  };
+
+  const handleReturnSwipeTouchEnd = (
+    e: React.TouchEvent<HTMLDivElement>,
+    expectedDir: "right" | "left"
+  ) => {
+    const start = stageSwipeRef.current;
+    stageSwipeRef.current = null;
+    if (!start || start.blocked || e.changedTouches.length !== 1 || !onSwipeStage) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = Math.abs(e.changedTouches[0].clientY - start.y);
+    if (expectedDir === "right" && dx > 48 && dx > dy * 1.25) {
+      onSwipeStage("output");
+    } else if (expectedDir === "left" && dx < -48 && Math.abs(dx) > dy * 1.25) {
+      onSwipeStage("output");
+    }
+  };
+
+  const showParams = mobileStage === "all" || mobileStage === "params";
+  const showOutput = mobileStage === "all" || mobileStage === "output";
+  const showLeft = mobileStage === "all" || mobileStage === "left";
+  const showRight = mobileStage === "right";
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
       {/* Inputs */}
-      <div className="obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5">
+      <div
+        className={`${
+          showParams ? "block" : "hidden lg:block"
+        } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
+      >
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -266,11 +394,33 @@ export function RealValueProjectorView() {
             />
           </div>
         </div>
+
+        {onCalculate && (
+          <button
+            type="button"
+            onClick={onCalculate}
+            className="lg:hidden w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-[0.98] shadow-lg shadow-emerald-500/20"
+          >
+            Calculate
+          </button>
+        )}
       </div>
 
       {/* Results & Chart */}
-      <div className="lg:col-span-7 min-w-0 max-w-full space-y-5">
-        <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+      <div className={`${showOutput || showLeft || showRight ? "block" : "hidden lg:block"} lg:col-span-7 min-w-0 max-w-full space-y-5`}>
+        <motion.div
+          data-no-tab-swipe="true"
+          drag={mobileStage === "output"}
+          dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+          dragElastic={0.4}
+          dragSnapToOrigin
+          onDragEnd={handleOutputDragEnd}
+          className={`${
+            showOutput ? "block" : "hidden lg:block"
+          } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
+            mobileStage === "output" ? "touch-none select-none cursor-grab active:cursor-grabbing" : ""
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
@@ -288,7 +438,7 @@ export function RealValueProjectorView() {
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] px-3.5 py-2.5 text-left sm:text-right">
               <div className="text-[11px] text-zinc-500">Purchasing Power</div>
               <div
-                className={`text-base font-bold font-mono mt-0.5 ${
+                className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
                   result.realPurchasingPowerPct >= 100 ? "text-emerald-400" : "text-rose-400"
                 }`}
               >
@@ -300,20 +450,20 @@ export function RealValueProjectorView() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
               <div className="text-[11px] text-zinc-500">Nominal Value (Yr {years})</div>
-              <div className="text-base font-bold font-mono text-white mt-0.5">
+              <div className="text-base font-bold font-mono tabular-nums text-white mt-0.5">
                 {formatIndianCompact(result.finalNominalValue)}
               </div>
-              <div className="text-[11px] font-mono text-zinc-500">
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                 {formatINR(result.finalNominalValue)}
               </div>
             </div>
 
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
               <div className="text-[11px] text-zinc-500">Real Value (Today&apos;s ₹)</div>
-              <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+              <div className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                 {formatIndianCompact(result.finalRealValue)}
               </div>
-              <div className="text-[11px] font-mono text-zinc-500">
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                 {formatINR(result.finalRealValue)}
               </div>
             </div>
@@ -321,22 +471,22 @@ export function RealValueProjectorView() {
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3.5">
               <div className="text-[11px] text-zinc-500">Real Gain / Erosion</div>
               <div
-                className={`text-base font-bold font-mono mt-0.5 ${
+                className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
                   result.realDelta >= 0 ? "text-emerald-400" : "text-rose-400"
                 }`}
               >
                 {result.realDelta >= 0 ? "+" : ""}
                 {formatIndianCompact(result.realDelta)}
               </div>
-              <div className="text-[11px] font-mono text-zinc-500">
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                 vs. {formatIndianCompact(currentValue)} today
               </div>
             </div>
           </div>
 
-          {/* Visual SVG Chart */}
+          {/* Visual SVG Chart (Desktop inline, Mobile in left stage) */}
           {chartGeometry && (
-            <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-4 space-y-2">
+            <div className="hidden lg:block rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-zinc-200">
                   {activePreset.label}: Nominal vs. Real Value (Yr 0 – Yr {chartGeometry.maxYr})
@@ -361,7 +511,8 @@ export function RealValueProjectorView() {
                   y1={chartGeometry.height - 16}
                   x2={chartGeometry.width - 16}
                   y2={chartGeometry.height - 16}
-                  stroke="rgba(255,255,255,0.1)"
+                  stroke="currentColor"
+                  className="text-zinc-500/25"
                   strokeWidth="1"
                 />
                 <path
@@ -380,42 +531,204 @@ export function RealValueProjectorView() {
               </svg>
             </div>
           )}
-        </div>
+        </motion.div>
 
-        {/* Year-by-Year Breakdown Table */}
-        <div className="obsidian-card rounded-2xl overflow-hidden">
-          <div className="px-4 sm:px-6 py-4 border-b border-white/[0.06]">
-            <h3 className="text-sm font-bold text-white">Year-by-Year Purchasing Power Breakdown</h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Nominal rate {result.effectiveNominalRatePct >= 0 ? "+" : ""}
-              {result.effectiveNominalRatePct}% · Inflation {inflationRate}% p.a.
-            </p>
+        {/* Mobile Left Stage: Visual SVG Chart & Table (2-way swipe right back to Output) */}
+        {mobileStage === "left" && (
+          <div
+            onTouchStart={handleReturnSwipeTouchStart}
+            onTouchEnd={(e) => handleReturnSwipeTouchEnd(e, "right")}
+            className="lg:hidden space-y-4"
+          >
+            {chartGeometry && (
+              <div className="rounded-2xl obsidian-card p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-zinc-200">
+                    {activePreset.label}: Nominal vs. Real (Yr 0 – Yr {chartGeometry.maxYr})
+                  </span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 text-amber-300">
+                      <span className="h-2 w-4 rounded-full bg-amber-400" /> Nominal
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                      <span className="h-2 w-4 rounded-full bg-emerald-400" /> Real
+                    </span>
+                  </div>
+                </div>
+                <svg
+                  viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
+                  className="w-full h-44 overflow-visible"
+                  role="img"
+                  aria-label="Nominal vs inflation-adjusted real value chart"
+                >
+                  <line
+                    x1="16"
+                    y1={chartGeometry.height - 16}
+                    x2={chartGeometry.width - 16}
+                    y2={chartGeometry.height - 16}
+                    stroke="currentColor"
+                    className="text-zinc-500/25"
+                    strokeWidth="1"
+                  />
+                  <path
+                    d={chartGeometry.nominalPath}
+                    fill="none"
+                    stroke="#F59E0B"
+                    strokeWidth="2.2"
+                    strokeDasharray="5 4"
+                  />
+                  <path
+                    d={chartGeometry.realPath}
+                    fill="none"
+                    stroke="#10B981"
+                    strokeWidth="2.8"
+                  />
+                </svg>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mobile Right Stage: Cross-Asset Reality Check Card (2-way swipe left back to Output) */}
+        {showRight && (
+          <div
+            onTouchStart={handleReturnSwipeTouchStart}
+            onTouchEnd={(e) => handleReturnSwipeTouchEnd(e, "left")}
+            className="lg:hidden obsidian-card rounded-2xl p-4 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white">Cross-Asset Reality Check</h3>
+                <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+                  {formatIndianCompact(currentValue)} over {years} yrs @ {inflationRate}% inflation
+                </p>
+              </div>
+              {onSwipeStage && (
+                <button
+                  type="button"
+                  onClick={() => onSwipeStage("output")}
+                  className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-emerald-400"
+                >
+                  ← Output
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {crossAssetComparison.map((item) => {
+                const Icon = item.icon;
+                const isDep = item.id === "car_bike";
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-xl border p-3.5 space-y-2 ${
+                      item.id === assetType
+                        ? "bg-emerald-500/10 border-emerald-500/35"
+                        : "bg-[#0D0D0F] border-white/[0.07]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                        <Icon className="h-3.5 w-3.5 text-emerald-400" />
+                        {item.label}
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-zinc-400">
+                        {item.id === "money" ? "0%" : isDep ? `-${item.rate}%/yr` : `+${item.rate}%/yr`}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] text-zinc-500">Real Value (Today&apos;s ₹)</div>
+                        <div
+                          className={`text-base font-bold font-mono tabular-nums ${
+                            item.res.realPurchasingPowerPct >= 100
+                              ? "text-emerald-400"
+                              : "text-rose-400"
+                          }`}
+                        >
+                          {formatIndianCompact(item.res.finalRealValue)}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-zinc-500">Power %</div>
+                        <div className="text-xs font-mono font-bold tabular-nums text-zinc-200">
+                          {item.res.realPurchasingPowerPct.toFixed(1)}%
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {onSwipeStage && (
+              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-zinc-400">
+                <button
+                  type="button"
+                  onClick={() => onSwipeStage("output")}
+                  className="font-semibold text-emerald-400"
+                >
+                  ← Output
+                </button>
+                <span>Swipe left to return</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Year-by-Year Breakdown Table (Sticky first column + 2-way swipe right back to Output) */}
+        <div
+          onTouchStart={mobileStage === "left" ? handleReturnSwipeTouchStart : undefined}
+          onTouchEnd={mobileStage === "left" ? (e) => handleReturnSwipeTouchEnd(e, "right") : undefined}
+          className={`${showLeft ? "block" : "hidden lg:block"} obsidian-card rounded-2xl overflow-hidden`}
+        >
+          <div className="px-4 sm:px-6 py-4 border-b border-white/[0.06] flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white">Year-by-Year Purchasing Power Breakdown</h3>
+              <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+                Nominal rate {result.effectiveNominalRatePct >= 0 ? "+" : ""}
+                {result.effectiveNominalRatePct}% · Inflation {inflationRate}% p.a.
+              </p>
+            </div>
+            {mobileStage === "left" && onSwipeStage && (
+              <button
+                type="button"
+                onClick={() => onSwipeStage("output")}
+                className="lg:hidden shrink-0 min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-emerald-400"
+              >
+                Output →
+              </button>
+            )}
           </div>
           {result.yearlyProjection.length === 0 ? (
             <p className="p-5 text-xs text-zinc-500">Enter a positive current value and horizon.</p>
           ) : (
-            <div className="overflow-x-auto max-h-[340px] overflow-y-auto">
+            <div data-scroll-x="true" className="overflow-x-auto max-h-[340px] overflow-y-auto">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="sticky top-0 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
+                <thead className="sticky top-0 z-20 bg-[#141418] text-zinc-400 border-b border-white/[0.08]">
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Year</th>
-                    <th className="px-4 py-2.5 font-semibold text-right">Nominal Value</th>
-                    <th className="px-4 py-2.5 font-semibold text-right">Real Value (Today&apos;s ₹)</th>
-                    <th className="px-4 py-2.5 font-semibold text-right">Power %</th>
+                    <th className="sticky left-0 z-20 whitespace-nowrap bg-[#141418] border-r border-white/[0.06] px-4 py-2.5 font-semibold">
+                      Year
+                    </th>
+                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">Nominal Value</th>
+                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">Real Value (Today&apos;s ₹)</th>
+                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">Power %</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
                   {result.yearlyProjection.map((row) => (
                     <tr key={row.year} className="hover:bg-white/[0.02]">
-                      <td className="px-4 py-2.5 font-semibold text-zinc-200">Yr {row.year}</td>
-                      <td className="px-4 py-2.5 text-right text-amber-300">
+                      <td className="sticky left-0 z-10 whitespace-nowrap bg-[#16161A] border-r border-white/[0.06] px-4 py-2.5 font-semibold text-zinc-200">
+                        Yr {row.year}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-amber-300 whitespace-nowrap">
                         {formatIndianCompact(row.nominalValue)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-emerald-400 font-semibold">
+                      <td className="px-4 py-2.5 text-right text-emerald-400 font-semibold whitespace-nowrap">
                         {formatIndianCompact(row.realValue)}
                       </td>
                       <td
-                        className={`px-4 py-2.5 text-right ${
+                        className={`px-4 py-2.5 text-right whitespace-nowrap ${
                           row.purchasingPowerPct >= 100 ? "text-emerald-300" : "text-rose-400"
                         }`}
                       >
@@ -425,6 +738,18 @@ export function RealValueProjectorView() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {mobileStage === "left" && onSwipeStage && (
+            <div className="lg:hidden px-4 py-2.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-zinc-400">
+              <span>Swipe right to return</span>
+              <button
+                type="button"
+                onClick={() => onSwipeStage("output")}
+                className="font-semibold text-emerald-400"
+              >
+                Output →
+              </button>
             </div>
           )}
         </div>

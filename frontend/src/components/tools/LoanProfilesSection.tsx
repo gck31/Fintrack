@@ -107,6 +107,26 @@ export function LoanProfilesSection({
     };
   }, [loadProfiles]);
 
+  useEffect(() => {
+    if (!editing) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setEditing(false);
+      }
+    };
+    const handleAndroidBack = (e: Event) => {
+      e.preventDefault();
+      setEditing(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("fintrack:android-back", handleAndroidBack);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("fintrack:android-back", handleAndroidBack);
+    };
+  }, [editing]);
+
   const selectedProfile = useMemo(
     () => profiles.find((p) => p.id === selectedId) ?? null,
     [profiles, selectedId]
@@ -340,7 +360,7 @@ export function LoanProfilesSection({
                   className="cursor-pointer font-semibold text-left"
                 >
                   {p.name}{" "}
-                  <span className="font-mono text-[11px] text-zinc-400">
+                  <span className="font-mono tabular-nums text-[11px] text-zinc-400">
                     ({formatIndianCompact(p.principal)} · {p.annual_rate}%)
                   </span>
                 </button>
@@ -571,8 +591,8 @@ export function LoanProfilesSection({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-zinc-300">
               Simulating <span className="font-bold text-white">{simSource.name}</span> ·{" "}
-              <span className="font-mono text-emerald-400">{formatIndianCompact(simSource.principal)}</span> @{" "}
-              <span className="font-mono text-amber-400">{simSource.annualRate}%</span> ({simSource.tenureMonths}m)
+              <span className="font-mono tabular-nums text-emerald-400">{formatIndianCompact(simSource.principal)}</span> @{" "}
+              <span className="font-mono tabular-nums text-amber-400">{simSource.annualRate}%</span> ({simSource.tenureMonths}m)
             </div>
             <button
               type="button"
@@ -595,40 +615,40 @@ export function LoanProfilesSection({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">Custom Prepaid Total</div>
-              <div className="text-sm sm:text-base font-bold font-mono text-white mt-0.5">
+              <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5">
                 {formatIndianCompact(tradeoff.customPrepay.totalPrepaid)}
               </div>
-              <div className="text-[10px] font-mono text-zinc-500">
+              <div className="text-[10px] font-mono tabular-nums text-zinc-500">
                 {simSource.customPrepayments.length} event{simSource.customPrepayments.length === 1 ? "" : "s"}
               </div>
             </div>
 
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">Interest Saved</div>
-              <div className="text-sm sm:text-base font-bold font-mono text-emerald-400 mt-0.5">
+              <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                 {formatIndianCompact(tradeoff.customPrepay.interestSaved)}
               </div>
-              <div className="text-[10px] font-mono text-zinc-500">
+              <div className="text-[10px] font-mono tabular-nums text-zinc-500">
                 {formatINR(tradeoff.customPrepay.interestSaved)}
               </div>
             </div>
 
             <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-3">
               <div className="text-[11px] text-zinc-500">New Payoff Month</div>
-              <div className="text-sm sm:text-base font-bold font-mono text-amber-400 mt-0.5">
+              <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5">
                 Month {tradeoff.customPrepay.actualMonths}
               </div>
-              <div className="text-[10px] font-mono text-zinc-500">
+              <div className="text-[10px] font-mono tabular-nums text-zinc-500">
                 vs. Month {tradeoff.baseline.actualMonths} baseline
               </div>
             </div>
 
             <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3">
               <div className="text-[11px] text-emerald-300/80">Months Saved</div>
-              <div className="text-sm sm:text-base font-bold font-mono text-emerald-300 mt-0.5">
+              <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-emerald-300 mt-0.5">
                 {tradeoff.customPrepay.monthsSaved} mo
               </div>
-              <div className="text-[10px] font-mono text-emerald-400/75">
+              <div className="text-[10px] font-mono tabular-nums text-emerald-400/75">
                 {(tradeoff.customPrepay.monthsSaved / 12).toFixed(1)} yrs earlier
               </div>
             </div>
@@ -664,10 +684,10 @@ export function LoanProfilesSection({
                   <div className="text-zinc-400">
                     Keep Parked @ {simSource.expectedParkReturnPct}% p.a.
                   </div>
-                  <div className="text-base font-bold font-mono text-emerald-400 mt-0.5">
+                  <div className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                     +{formatIndianCompact(tradeoff.parkedPoolGain)} gain
                   </div>
-                  <div className="text-[11px] font-mono text-zinc-500">
+                  <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                     Grows to {formatIndianCompact(tradeoff.parkedPoolFutureValue)}
                   </div>
                 </div>
@@ -675,10 +695,10 @@ export function LoanProfilesSection({
                   <div className="text-zinc-400">
                     Prepay Pool into Loan @ {simSource.annualRate}%
                   </div>
-                  <div className="text-base font-bold font-mono text-amber-400 mt-0.5">
+                  <div className="text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5">
                     +{formatIndianCompact(tradeoff.poolPrepay.interestSaved)} saved
                   </div>
-                  <div className="text-[11px] font-mono text-zinc-500">
+                  <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                     Cuts {tradeoff.poolPrepay.monthsSaved} months off loan
                   </div>
                 </div>
@@ -718,7 +738,8 @@ export function LoanProfilesSection({
                   y1={chartGeometry.height - 14}
                   x2={chartGeometry.width - 14}
                   y2={chartGeometry.height - 14}
-                  stroke="rgba(255,255,255,0.1)"
+                  stroke="currentColor"
+                  className="text-zinc-500/25"
                   strokeWidth="1"
                 />
                 <path
