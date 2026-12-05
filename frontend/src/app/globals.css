@@ -316,3 +316,25 @@ html.light .section-guide-card .section-guide-item {
   background-color: rgba(255, 255, 255, 0.92);
   border-color: rgba(16, 185, 129, 0.18);
 }
+
+/* Native Date & Select Controls Parity (Dark + Light Android WebView) */
+input[type="date"],
+select {
+  color-scheme: dark;
+}
+
+html.light input[type="date"],
+html.light select {
+  color-scheme: light;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.85);
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+html.light input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: none;
+  opacity: 0.75;
+}

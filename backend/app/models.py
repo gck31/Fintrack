@@ -1,5 +1,5 @@
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ExpenseItem(BaseModel):
@@ -204,6 +204,68 @@ class DailyLedgerEntryItem(BaseModel):
     is_deleted: int = 0
 
 
+class InvestmentStrategyItem(BaseModel):
+    id: str
+    name: str
+    source_group: str = "7 Bar"
+    broker: str = "Zerodha Kite"
+    market: str = "IN"
+    currency: str = "INR"
+    strategy_type: str = "Short Term"
+    target_budget: Optional[float] = None
+    per_stock_allocation: Optional[float] = None
+    review_end_date: Optional[str] = None
+    status: str = "active"
+    sort_order: int = 0
+    created_at: str
+    updated_at: str
+    is_deleted: int = 0
+
+
+class StrategyTradeItem(BaseModel):
+    id: str
+    strategy_id: str
+    ticker: str
+    stock_name: str = ""
+    action: str
+    quantity: float = 0.0
+    price: float = 0.0
+    fx_rate_inr: Optional[float] = None
+    trade_date: str
+    note: str = ""
+    updated_at: str
+    is_deleted: int = 0
+
+    @field_validator("stock_name", "note", mode="before")
+    @classmethod
+    def _none_to_empty(cls, v):
+        return "" if v is None else str(v)
+
+
+class StrategyHoldingCmpItem(BaseModel):
+    id: str
+    strategy_id: str
+    ticker: str
+    market: str = "IN"
+    currency: str = "INR"
+    cmp: float = 0.0
+    price_source: str = "manual"
+    price_updated_at: str
+    updated_at: str
+    is_deleted: int = 0
+
+
+class StrategyQuoteRequestItem(BaseModel):
+    ticker: str
+    market: str = "IN"
+    exchange_hint: Optional[str] = None
+
+
+class StrategyQuoteRequest(BaseModel):
+    items: List[StrategyQuoteRequestItem] = Field(default_factory=list)
+    force: bool = False
+
+
 class SyncPayload(BaseModel):
     client_id: str = "browser"
     last_synced_at: Optional[str] = None
@@ -223,6 +285,9 @@ class SyncPayload(BaseModel):
     daily_ledgers: List[DailyLedgerItem] = Field(default_factory=list)
     daily_ledger_pins: List[DailyLedgerPinItem] = Field(default_factory=list)
     daily_ledger_entries: List[DailyLedgerEntryItem] = Field(default_factory=list)
+    investment_strategies: List[InvestmentStrategyItem] = Field(default_factory=list)
+    strategy_trades: List[StrategyTradeItem] = Field(default_factory=list)
+    strategy_holdings_cmp: List[StrategyHoldingCmpItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -249,6 +314,9 @@ class SyncChanges(BaseModel):
     daily_ledgers: List[DailyLedgerItem] = Field(default_factory=list)
     daily_ledger_pins: List[DailyLedgerPinItem] = Field(default_factory=list)
     daily_ledger_entries: List[DailyLedgerEntryItem] = Field(default_factory=list)
+    investment_strategies: List[InvestmentStrategyItem] = Field(default_factory=list)
+    strategy_trades: List[StrategyTradeItem] = Field(default_factory=list)
+    strategy_holdings_cmp: List[StrategyHoldingCmpItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):

@@ -229,6 +229,61 @@ export interface DailyLedgerEntryRecord {
   _dirty?: number;
 }
 
+export type StrategyMarket = "IN" | "US";
+export type StrategyCurrency = "INR" | "USD";
+export type StrategyStatus = "active" | "paused" | "completed";
+export type StrategyTradeAction = "BUY" | "TOP_UP" | "PARTIAL_EXIT" | "FULL_EXIT" | "DIVIDEND";
+export type StrategyPriceSource = "yfinance" | "indianapi" | "twelvedata" | "manual";
+
+export interface InvestmentStrategyRecord {
+  id: string;
+  name: string;
+  source_group: string;
+  broker: string;
+  market: StrategyMarket | string;
+  currency: StrategyCurrency | string;
+  strategy_type: string;
+  target_budget: number | null;
+  per_stock_allocation: number | null;
+  review_end_date: string | null;
+  status: StrategyStatus | string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface StrategyTradeRecord {
+  id: string;
+  strategy_id: string;
+  ticker: string;
+  stock_name?: string;
+  action: StrategyTradeAction | string;
+  quantity: number;
+  price: number;
+  fx_rate_inr: number | null;
+  trade_date: string;
+  note: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
+export interface StrategyHoldingCmpRecord {
+  id: string;
+  strategy_id: string;
+  ticker: string;
+  market: StrategyMarket | string;
+  currency: StrategyCurrency | string;
+  cmp: number;
+  price_source: StrategyPriceSource | string;
+  price_updated_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
 export interface SyncMetaRecord {
   key: string;
   value: string;
@@ -250,6 +305,9 @@ class FinTrackDB extends Dexie {
   daily_ledgers!: Table<DailyLedgerRecord, string>;
   daily_ledger_pins!: Table<DailyLedgerPinRecord, string>;
   daily_ledger_entries!: Table<DailyLedgerEntryRecord, string>;
+  investment_strategies!: Table<InvestmentStrategyRecord, string>;
+  strategy_trades!: Table<StrategyTradeRecord, string>;
+  strategy_holdings_cmp!: Table<StrategyHoldingCmpRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
 
   constructor() {
@@ -283,6 +341,15 @@ class FinTrackDB extends Dexie {
       daily_ledger_entries:
         "id, month_label, date_str, [month_label+day_num], category_key, entry_order, updated_at, is_deleted, _dirty",
     };
+    const storesV8 = {
+      ...storesV7,
+      investment_strategies:
+        "id, sort_order, source_group, market, status, updated_at, is_deleted, _dirty",
+      strategy_trades:
+        "id, strategy_id, ticker, [strategy_id+ticker], trade_date, updated_at, is_deleted, _dirty",
+      strategy_holdings_cmp:
+        "id, strategy_id, [strategy_id+ticker], ticker, market, updated_at, is_deleted, _dirty",
+    };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
       monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
@@ -306,6 +373,7 @@ class FinTrackDB extends Dexie {
     this.version(5).stores(storesV5);
     this.version(6).stores(storesV6);
     this.version(7).stores(storesV7);
+    this.version(8).stores(storesV8);
   }
 }
 
@@ -963,4 +1031,106 @@ export async function deleteDailyLedgerEntryLocal(item: DailyLedgerEntryRecord):
     updated_at: nowUtcIso(),
     _dirty: 1,
   });
+}
+
+export async function saveInvestmentStrategyLocal(
+  item: InvestmentStrategyRecord
+): Promise<InvestmentStrategyRecord> {
+  const next: InvestmentStrategyRecord = {
+    ...item,
+    updated_at: nowUtcIso(),
+    _dirty: 1,
+  };
+  await db.investment_strategies.put(next);
+  return next;
+}
+
+export async function deleteInvestmentStrategyLocal(
+  strategy: InvestmentStrategyRecord
+): Promise<void> {
+  const ts = nowUtcIso();
+  const [childTrades, childCmps] = await Promise.all([
+    db.strategy_trades.where("strategy_id").equals(strategy.id).toArray(),
+    db.strategy_holdings_cmp.where("strategy_id").equals(strategy.id).toArray(),
+  ]);
+  await db.transaction(
+    "rw",
+    [db.investment_strategies, db.strategy_trades, db.strategy_holdings_cmp],
+    async () => {
+      await db.investment_strategies.put({
+        ...strategy,
+        is_deleted: 1,
+        updated_at: ts,
+        _dirty: 1,
+      });
+      if (childTrades.length > 0) {
+        await db.strategy_trades.bulkPut(
+          childTrades.map((t) => ({ ...t, is_deleted: 1, updated_at: ts, _dirty: 1 }))
+        );
+      }
+      if (childCmps.length > 0) {
+        await db.strategy_holdings_cmp.bulkPut(
+          childCmps.map((c) => ({ ...c, is_deleted: 1, updated_at: ts, _dirty: 1 }))
+        );
+      }
+    }
+  );
+}
+
+export async function saveStrategyTradeLocal(
+  item: StrategyTradeRecord
+): Promise<StrategyTradeRecord> {
+  const next: StrategyTradeRecord = {
+    ...item,
+    ticker: item.ticker.trim().toUpperCase(),
+    stock_name: (item.stock_name || "").trim(),
+    quantity: Math.max(0, Math.round(item.quantity * 1000000) / 1000000),
+    price: Math.max(0, Math.round(item.price * 10000) / 10000),
+    updated_at: nowUtcIso(),
+    _dirty: 1,
+  };
+  await db.strategy_trades.put(next);
+  return next;
+}
+
+export async function deleteStrategyTradeLocal(item: StrategyTradeRecord): Promise<void> {
+  await db.strategy_trades.put({
+    ...item,
+    is_deleted: 1,
+    updated_at: nowUtcIso(),
+    _dirty: 1,
+  });
+}
+
+export async function saveStrategyHoldingCmpLocal(
+  item: StrategyHoldingCmpRecord
+): Promise<StrategyHoldingCmpRecord> {
+  const ts = nowUtcIso();
+  const next: StrategyHoldingCmpRecord = {
+    ...item,
+    ticker: item.ticker.trim().toUpperCase(),
+    cmp: Math.max(0, Math.round(item.cmp * 10000) / 10000),
+    price_updated_at: item.price_updated_at || ts,
+    updated_at: ts,
+    _dirty: 1,
+  };
+  await db.strategy_holdings_cmp.put(next);
+  return next;
+}
+
+export async function saveStrategyHoldingsCmpBulkLocal(
+  items: StrategyHoldingCmpRecord[]
+): Promise<void> {
+  if (!items.length) return;
+  const ts = nowUtcIso();
+  await db.strategy_holdings_cmp.bulkPut(
+    items.map((item) => ({
+      ...item,
+      ticker: item.ticker.trim().toUpperCase(),
+      cmp: Math.max(0, Math.round(item.cmp * 10000) / 10000),
+      price_updated_at: item.price_updated_at || ts,
+      updated_at: ts,
+      _dirty: 1,
+    }))
+  );
 }

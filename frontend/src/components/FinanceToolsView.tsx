@@ -5,6 +5,7 @@ import { AnimatePresence, motion, type PanInfo } from "framer-motion";
 import {
   ArrowDownToLine,
   ArrowLeft,
+  Briefcase,
   Calculator,
   CalendarClock,
   CalendarDays,
@@ -35,8 +36,17 @@ import { DailyLedgerTool } from "./tools/DailyLedgerTool";
 import { GoalProfilesView } from "./tools/GoalProfilesView";
 import { LoanProfilesSection } from "./tools/LoanProfilesSection";
 import { RealValueProjectorView } from "./tools/RealValueProjectorView";
+import { StrategyLedgerTool } from "./tools/StrategyLedgerTool";
 
-type ActiveTool = "emi" | "sip" | "swp" | "prepay-vs-invest" | "real-value" | "goals" | "daily-ledger";
+type ActiveTool =
+  | "emi"
+  | "sip"
+  | "swp"
+  | "prepay-vs-invest"
+  | "real-value"
+  | "goals"
+  | "daily-ledger"
+  | "strategy-ledger";
 type TenureUnit = "years" | "months";
 type MobileToolStage = "slider" | "params" | "output" | "left" | "right";
 
@@ -50,6 +60,7 @@ const VALID_ACTIVE_TOOLS: ReadonlySet<ActiveTool> = new Set([
   "real-value",
   "goals",
   "daily-ledger",
+  "strategy-ledger",
 ]);
 
 const VALID_MOBILE_STAGES: ReadonlySet<MobileToolStage> = new Set([
@@ -97,6 +108,7 @@ const TOOL_TABS = [
   { id: "real-value", label: "Real Value", subtitle: "Inflation & asset purchasing power", icon: Clock },
   { id: "goals", label: "Goal Profiles", subtitle: "Multi-goal SIPs & yearly check-ins", icon: Target },
   { id: "daily-ledger", label: "Daily Ledger", subtitle: "Calendar daily variable spend notebook", icon: CalendarDays },
+  { id: "strategy-ledger", label: "Strategy Ledger", subtitle: "7 Bar & InvestingPro holdings, EOD trades & Auto-CMP", icon: Briefcase },
 ] as const;
 
 function triggerHaptic(ms = 10) {
@@ -232,6 +244,23 @@ const GUIDE_BY_TOOL: Record<
       },
     ],
   },
+  "strategy-ledger": {
+    heading: "Guide: Strategy Ledger, Auto-CMP & What-If Simulator",
+    items: [
+      {
+        title: "1. Pick Strategy & Log EOD Action",
+        desc: "Filter by 7 Bar or InvestingPro, swipe ‹ › between strategies, and tap + Log Action to record Buy, Top Up, Exit, or Dividend trades offline.",
+      },
+      {
+        title: "2. Double-Tap Holdings ↔ History",
+        desc: "Double-tap the strategy card to open Holdings (with inline CMP edits & Ticker Overlap), then swipe right ↔ left to move seamlessly between Holdings & History.",
+      },
+      {
+        title: "3. Swipe ↑ Performance & What-If",
+        desc: "Swipe up on the strategy card (or tap ↑ Simulator) to inspect the performance breakdown and test capital allocations & assumed return rates.",
+      },
+    ],
+  },
 };
 
 function parsePositiveNumber(raw: string): number {
@@ -262,7 +291,8 @@ export function FinanceToolsView() {
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  const isStandaloneWorkspace = activeTool === "goals" || activeTool === "daily-ledger";
+  const isStandaloneWorkspace =
+    activeTool === "goals" || activeTool === "daily-ledger" || activeTool === "strategy-ledger";
 
   useEffect(() => {
     const unwindStage = (): boolean => {
@@ -3222,8 +3252,10 @@ export function FinanceToolsView() {
         </div>
       ) : activeTool === "goals" ? (
         <GoalProfilesView />
-      ) : (
+      ) : activeTool === "daily-ledger" ? (
         <DailyLedgerTool />
+      ) : (
+        <StrategyLedgerTool />
       )}
       </div>
     </div>

@@ -24,12 +24,16 @@ from .models import (
     ExpenseItem,
     GoalItem,
     GoalProfileItem,
+    InvestmentStrategyItem,
     LanIpSettingRequest,
     LoanProfileItem,
     MonthMetaItem,
     MonthlyRecordItem,
     NoteVoucherItem,
     PaymentModeItem,
+    StrategyHoldingCmpItem,
+    StrategyQuoteRequest,
+    StrategyTradeItem,
     SyncChanges,
     SyncPayload,
     SyncResponse,
@@ -38,6 +42,7 @@ from .models import (
     ThemeSettingRequest,
     WalletHistoryLogItem,
 )
+from .quotes import resolve_strategy_quotes
 from .seed import INITIAL_SEED_MONTHS, seed_database
 from .utils import (
     discover_lan_ip,
@@ -203,6 +208,15 @@ def bootstrap():
                 "SELECT * FROM daily_ledger_entries WHERE is_deleted = 0 ORDER BY date_str ASC, entry_order ASC"
             ).fetchall()
         )
+        investment_strategies = rows_to_dicts(
+            conn.execute("SELECT * FROM investment_strategies WHERE is_deleted = 0 ORDER BY sort_order ASC").fetchall()
+        )
+        strategy_trades = rows_to_dicts(
+            conn.execute("SELECT * FROM strategy_trades WHERE is_deleted = 0 ORDER BY trade_date ASC, updated_at ASC").fetchall()
+        )
+        strategy_holdings_cmp = rows_to_dicts(
+            conn.execute("SELECT * FROM strategy_holdings_cmp WHERE is_deleted = 0 ORDER BY ticker ASC").fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -222,6 +236,9 @@ def bootstrap():
         "daily_ledgers": daily_ledgers,
         "daily_ledger_pins": daily_ledger_pins,
         "daily_ledger_entries": daily_ledger_entries,
+        "investment_strategies": investment_strategies,
+        "strategy_trades": strategy_trades,
+        "strategy_holdings_cmp": strategy_holdings_cmp,
         "summary": summary,
     }
 
@@ -429,6 +446,31 @@ TABLE_CONFIG = {
         "model": DailyLedgerEntryItem,
         "order_by": "date_str ASC, entry_order ASC",
     },
+    "investment_strategies": {
+        "cols": [
+            "id", "name", "source_group", "broker", "market", "currency", "strategy_type",
+            "target_budget", "per_stock_allocation", "review_end_date", "status",
+            "sort_order", "created_at", "updated_at", "is_deleted",
+        ],
+        "model": InvestmentStrategyItem,
+        "order_by": "sort_order ASC",
+    },
+    "strategy_trades": {
+        "cols": [
+            "id", "strategy_id", "ticker", "stock_name", "action", "quantity", "price",
+            "fx_rate_inr", "trade_date", "note", "updated_at", "is_deleted",
+        ],
+        "model": StrategyTradeItem,
+        "order_by": "trade_date ASC, updated_at ASC",
+    },
+    "strategy_holdings_cmp": {
+        "cols": [
+            "id", "strategy_id", "ticker", "market", "currency", "cmp",
+            "price_source", "price_updated_at", "updated_at", "is_deleted",
+        ],
+        "model": StrategyHoldingCmpItem,
+        "order_by": "ticker ASC",
+    },
 }
 
 
@@ -504,8 +546,16 @@ def sync_bidirectional(payload: SyncPayload):
             daily_ledgers=merge_table(conn, "daily_ledgers", payload.daily_ledgers, payload.last_synced_at, payload.full_sync, stats),
             daily_ledger_pins=merge_table(conn, "daily_ledger_pins", payload.daily_ledger_pins, payload.last_synced_at, payload.full_sync, stats),
             daily_ledger_entries=merge_table(conn, "daily_ledger_entries", payload.daily_ledger_entries, payload.last_synced_at, payload.full_sync, stats),
+            investment_strategies=merge_table(conn, "investment_strategies", payload.investment_strategies, payload.last_synced_at, payload.full_sync, stats),
+            strategy_trades=merge_table(conn, "strategy_trades", payload.strategy_trades, payload.last_synced_at, payload.full_sync, stats),
+            strategy_holdings_cmp=merge_table(conn, "strategy_holdings_cmp", payload.strategy_holdings_cmp, payload.last_synced_at, payload.full_sync, stats),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
+
+
+@app.post("/api/strategy-ledger/quotes", dependencies=[Depends(require_sync_token)])
+def fetch_strategy_ledger_quotes(body: StrategyQuoteRequest):
+    return resolve_strategy_quotes(body.items, force=body.force)
 
 
 @app.post("/api/expenses/toggle-month")

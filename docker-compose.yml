@@ -18,9 +18,12 @@ services:
       - HOST_LAN_IP=${HOST_LAN_IP:-}
       - FINTRACK_SYNC_TOKEN=${FINTRACK_SYNC_TOKEN:-}
       - FINTRACK_LATEST_APK_VERSION=2.0.0
+      - TWELVEDATA_API_KEY=${TWELVEDATA_API_KEY:-}
+      - INDIANAPI_KEY=${INDIANAPI_KEY:-}
+      - CMP_CACHE_TTL_SECONDS=${CMP_CACHE_TTL_SECONDS:-300}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" ]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -43,7 +46,7 @@ services:
   caddy:
     image: caddy:2-alpine
     container_name: fintrack-caddy
-    profiles: ["https"]
+    profiles: [ "https" ]
     ports:
       - "${HTTPS_PORT:-3443}:3443"
     volumes:

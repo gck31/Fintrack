@@ -56,6 +56,9 @@ def seed_database(force: bool = False) -> dict:
             conn.execute("DELETE FROM goals")
             conn.execute("DELETE FROM goal_profiles")
             conn.execute("DELETE FROM loan_profiles")
+            conn.execute("DELETE FROM strategy_holdings_cmp")
+            conn.execute("DELETE FROM strategy_trades")
+            conn.execute("DELETE FROM investment_strategies")
 
         # 1. Expenses + Monthly Records (rows 0..33 after header)
         exp_count = conn.execute("SELECT COUNT(*) FROM expenses").fetchone()[0]
@@ -407,6 +410,31 @@ def seed_database(force: bool = False) -> dict:
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 0)
                     """,
                     (gid, pid, order_idx, title, target, current, yrs, active_inv, sip, SEED_BASELINE_TS),
+                )
+
+        # 7. Starter Investment Strategies (7 strategies across 7 Bar & InvestingPro)
+        strat_count = conn.execute("SELECT COUNT(*) FROM investment_strategies").fetchone()[0]
+        if strat_count == 0:
+            starter_strategies = [
+                ("strat-7bar-smallcase", "7 Bar Smallcase", "7 Bar", "Zerodha Kite", "IN", "INR", "Smallcase", None, None, None, "active", 0),
+                ("strat-7bar-short-in", "7 Bar Short-Term IN", "7 Bar", "Zerodha Kite", "IN", "INR", "Short Term", None, None, None, "active", 1),
+                ("strat-7bar-long-in", "7 Bar Long-Term IN", "7 Bar", "Zerodha Kite", "IN", "INR", "Long Term", None, None, None, "active", 2),
+                ("strat-7bar-short-us", "7 Bar Short-Term US", "7 Bar", "INDmoney", "US", "USD", "Short Term", None, None, None, "active", 3),
+                ("strat-invpro-bharat-outperformers", "Bharat Market Outperformers", "InvestingPro", "Zerodha Kite", "IN", "INR", "Model Portfolio", 100000.0, 5000.0, "2027-12-05", "active", 4),
+                ("strat-invpro-bharat-smallcap", "Bharat Small Cap Gems", "InvestingPro", "Zerodha Kite", "IN", "INR", "Model Portfolio", 100000.0, 5000.0, "2027-12-05", "active", 5),
+                ("strat-invpro-energy-giants", "Energy Giants", "InvestingPro", "INDmoney", "US", "USD", "Model Portfolio", None, None, "2027-12-05", "active", 6),
+            ]
+            for s_row in starter_strategies:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO investment_strategies (
+                        id, name, source_group, broker, market, currency, strategy_type,
+                        target_budget, per_stock_allocation, review_end_date, status,
+                        sort_order, created_at, updated_at, is_deleted
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    (*s_row, SEED_BASELINE_TS, SEED_BASELINE_TS),
                 )
 
     return seeded_counts

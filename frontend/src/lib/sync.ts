@@ -9,11 +9,14 @@ import {
   type ExpenseRecord,
   type GoalProfileRecord,
   type GoalRecord,
+  type InvestmentStrategyRecord,
   type LoanProfileRecord,
   type MonthMetaRecord,
   type MonthlyRecord,
   type NoteVoucherRecord,
   type PaymentModeRecord,
+  type StrategyHoldingCmpRecord,
+  type StrategyTradeRecord,
   type TagColorRecord,
   type WalletHistoryLogRecord,
 } from "./db";
@@ -64,6 +67,9 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.daily_ledgers.where("_dirty").equals(1).count(),
     db.daily_ledger_pins.where("_dirty").equals(1).count(),
     db.daily_ledger_entries.where("_dirty").equals(1).count(),
+    db.investment_strategies.where("_dirty").equals(1).count(),
+    db.strategy_trades.where("_dirty").equals(1).count(),
+    db.strategy_holdings_cmp.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -113,6 +119,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       dirtyDailyLedgers,
       dirtyDailyLedgerPins,
       dirtyDailyLedgerEntries,
+      dirtyStrategies,
+      dirtyStrategyTrades,
+      dirtyStrategyCmps,
     ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
@@ -129,6 +138,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       db.daily_ledgers.where("_dirty").equals(1).toArray(),
       db.daily_ledger_pins.where("_dirty").equals(1).toArray(),
       db.daily_ledger_entries.where("_dirty").equals(1).toArray(),
+      db.investment_strategies.where("_dirty").equals(1).toArray(),
+      db.strategy_trades.where("_dirty").equals(1).toArray(),
+      db.strategy_holdings_cmp.where("_dirty").equals(1).toArray(),
     ]);
 
     const res = await fetch(resolveApiUrl("/api/sync"), {
@@ -153,6 +165,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         daily_ledgers: stripDirty(dirtyDailyLedgers),
         daily_ledger_pins: stripDirty(dirtyDailyLedgerPins),
         daily_ledger_entries: stripDirty(dirtyDailyLedgerEntries),
+        investment_strategies: stripDirty(dirtyStrategies),
+        strategy_trades: stripDirty(dirtyStrategyTrades),
+        strategy_holdings_cmp: stripDirty(dirtyStrategyCmps),
       }),
     });
 
@@ -177,6 +192,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       daily_ledgers?: DailyLedgerRecord[];
       daily_ledger_pins?: DailyLedgerPinRecord[];
       daily_ledger_entries?: DailyLedgerEntryRecord[];
+      investment_strategies?: InvestmentStrategyRecord[];
+      strategy_trades?: StrategyTradeRecord[];
+      strategy_holdings_cmp?: StrategyHoldingCmpRecord[];
     } = data.changes;
 
     await db.transaction(
@@ -197,6 +215,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         db.daily_ledgers,
         db.daily_ledger_pins,
         db.daily_ledger_entries,
+        db.investment_strategies,
+        db.strategy_trades,
+        db.strategy_holdings_cmp,
         db.sync_meta,
       ],
       async () => {
@@ -225,6 +246,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           cleanDirty(db.daily_ledgers, dirtyDailyLedgers),
           cleanDirty(db.daily_ledger_pins, dirtyDailyLedgerPins),
           cleanDirty(db.daily_ledger_entries, dirtyDailyLedgerEntries),
+          cleanDirty(db.investment_strategies, dirtyStrategies),
+          cleanDirty(db.strategy_trades, dirtyStrategyTrades),
+          cleanDirty(db.strategy_holdings_cmp, dirtyStrategyCmps),
         ]);
 
         await Promise.all([
@@ -243,6 +267,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
           mergeIncomingByTimestamp(db.daily_ledgers, changes.daily_ledgers || []),
           mergeIncomingByTimestamp(db.daily_ledger_pins, changes.daily_ledger_pins || []),
           mergeIncomingByTimestamp(db.daily_ledger_entries, changes.daily_ledger_entries || []),
+          mergeIncomingByTimestamp(db.investment_strategies, changes.investment_strategies || []),
+          mergeIncomingByTimestamp(db.strategy_trades, changes.strategy_trades || []),
+          mergeIncomingByTimestamp(db.strategy_holdings_cmp, changes.strategy_holdings_cmp || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
@@ -260,11 +287,12 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 }
 
 export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" | "server"; synced: boolean }> {
-  const [expCount, monthsMetaCount, tagColorsCount, goalProfilesCount, sampleMr] = await Promise.all([
+  const [expCount, monthsMetaCount, tagColorsCount, goalProfilesCount, strategiesCount, sampleMr] = await Promise.all([
     db.expenses.count(),
     db.months_meta.count(),
     db.tag_colors.count(),
     db.goal_profiles.count(),
+    db.investment_strategies.count(),
     db.monthly_records.limit(1).first(),
   ]);
   const needsAmountBackfill = Boolean(sampleMr && sampleMr.amount === undefined);
@@ -273,6 +301,7 @@ export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" |
     monthsMetaCount === 0 ||
     tagColorsCount === 0 ||
     goalProfilesCount === 0 ||
+    strategiesCount === 0 ||
     needsAmountBackfill
   ) {
     const result = await syncWithServer(true);

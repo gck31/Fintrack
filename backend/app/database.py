@@ -269,6 +269,70 @@ CREATE TABLE IF NOT EXISTS daily_ledger_entries (
 
 CREATE INDEX IF NOT EXISTS idx_daily_ledger_entries_month ON daily_ledger_entries(month_label);
 CREATE INDEX IF NOT EXISTS idx_daily_ledger_entries_date ON daily_ledger_entries(date_str);
+
+CREATE TABLE IF NOT EXISTS investment_strategies (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    source_group TEXT NOT NULL DEFAULT '7 Bar',
+    broker TEXT NOT NULL DEFAULT 'Zerodha Kite',
+    market TEXT NOT NULL DEFAULT 'IN',
+    currency TEXT NOT NULL DEFAULT 'INR',
+    strategy_type TEXT NOT NULL DEFAULT 'Short Term',
+    target_budget REAL,
+    per_stock_allocation REAL,
+    review_end_date TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_investment_strategies_sort ON investment_strategies(sort_order);
+
+CREATE TABLE IF NOT EXISTS strategy_trades (
+    id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    stock_name TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    quantity REAL NOT NULL DEFAULT 0,
+    price REAL NOT NULL DEFAULT 0,
+    fx_rate_inr REAL,
+    trade_date TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_strategy_trades_strategy ON strategy_trades(strategy_id);
+CREATE INDEX IF NOT EXISTS idx_strategy_trades_date ON strategy_trades(trade_date);
+
+CREATE TABLE IF NOT EXISTS strategy_holdings_cmp (
+    id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    market TEXT NOT NULL DEFAULT 'IN',
+    currency TEXT NOT NULL DEFAULT 'INR',
+    cmp REAL NOT NULL DEFAULT 0,
+    price_source TEXT NOT NULL DEFAULT 'manual',
+    price_updated_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_strategy_holdings_cmp_strategy ON strategy_holdings_cmp(strategy_id);
+
+CREATE TABLE IF NOT EXISTS strategy_quote_cache (
+    cache_key TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    market TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    price REAL NOT NULL,
+    source TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    fetched_ts REAL NOT NULL
+);
 """
 
 
