@@ -90,7 +90,7 @@ function triggerHaptic(ms = 10) {
   }
 }
 
-export function ModesOptimizerView() {
+export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } = {}) {
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
   const [walletLogs, setWalletLogs] = useState<WalletHistoryLogRecord[]>([]);
 
@@ -312,29 +312,50 @@ export function ModesOptimizerView() {
   return (
     <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
       {/* Minimal Single-Row Header */}
-      <div className="flex items-center justify-between gap-3 min-w-0">
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-            Wallets &amp; Vouchers
-          </h1>
-          <p className="hidden lg:block text-xs text-zinc-400 mt-0.5">
+      {embedded ? (
+        <div className="flex items-center justify-between gap-3 min-w-0">
+          <div className="text-xs text-zinc-400 truncate">
             Track unused balances across shopping, grocery, and bill wallets offline.
-          </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
+            <button
+              type="button"
+              onClick={() => setShowAddWallet(true)}
+              aria-label="Add wallet or voucher"
+              title="Add Wallet"
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-3 py-2 transition active:scale-95 shadow-lg shadow-emerald-500/20"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+              <span>Add Wallet</span>
+            </button>
+          </div>
         </div>
+      ) : (
+        <div className="flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+              Wallets &amp; Vouchers
+            </h1>
+            <p className="hidden lg:block text-xs text-zinc-400 mt-0.5">
+              Track unused balances across shopping, grocery, and bill wallets offline.
+            </p>
+          </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
-          <button
-            type="button"
-            onClick={() => setShowAddWallet(true)}
-            aria-label="Add wallet or voucher"
-            title="Add Wallet"
-            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black transition active:scale-95 shadow-lg shadow-emerald-500/20"
-          >
-            <Plus className="h-4 w-4 stroke-[2.5]" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
+            <button
+              type="button"
+              onClick={() => setShowAddWallet(true)}
+              aria-label="Add wallet or voucher"
+              title="Add Wallet"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black transition active:scale-95 shadow-lg shadow-emerald-500/20"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <SectionGuide
         open={guide.open}
@@ -356,26 +377,28 @@ export function ModesOptimizerView() {
         ]}
       />
 
-      {/* Calm Primary Hero Card: Total Unused Balance */}
-      <div className="obsidian-card rounded-2xl p-5 flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <Wallet className="h-3.5 w-3.5 text-emerald-400" />
-            Total Unused Balance
-          </span>
-          <div className="mt-1.5 text-3xl sm:text-4xl font-bold font-mono tabular-nums text-white">
-            {formatINR(vaultStats.totalUnused)}
+      {/* Calm Primary Hero Card: Total Unused Balance (hidden when embedded in Wallet header) */}
+      {!embedded && (
+        <div className="obsidian-card rounded-2xl p-5 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <Wallet className="h-3.5 w-3.5 text-emerald-400" />
+              Total Unused Balance
+            </span>
+            <div className="mt-1.5 text-3xl sm:text-4xl font-bold font-mono tabular-nums text-white">
+              {formatINR(vaultStats.totalUnused)}
+            </div>
+            <p className="text-xs text-zinc-400 mt-1 tabular-nums">
+              {vaultStats.activeCount} active {vaultStats.activeCount === 1 ? "platform" : "platforms"}
+              {vaultStats.totalPool > 0 && ` · ${formatINR(vaultStats.totalPool)} total loaded`}
+            </p>
           </div>
-          <p className="text-xs text-zinc-400 mt-1 tabular-nums">
-            {vaultStats.activeCount} active {vaultStats.activeCount === 1 ? "platform" : "platforms"}
-            {vaultStats.totalPool > 0 && ` · ${formatINR(vaultStats.totalPool)} total loaded`}
-          </p>
-        </div>
 
-        <div className="hidden sm:flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 border border-emerald-500/30">
-          <Gift className="h-6 w-6 text-emerald-400" />
+          <div className="hidden sm:flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 border border-emerald-500/30">
+            <Gift className="h-6 w-6 text-emerald-400" />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Platform Wallet Vault Grid */}
       {vouchers.length === 0 ? (

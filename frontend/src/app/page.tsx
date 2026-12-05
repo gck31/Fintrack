@@ -1,5 +1,5 @@
-import { DashboardView } from "@/components/DashboardView";
+import { HomeCommandCenter } from "@/components/HomeCommandCenter";
 
 export default function HomePage() {
-  return <DashboardView />;
+  return <HomeCommandCenter />;
 }

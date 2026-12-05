@@ -1,5 +1,5 @@
-const CACHE_NAME = "fintrack-pwa-v28";
-const APP_ROUTES = ["/", "/cards", "/modes", "/tools", "/sync"];
+const CACHE_NAME = "fintrack-pwa-v30";
+const APP_ROUTES = ["/", "/cards", "/expenses", "/tools", "/sync"];
 const CORE_ASSETS = [...APP_ROUTES, "/manifest.json", "/icon-192.png", "/icon-512.png"];
 
 function extractNextStaticUrls(htmlText) {

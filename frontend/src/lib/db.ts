@@ -277,6 +277,7 @@ export interface StrategyHoldingCmpRecord {
   market: StrategyMarket | string;
   currency: StrategyCurrency | string;
   cmp: number;
+  sector?: string;
   price_source: StrategyPriceSource | string;
   price_updated_at: string;
   updated_at: string;
@@ -350,6 +351,9 @@ class FinTrackDB extends Dexie {
       strategy_holdings_cmp:
         "id, strategy_id, [strategy_id+ticker], ticker, market, updated_at, is_deleted, _dirty",
     };
+    const storesV9 = {
+      ...storesV8,
+    };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
       monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
@@ -374,6 +378,7 @@ class FinTrackDB extends Dexie {
     this.version(6).stores(storesV6);
     this.version(7).stores(storesV7);
     this.version(8).stores(storesV8);
+    this.version(9).stores(storesV9);
   }
 }
 
@@ -1110,6 +1115,7 @@ export async function saveStrategyHoldingCmpLocal(
     ...item,
     ticker: item.ticker.trim().toUpperCase(),
     cmp: Math.max(0, Math.round(item.cmp * 10000) / 10000),
+    sector: (item.sector ?? "").trim(),
     price_updated_at: item.price_updated_at || ts,
     updated_at: ts,
     _dirty: 1,
@@ -1128,6 +1134,7 @@ export async function saveStrategyHoldingsCmpBulkLocal(
       ...item,
       ticker: item.ticker.trim().toUpperCase(),
       cmp: Math.max(0, Math.round(item.cmp * 10000) / 10000),
+      sector: (item.sector ?? "").trim(),
       price_updated_at: item.price_updated_at || ts,
       updated_at: ts,
       _dirty: 1,

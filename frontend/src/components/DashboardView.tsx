@@ -63,6 +63,7 @@ import {
 } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
 import { CategoryChart, type CategorySlice } from "./CategoryChart";
+import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 import {
   RotaryCategoryDialer,
@@ -966,13 +967,14 @@ export function DashboardView() {
       <div className="flex items-center justify-between gap-3 min-w-0">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-            Monthly Command
+            Monthly Expense Tool
           </h1>
           <p className="hidden lg:block text-xs text-zinc-400 mt-0.5">
             Track recurring bills, investments, and monthly settlements offline.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <FavoriteStarButton id="monthly-expenses" label="Monthly Expense Tool" />
           <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
           <button
             type="button"
@@ -989,7 +991,7 @@ export function DashboardView() {
       <SectionGuide
         open={guide.open}
         onDismiss={guide.dismiss}
-        heading="Dashboard Quick Guide"
+        heading="Monthly Expense Tool Quick Guide"
         items={[
           {
             title: "Rotary Dialer & Quick Pay",

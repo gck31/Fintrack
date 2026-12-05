@@ -315,6 +315,7 @@ CREATE TABLE IF NOT EXISTS strategy_holdings_cmp (
     market TEXT NOT NULL DEFAULT 'IN',
     currency TEXT NOT NULL DEFAULT 'INR',
     cmp REAL NOT NULL DEFAULT 0,
+    sector TEXT NOT NULL DEFAULT '',
     price_source TEXT NOT NULL DEFAULT 'manual',
     price_updated_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -329,6 +330,7 @@ CREATE TABLE IF NOT EXISTS strategy_quote_cache (
     market TEXT NOT NULL,
     currency TEXT NOT NULL,
     price REAL NOT NULL,
+    sector TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL,
     fetched_at TEXT NOT NULL,
     fetched_ts REAL NOT NULL
@@ -357,8 +359,22 @@ MONTHLY_RECORD_EXTRA_COLS = [
     ("is_archived", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
+STRATEGY_HOLDINGS_CMP_EXTRA_COLS = [
+    ("sector", "TEXT NOT NULL DEFAULT ''"),
+]
 
-ALLOWED_MIGRATION_TABLES = {"credit_cards", "expenses", "monthly_records"}
+STRATEGY_QUOTE_CACHE_EXTRA_COLS = [
+    ("sector", "TEXT NOT NULL DEFAULT ''"),
+]
+
+
+ALLOWED_MIGRATION_TABLES = {
+    "credit_cards",
+    "expenses",
+    "monthly_records",
+    "strategy_holdings_cmp",
+    "strategy_quote_cache",
+}
 
 
 def _ensure_columns(conn: sqlite3.Connection, table_name: str, extra_cols: list) -> None:
@@ -378,6 +394,8 @@ def init_db() -> None:
         _ensure_columns(conn, "credit_cards", CREDIT_CARD_EXTRA_COLS)
         _ensure_columns(conn, "expenses", EXPENSE_EXTRA_COLS)
         _ensure_columns(conn, "monthly_records", MONTHLY_RECORD_EXTRA_COLS)
+        _ensure_columns(conn, "strategy_holdings_cmp", STRATEGY_HOLDINGS_CMP_EXTRA_COLS)
+        _ensure_columns(conn, "strategy_quote_cache", STRATEGY_QUOTE_CACHE_EXTRA_COLS)
         # Backfill NULL monthly_records.amount from parent expenses.amount
         conn.execute(
             """

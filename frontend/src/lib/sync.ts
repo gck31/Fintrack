@@ -313,3 +313,149 @@ export async function ensureLocalBootstrapped(): Promise<{ source: "indexeddb" |
   }
   return { source: "indexeddb", synced: false };
 }
+
+const SYNCED_TABLE_DEFS = [
+  { key: "expenses", table: () => db.expenses },
+  { key: "monthly_records", table: () => db.monthly_records },
+  { key: "credit_cards", table: () => db.credit_cards },
+  { key: "payment_modes", table: () => db.payment_modes },
+  { key: "notes_and_vouchers", table: () => db.notes_and_vouchers },
+  { key: "months_meta", table: () => db.months_meta },
+  { key: "card_payment_logs", table: () => db.card_payment_logs },
+  { key: "tag_colors", table: () => db.tag_colors },
+  { key: "loan_profiles", table: () => db.loan_profiles },
+  { key: "goal_profiles", table: () => db.goal_profiles },
+  { key: "goals", table: () => db.goals },
+  { key: "wallet_history_logs", table: () => db.wallet_history_logs },
+  { key: "daily_ledgers", table: () => db.daily_ledgers },
+  { key: "daily_ledger_pins", table: () => db.daily_ledger_pins },
+  { key: "daily_ledger_entries", table: () => db.daily_ledger_entries },
+  { key: "investment_strategies", table: () => db.investment_strategies },
+  { key: "strategy_trades", table: () => db.strategy_trades },
+  { key: "strategy_holdings_cmp", table: () => db.strategy_holdings_cmp },
+] as const;
+
+export async function pullLaptopToPhone(): Promise<SyncResult> {
+  try {
+    const res = await fetch(resolveApiUrl("/api/bootstrap"), {
+      method: "GET",
+      headers: getSyncHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(`Bootstrap pull failed (${res.status})`);
+    }
+    const data = await res.json();
+    let pulledTotal = 0;
+
+    await db.transaction(
+      "rw",
+      [...SYNCED_TABLE_DEFS.map((d) => d.table()), db.sync_meta],
+      async () => {
+        for (const def of SYNCED_TABLE_DEFS) {
+          const tbl = def.table() as unknown as {
+            clear: () => Promise<void>;
+            bulkPut: (items: Array<Record<string, unknown>>) => Promise<unknown>;
+          };
+          const incoming = Array.isArray(data[def.key]) ? data[def.key] : [];
+          await tbl.clear();
+          if (incoming.length > 0) {
+            await tbl.bulkPut(
+              incoming.map((row: Record<string, unknown>) => ({ ...row, _dirty: 0 }))
+            );
+            pulledTotal += incoming.length;
+          }
+        }
+        if (typeof data.server_time === "string") {
+          await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
+        }
+      }
+    );
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fintrack:synced", { detail: data }));
+    }
+
+    return {
+      ok: true,
+      server_time: data.server_time,
+      stats: {
+        pushed_total: 0,
+        inserted: 0,
+        updated_from_client: 0,
+        kept_server: pulledTotal,
+        pulled_total: pulledTotal,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+  }
+}
+
+export async function pushPhoneToLaptop(): Promise<SyncResult> {
+  try {
+    const clientId = await getSyncClientId();
+    const localByTable: Record<string, Array<{ id: string; _dirty?: number }>> = {};
+
+    await Promise.all(
+      SYNCED_TABLE_DEFS.map(async (def) => {
+        const tbl = def.table() as unknown as {
+          where: (idx: string) => {
+            equals: (val: number) => {
+              toArray: () => Promise<Array<{ id: string; _dirty?: number }>>;
+            };
+          };
+        };
+        localByTable[def.key] = await tbl.where("is_deleted").equals(0).toArray();
+      })
+    );
+
+    const payloadBody: Record<string, unknown> = {
+      client_id: clientId,
+      last_synced_at: null,
+      full_sync: true,
+      override_server: true,
+    };
+    for (const def of SYNCED_TABLE_DEFS) {
+      payloadBody[def.key] = stripDirty(localByTable[def.key] || []);
+    }
+
+    const res = await fetch(resolveApiUrl("/api/sync"), {
+      method: "POST",
+      headers: getSyncHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payloadBody),
+    });
+    if (!res.ok) {
+      throw new Error(`Override push failed (${res.status})`);
+    }
+    const data = await res.json();
+
+    await db.transaction(
+      "rw",
+      [...SYNCED_TABLE_DEFS.map((d) => d.table()), db.sync_meta],
+      async () => {
+        for (const def of SYNCED_TABLE_DEFS) {
+          const tbl = def.table() as unknown as {
+            toArray: () => Promise<Array<{ id: string; _dirty?: number }>>;
+            bulkPut: (items: Array<{ id: string; _dirty?: number }>) => Promise<unknown>;
+          };
+          const allRows = await tbl.toArray();
+          const dirtyRows = allRows.filter((r) => r._dirty === 1);
+          if (dirtyRows.length > 0) {
+            await tbl.bulkPut(dirtyRows.map((r) => ({ ...r, _dirty: 0 })));
+          }
+        }
+        if (typeof data.server_time === "string") {
+          await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
+        }
+      }
+    );
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fintrack:synced", { detail: data }));
+    }
+
+    return { ok: true, server_time: data.server_time, stats: data.stats };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+  }
+}

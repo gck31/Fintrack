@@ -249,10 +249,16 @@ class StrategyHoldingCmpItem(BaseModel):
     market: str = "IN"
     currency: str = "INR"
     cmp: float = 0.0
+    sector: str = ""
     price_source: str = "manual"
     price_updated_at: str
     updated_at: str
     is_deleted: int = 0
+
+    @field_validator("sector", mode="before")
+    @classmethod
+    def _none_sector_to_empty(cls, v):
+        return "" if v is None else str(v)
 
 
 class StrategyQuoteRequestItem(BaseModel):
@@ -270,6 +276,7 @@ class SyncPayload(BaseModel):
     client_id: str = "browser"
     last_synced_at: Optional[str] = None
     full_sync: bool = False
+    override_server: bool = False
     expenses: List[ExpenseItem] = Field(default_factory=list)
     monthly_records: List[MonthlyRecordItem] = Field(default_factory=list)
     credit_cards: List[CreditCardItem] = Field(default_factory=list)

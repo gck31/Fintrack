@@ -470,7 +470,11 @@ interface DayCategoryGroup {
   total: number;
 }
 
-export function DailyLedgerTool() {
+export function DailyLedgerTool({
+  autoOpenToday = false,
+}: {
+  autoOpenToday?: boolean;
+} = {}) {
   const today = useMemo(() => new Date(), []);
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth() + 1); // 1..12
@@ -484,6 +488,15 @@ export function DailyLedgerTool() {
   const [monthSwipeDir, setMonthSwipeDir] = useState<1 | -1>(1);
   const [isMobileScreen, setIsMobileScreen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const handledTodayIntentRef = useRef(false);
+
+  useEffect(() => {
+    if (!autoOpenToday || handledTodayIntentRef.current) return;
+    handledTodayIntentRef.current = true;
+    setViewYear(today.getFullYear());
+    setViewMonth(today.getMonth() + 1);
+    setSelectedDay(today.getDate());
+  }, [autoOpenToday, today]);
 
   // Custom Month/Year selector popover state
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);

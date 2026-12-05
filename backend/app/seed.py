@@ -412,17 +412,20 @@ def seed_database(force: bool = False) -> dict:
                     (gid, pid, order_idx, title, target, current, yrs, active_inv, sip, SEED_BASELINE_TS),
                 )
 
-        # 7. Starter Investment Strategies (7 strategies across 7 Bar & InvestingPro)
+        # 7. Starter Investment Strategies (10 strategies across InvestingPro, 7 Bar & Manual)
         strat_count = conn.execute("SELECT COUNT(*) FROM investment_strategies").fetchone()[0]
         if strat_count == 0:
             starter_strategies = [
-                ("strat-7bar-smallcase", "7 Bar Smallcase", "7 Bar", "Zerodha Kite", "IN", "INR", "Smallcase", None, None, None, "active", 0),
-                ("strat-7bar-short-in", "7 Bar Short-Term IN", "7 Bar", "Zerodha Kite", "IN", "INR", "Short Term", None, None, None, "active", 1),
-                ("strat-7bar-long-in", "7 Bar Long-Term IN", "7 Bar", "Zerodha Kite", "IN", "INR", "Long Term", None, None, None, "active", 2),
-                ("strat-7bar-short-us", "7 Bar Short-Term US", "7 Bar", "INDmoney", "US", "USD", "Short Term", None, None, None, "active", 3),
-                ("strat-invpro-bharat-outperformers", "Bharat Market Outperformers", "InvestingPro", "Zerodha Kite", "IN", "INR", "Model Portfolio", 100000.0, 5000.0, "2027-12-05", "active", 4),
-                ("strat-invpro-bharat-smallcap", "Bharat Small Cap Gems", "InvestingPro", "Zerodha Kite", "IN", "INR", "Model Portfolio", 100000.0, 5000.0, "2027-12-05", "active", 5),
-                ("strat-invpro-energy-giants", "Energy Giants", "InvestingPro", "INDmoney", "US", "USD", "Model Portfolio", None, None, "2027-12-05", "active", 6),
+                ("strat-invpro-bharat-smallcap", "Bharat Small Cap Gems", "InvestingPro", "Zerodha Kite", "IN", "INR", "Model Portfolio", 100000.0, 5000.0, "2027-12-05", "active", 0),
+                ("strat-invpro-bharat-outperformers", "Bharat Market Outperformers", "InvestingPro", "Zerodha Kite", "IN", "INR", "Model Portfolio", 100000.0, 5000.0, "2027-12-05", "active", 1),
+                ("strat-invpro-energy-elite", "Energy Elite", "InvestingPro", "INDmoney", "US", "USD", "Model Portfolio", None, None, "2027-12-05", "active", 2),
+                ("strat-7bar-long-in", "7 Bar India - Long Term", "7 Bar", "Zerodha Kite", "IN", "INR", "Long Term", None, None, None, "active", 3),
+                ("strat-7bar-short-in", "7 Bar India - Short Term", "7 Bar", "Zerodha Kite", "IN", "INR", "Short Term", None, None, None, "active", 4),
+                ("strat-7bar-long-us", "7 Bar US - Long Term", "7 Bar", "INDmoney", "US", "USD", "Long Term", None, None, None, "active", 5),
+                ("strat-7bar-short-us", "7 Bar US - Short Term", "7 Bar", "INDmoney", "US", "USD", "Short Term", None, None, None, "active", 6),
+                ("strat-7bar-metals-smallcase", "Metals Smallcase (Goldcase & Silvercase)", "7 Bar", "Zerodha Kite", "IN", "INR", "Smallcase", None, None, None, "active", 7),
+                ("strat-manual-in", "Manual Hold - India", "Manual", "Zerodha Kite", "IN", "INR", "Long Term", None, None, None, "active", 8),
+                ("strat-manual-us", "Manual Hold - US", "Manual", "INDmoney", "US", "USD", "Long Term", None, None, None, "active", 9),
             ]
             for s_row in starter_strategies:
                 conn.execute(

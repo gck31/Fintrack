@@ -4,6 +4,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   Check,
   ChevronDown,
   Copy,
@@ -12,17 +15,27 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileJson,
   KeyRound,
   Laptop,
   ListChecks,
   QrCode,
   RefreshCw,
   Server,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Upload,
   Wifi,
 } from "lucide-react";
 import { db } from "@/lib/db";
+import {
+  applyBackupSnapshotToDexie,
+  buildJsonBackupSnapshot,
+  preCheckBackupJson,
+  type BackupPreCheckResult,
+} from "@/lib/backup";
 import {
   getEffectiveMobileServerUrl,
   getStoredMobileServerUrl,
@@ -37,6 +50,8 @@ import {
   getLastSyncedAt,
   getPendingDirtyCount,
   getSyncClientId,
+  pullLaptopToPhone,
+  pushPhoneToLaptop,
   syncWithServer,
   type SyncResult,
 } from "@/lib/sync";
@@ -44,6 +59,7 @@ import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
 type SyncMode = "sync" | "app" | "backups";
+type SyncDirectionMode = "bidirectional" | "pull_laptop" | "push_phone";
 
 const MODE_TABS: Array<{
   id: SyncMode;
@@ -263,9 +279,23 @@ export function SyncExportView() {
   const [syncKeySavedToast, setSyncKeySavedToast] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncDirection, setSyncDirection] = useState<SyncDirectionMode>("bidirectional");
+  const [confirmForceSync, setConfirmForceSync] = useState<"pull_laptop" | "push_phone" | null>(
+    null
+  );
   const [lastResult, setLastResult] = useState<SyncResult | null>(null);
   const [appVersion, setAppVersion] = useState<AppVersionInfo | null>(null);
   const [apkDownloadingToast, setApkDownloadingToast] = useState(false);
+
+  // JSON Backup Export & Pre-Checked Import state
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const [exportingJson, setExportingJson] = useState(false);
+  const [backupPreCheck, setBackupPreCheck] = useState<BackupPreCheckResult | null>(null);
+  const [importingBackup, setImportingBackup] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{
+    text: string;
+    tone: "emerald" | "rose";
+  } | null>(null);
 
   const guide = useSectionGuide("sync");
   const swipeStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
@@ -375,6 +405,14 @@ export function SyncExportView() {
 
   useEffect(() => {
     const closeTopDrawer = (): boolean => {
+      if (confirmForceSync) {
+        setConfirmForceSync(null);
+        return true;
+      }
+      if (backupPreCheck) {
+        setBackupPreCheck(null);
+        return true;
+      }
       if (showQrPanel) {
         setShowQrPanel(false);
         return true;
@@ -406,7 +444,7 @@ export function SyncExportView() {
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [showQrPanel, showSyncKeyPanel, showAdvancedSync, stepsOpenByMode, activeMode]);
+  }, [confirmForceSync, backupPreCheck, showQrPanel, showSyncKeyPanel, showAdvancedSync, stepsOpenByMode, activeMode]);
 
   const switchMode = (nextMode: SyncMode) => {
     if (nextMode === activeMode) return;
@@ -557,11 +595,92 @@ export function SyncExportView() {
   };
 
   const handleManualSync = async (full = false) => {
+    setConfirmForceSync(null);
     setSyncing(true);
     const [res] = await Promise.all([syncWithServer(full), fetchAppVersion()]);
     setSyncing(false);
     setLastResult(res);
     await loadMeta();
+  };
+
+  const handleConfirmedForceSync = async (mode: "pull_laptop" | "push_phone") => {
+    setConfirmForceSync(null);
+    setSyncing(true);
+    const res = mode === "pull_laptop" ? await pullLaptopToPhone() : await pushPhoneToLaptop();
+    await fetchAppVersion();
+    setSyncing(false);
+    setLastResult(res);
+    await loadMeta();
+  };
+
+  const handleExportJsonSnapshot = async () => {
+    if (exportingJson) return;
+    setExportingJson(true);
+    setBackupNotice(null);
+    try {
+      const snapshot = await buildJsonBackupSnapshot();
+      const jsonText = JSON.stringify(snapshot, null, 2);
+      const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fintrack_snapshot_v${snapshot.schema_version}_${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const totalRows = Object.values(snapshot.counts).reduce((acc, n) => acc + n, 0);
+      setBackupNotice({
+        text: `Exported JSON snapshot (schema v${snapshot.schema_version}, ${totalRows} records).`,
+        tone: "emerald",
+      });
+    } catch (err) {
+      setBackupNotice({
+        text: err instanceof Error ? err.message : "Failed to export JSON snapshot.",
+        tone: "rose",
+      });
+    } finally {
+      setExportingJson(false);
+    }
+  };
+
+  const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBackupNotice(null);
+    try {
+      const text = await file.text();
+      const result = preCheckBackupJson(text, file.name);
+      setBackupPreCheck(result);
+    } catch {
+      setBackupNotice({
+        text: "Unable to read selected backup file.",
+        tone: "rose",
+      });
+    }
+  };
+
+  const handleApplyBackupImport = async () => {
+    if (!backupPreCheck || backupPreCheck.status === "incompatible" || importingBackup) return;
+    setImportingBackup(true);
+    try {
+      const res = await applyBackupSnapshotToDexie(backupPreCheck);
+      setBackupPreCheck(null);
+      await loadMeta();
+      setBackupNotice({
+        text: `Restored ${res.importedRecords} records across ${res.importedTables} tables (marked pending sync).`,
+        tone: "emerald",
+      });
+    } catch (err) {
+      setBackupNotice({
+        text: err instanceof Error ? err.message : "Import failed.",
+        tone: "rose",
+      });
+    } finally {
+      setImportingBackup(false);
+    }
   };
 
   const downloadCsv = (dataset: "all" | "expenses" | "cards" | "modes" | "notes") => {
@@ -802,16 +921,122 @@ export function SyncExportView() {
                   </div>
                 </div>
 
+                {/* Sync Mode Selector */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Sync Mode
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      {syncDirection === "bidirectional"
+                        ? "Newest timestamp wins per record"
+                        : syncDirection === "pull_laptop"
+                        ? "Overrides local phone IndexedDB"
+                        : "Overrides laptop SQLite & deletes absent rows"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-1.5">
+                    {(
+                      [
+                        {
+                          id: "bidirectional" as const,
+                          label: "Bidirectional (Default)",
+                          icon: RefreshCw,
+                        },
+                        {
+                          id: "pull_laptop" as const,
+                          label: "Pull Laptop → Phone",
+                          icon: ArrowDownToLine,
+                        },
+                        {
+                          id: "push_phone" as const,
+                          label: "Push Phone → Laptop",
+                          icon: ArrowUpFromLine,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = syncDirection === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(10);
+                            setSyncDirection(opt.id);
+                            setConfirmForceSync(null);
+                          }}
+                          className={`cursor-pointer min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                            active
+                              ? opt.id === "bidirectional"
+                                ? "bg-emerald-500 text-black font-bold"
+                                : "bg-amber-500 text-black font-bold"
+                              : "text-zinc-300 hover:text-white hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {syncDirection !== "bidirectional" && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      {syncDirection === "pull_laptop" ? (
+                        <span>
+                          <strong>One-Way Pull (Override Local):</strong> Replaces all local phone
+                          records with laptop SQLite.{" "}
+                          <span className="font-mono tabular-nums font-bold">{meta.pending}</span>{" "}
+                          pending local edit{meta.pending === 1 ? "" : "s"} will be discarded.
+                        </span>
+                      ) : (
+                        <span>
+                          <strong>One-Way Push (Override Server):</strong> Pushes all active local
+                          phone records to laptop SQLite and soft-deletes server rows absent on this
+                          device.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => handleManualSync(false)}
-                    disabled={syncing}
-                    className="cursor-pointer w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-6 py-2.5 transition disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-                    {syncing ? "Syncing..." : "Sync Now"}
-                  </motion.button>
+                  {syncDirection === "bidirectional" ? (
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      onClick={() => handleManualSync(false)}
+                      disabled={syncing}
+                      className="cursor-pointer w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-6 py-2.5 transition disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+                      {syncing ? "Syncing..." : "Sync Now"}
+                    </motion.button>
+                  ) : (
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setConfirmForceSync(syncDirection);
+                      }}
+                      disabled={syncing}
+                      className="cursor-pointer w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs px-6 py-2.5 transition disabled:opacity-50"
+                    >
+                      {syncDirection === "pull_laptop" ? (
+                        <ArrowDownToLine className="h-4 w-4" />
+                      ) : (
+                        <ArrowUpFromLine className="h-4 w-4" />
+                      )}
+                      {syncing
+                        ? "Working..."
+                        : syncDirection === "pull_laptop"
+                        ? "Pull Laptop → Phone"
+                        : "Push Phone → Laptop"}
+                    </motion.button>
+                  )}
 
                   {/* Tucked Secondary Toggles */}
                   <div className="flex flex-wrap items-center gap-2">
@@ -861,6 +1086,45 @@ export function SyncExportView() {
                     </button>
                   </div>
                 </div>
+
+                {confirmForceSync && (
+                  <div className="rounded-2xl bg-[#0D0D0F] border border-amber-500/40 p-4 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs">
+                        <div className="font-bold text-white">
+                          {confirmForceSync === "pull_laptop"
+                            ? "Confirm Pull Laptop → Phone (Override Local)?"
+                            : "Confirm Push Phone → Laptop (Override Server)?"}
+                        </div>
+                        <p className="text-zinc-400 leading-relaxed">
+                          {confirmForceSync === "pull_laptop"
+                            ? "This will clear local IndexedDB tables and replace them with the current laptop SQLite snapshot."
+                            : "This will overwrite laptop SQLite records with this device's active records and soft-delete server entries missing locally."}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmForceSync(null)}
+                        className="cursor-pointer min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-4 py-2 text-xs font-semibold text-zinc-200"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncing}
+                        onClick={() => void handleConfirmedForceSync(confirmForceSync)}
+                        className="cursor-pointer min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-bold text-black disabled:opacity-50"
+                      >
+                        {confirmForceSync === "pull_laptop"
+                          ? "Yes, Override Local"
+                          : "Yes, Override Server"}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {lastResult && (
                   <div
@@ -1213,10 +1477,10 @@ export function SyncExportView() {
               <div>
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
                   <Download className="h-4 w-4 text-amber-400" />
-                  <span>One-Click CSV Backups</span>
+                  <span>Backups &amp; Schema-Validated Restore</span>
                 </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Export live SQLite snapshots directly to CSV for Excel or cold backup
+                  Export live SQLite CSVs or portable local JSON snapshots with compatibility pre-check
                 </p>
               </div>
 
@@ -1228,6 +1492,158 @@ export function SyncExportView() {
                   setStepsOpenByMode((prev) => ({ ...prev, backups: !prev.backups }))
                 }
               />
+
+              {/* JSON Snapshot Export + Import Pre-Check */}
+              <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <FileJson className="h-4 w-4 text-emerald-400" />
+                      <span>Portable JSON Snapshot (Schema v9)</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Includes all 18 Dexie tables, schema version, and row counts.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={exportingJson}
+                    onClick={() => void handleExportJsonSnapshot()}
+                    className="cursor-pointer min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 px-4 py-2.5 text-xs font-bold text-emerald-300 transition disabled:opacity-50"
+                  >
+                    <FileJson className="h-4 w-4" />
+                    <span>{exportingJson ? "Exporting..." : "Export JSON Snapshot"}</span>
+                  </button>
+
+                  <input
+                    ref={backupInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={(e) => void handleSelectBackupFile(e)}
+                    className="hidden"
+                    aria-label="Import backup JSON file"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => backupInputRef.current?.click()}
+                    className="cursor-pointer min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-4 py-2.5 text-xs font-bold text-zinc-100 transition"
+                  >
+                    <Upload className="h-4 w-4 text-amber-400" />
+                    <span>Import Backup (.json)</span>
+                  </button>
+                </div>
+
+                {backupNotice && (
+                  <div
+                    className={`rounded-xl px-3 py-2 text-xs border ${
+                      backupNotice.tone === "emerald"
+                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                        : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                    }`}
+                  >
+                    {backupNotice.text}
+                  </div>
+                )}
+
+                {backupPreCheck && (
+                  <div className="rounded-2xl bg-[#16161A] border border-white/10 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">
+                          {backupPreCheck.fileName}
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                          Schema:{" "}
+                          {backupPreCheck.schemaVersion !== null
+                            ? `v${backupPreCheck.schemaVersion}`
+                            : "Unknown"}{" "}
+                          · App: {backupPreCheck.appVersion ?? "Unknown"} ·{" "}
+                          {backupPreCheck.totalRecords} records
+                        </div>
+                      </div>
+
+                      {backupPreCheck.status === "compatible" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          Compatible
+                        </span>
+                      ) : backupPreCheck.status === "warning" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Version/Schema Warning
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/35 px-2.5 py-1 text-[11px] font-bold text-rose-300">
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          Incompatible
+                        </span>
+                      )}
+                    </div>
+
+                    {backupPreCheck.errors.length > 0 && (
+                      <ul className="space-y-1 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-xl p-2.5 list-disc list-inside">
+                        {backupPreCheck.errors.map((err, i) => (
+                          <li key={i}>{err}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {backupPreCheck.warnings.length > 0 && (
+                      <ul className="space-y-1 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5 list-disc list-inside">
+                        {backupPreCheck.warnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {Object.keys(backupPreCheck.tableCounts).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-mono tabular-nums text-zinc-300">
+                        {Object.entries(backupPreCheck.tableCounts)
+                          .filter(([, count]) => count > 0)
+                          .map(([tbl, count]) => (
+                            <span
+                              key={tbl}
+                              className="rounded-lg bg-[#0D0D0F] border border-white/[0.08] px-2 py-1"
+                            >
+                              {tbl}: {count}
+                            </span>
+                          ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setBackupPreCheck(null)}
+                        className="cursor-pointer min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-4 py-2 text-xs font-semibold text-zinc-200"
+                      >
+                        {backupPreCheck.status === "incompatible" ? "Dismiss" : "Cancel"}
+                      </button>
+                      {backupPreCheck.status !== "incompatible" && (
+                        <button
+                          type="button"
+                          disabled={importingBackup}
+                          onClick={() => void handleApplyBackupImport()}
+                          className={`cursor-pointer min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold text-black disabled:opacity-50 ${
+                            backupPreCheck.status === "warning"
+                              ? "bg-amber-500 hover:bg-amber-400"
+                              : "bg-emerald-500 hover:bg-emerald-400"
+                          }`}
+                        >
+                          {importingBackup
+                            ? "Importing..."
+                            : backupPreCheck.status === "warning"
+                            ? "Proceed & Import"
+                            : "Import Backup"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button

@@ -51,6 +51,10 @@ import {
   formatRelativeAge,
   formatStrategyCompact,
   formatStrategyMoney,
+  inferHoldingSector,
+  sortHoldings,
+  type HoldingSortKey,
+  type SortDirection,
   type StrategyHoldingSummary,
 } from "@/lib/strategyLedger";
 import { syncWithServer } from "@/lib/sync";
@@ -58,6 +62,17 @@ import { HelpTip } from "../HelpUI";
 
 type ViewMode = "overview" | "holdings" | "history" | "simulator";
 type HoldingsTab = "strategy" | "overlap";
+type DividendInputMode = "per_unit" | "total_payout";
+
+const SECTOR_PALETTE = [
+  "#10B981",
+  "#38BDF8",
+  "#F59E0B",
+  "#A78BFA",
+  "#FB7185",
+  "#2DD4BF",
+  "#94A3B8",
+] as const;
 
 const SESSION_STATE_KEY = "fintrack_strategy_ledger_state_v1";
 const USD_INR_STORAGE_KEY = "fintrack_strategy_usdinr_v1";
@@ -156,7 +171,13 @@ function slugifyId(raw: string): string {
   );
 }
 
-export function StrategyLedgerTool() {
+export function StrategyLedgerTool({
+  autoOpenAction = false,
+  focusTicker = null,
+}: {
+  autoOpenAction?: boolean;
+  focusTicker?: string | null;
+} = {}) {
   const [strategies, setStrategies] = useState<InvestmentStrategyRecord[]>([]);
   const [trades, setTrades] = useState<StrategyTradeRecord[]>([]);
   const [cmpRecords, setCmpRecords] = useState<StrategyHoldingCmpRecord[]>([]);
@@ -167,9 +188,12 @@ export function StrategyLedgerTool() {
   const [deckDir, setDeckDir] = useState<1 | -1>(1);
   const [viewMode, setViewMode] = useState<ViewMode>("overview");
   const [holdingsTab, setHoldingsTab] = useState<HoldingsTab>("strategy");
+  const [holdingSortKey, setHoldingSortKey] = useState<HoldingSortKey>("weight");
+  const [holdingSortDir, setHoldingSortDir] = useState<SortDirection>("desc");
   const [overlapOnlyMulti, setOverlapOnlyMulti] = useState(false);
 
   const [hydrated, setHydrated] = useState(false);
+  const handledIntentRef = useRef(false);
   const [usdInrRate, setUsdInrRate] = useState<number | null>(null);
   const [fetchingQuotes, setFetchingQuotes] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "emerald" | "amber" | "rose" } | null>(
@@ -180,6 +204,7 @@ export function StrategyLedgerTool() {
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
   const [editingTrade, setEditingTrade] = useState<StrategyTradeRecord | null>(null);
   const [tradeAction, setTradeAction] = useState<StrategyTradeAction>("BUY");
+  const [dividendMode, setDividendMode] = useState<DividendInputMode>("per_unit");
   const [tradeTicker, setTradeTicker] = useState("");
   const [tradeStockName, setTradeStockName] = useState("");
   const [tradeQty, setTradeQty] = useState("");
@@ -388,6 +413,32 @@ export function StrategyLedgerTool() {
     }
   }, [filteredStrategies, selectedStrategyId]);
 
+  useEffect(() => {
+    if (loading || handledIntentRef.current || strategies.length === 0) return;
+    if (!autoOpenAction && !focusTicker) return;
+    handledIntentRef.current = true;
+
+    if (focusTicker) {
+      const targetSym = focusTicker.trim().toUpperCase();
+      const matched = strategies.find((s) => {
+        const sum = computeStrategySummary(s, trades, cmpRecords);
+        return sum.holdings.some((h) => h.ticker === targetSym);
+      });
+      if (matched) {
+        setSourceFilter("All");
+        setSelectedStrategyId(matched.id);
+        setHoldingsTab("strategy");
+        setViewMode("holdings");
+      }
+    }
+
+    if (autoOpenAction) {
+      setTimeout(() => {
+        setActionSheetOpen(true);
+      }, 60);
+    }
+  }, [loading, strategies, trades, cmpRecords, autoOpenAction, focusTicker]);
+
   const summariesById = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeStrategySummary>>();
     for (const s of strategies) {
@@ -416,6 +467,75 @@ export function StrategyLedgerTool() {
     const all = computeCrossStrategyOverlap(allSummaries);
     return overlapOnlyMulti ? all.filter((i) => i.strategyCount >= 2) : all;
   }, [allSummaries, overlapOnlyMulti]);
+
+  const sortedStrategyHoldings = useMemo(() => {
+    if (!activeSummary) return [];
+    return sortHoldings(activeSummary.holdings, holdingSortKey, holdingSortDir);
+  }, [activeSummary, holdingSortKey, holdingSortDir]);
+
+  const simulatorChartsData = useMemo(() => {
+    if (!activeSummary) {
+      return {
+        sectors: [] as Array<{ label: string; value: number; pct: number; color: string }>,
+        totalValue: 0,
+        topWeights: [] as StrategyHoldingSummary[],
+        divergingPnl: [] as StrategyHoldingSummary[],
+        maxAbsPnl: 1,
+      };
+    }
+    const holdings = activeSummary.holdings;
+    const totalValue = holdings.reduce((acc, h) => acc + Math.max(0, h.marketValue), 0);
+
+    const sectorTotals = new Map<string, number>();
+    for (const h of holdings) {
+      const sec = inferHoldingSector(h);
+      sectorTotals.set(sec, (sectorTotals.get(sec) ?? 0) + Math.max(0, h.marketValue));
+    }
+    const sortedSectors = Array.from(sectorTotals.entries())
+      .map(([label, value]) => ({ label, value }))
+      .sort((a, b) => b.value - a.value);
+
+    const groupedSectors: Array<{ label: string; value: number }> =
+      sortedSectors.length <= 6
+        ? sortedSectors
+        : [
+            ...sortedSectors.slice(0, 5),
+            {
+              label: "Other",
+              value: sortedSectors.slice(5).reduce((s, item) => s + item.value, 0),
+            },
+          ];
+
+    const sectors = groupedSectors.map((item, idx) => ({
+      label: item.label,
+      value: Math.round(item.value * 100) / 100,
+      pct: totalValue > 0 ? Math.round((item.value / totalValue) * 1000) / 10 : 0,
+      color: SECTOR_PALETTE[idx % SECTOR_PALETTE.length],
+    }));
+
+    const topWeights = holdings
+      .slice()
+      .sort((a, b) => b.portfolioSharePct - a.portfolioSharePct || b.marketValue - a.marketValue)
+      .slice(0, 8);
+
+    const byPnlDesc = holdings.slice().sort((a, b) => b.unrealizedPnl - a.unrealizedPnl);
+    const divergingPnl =
+      byPnlDesc.length <= 10
+        ? byPnlDesc
+        : [...byPnlDesc.slice(0, 5), ...byPnlDesc.slice(-5)];
+    const maxAbsPnl = Math.max(
+      1,
+      ...divergingPnl.map((h) => Math.abs(h.unrealizedPnl))
+    );
+
+    return {
+      sectors,
+      totalValue,
+      topWeights,
+      divergingPnl,
+      maxAbsPnl,
+    };
+  }, [activeSummary]);
 
   const effectiveUsdInr = useMemo(() => {
     if (usdInrRate && usdInrRate > 0) return usdInrRate;
@@ -534,10 +654,20 @@ export function StrategyLedgerTool() {
       let failedCount = 0;
       const ts = nowUtcIso();
 
+      const existingByTicker = new Map<string, StrategyHoldingCmpRecord>();
+      for (const rec of cmpRecords) {
+        if (rec.strategy_id === activeStrategy.id && rec.is_deleted === 0) {
+          existingByTicker.set(rec.ticker.trim().toUpperCase(), rec);
+        }
+      }
+
       for (const q of res.quotes) {
         if (q.price !== null && q.price > 0) {
           if (q.cached) cachedCount += 1;
           updatedCount += 1;
+          const existing = existingByTicker.get(q.symbol.trim().toUpperCase());
+          const nextSector =
+            q.sector && q.sector.trim() ? q.sector.trim() : existing?.sector || "";
           toSave.push({
             id: `cmp-${activeStrategy.id}-${q.symbol}`,
             strategy_id: activeStrategy.id,
@@ -545,6 +675,7 @@ export function StrategyLedgerTool() {
             market,
             currency: activeStrategy.currency,
             cmp: q.price,
+            sector: nextSector,
             price_source: q.source || "yfinance",
             price_updated_at: q.fetched_at || ts,
             updated_at: ts,
@@ -595,7 +726,9 @@ export function StrategyLedgerTool() {
     if (prefill?.tradeToEdit) {
       const tr = prefill.tradeToEdit;
       setEditingTrade(tr);
-      setTradeAction((tr.action as StrategyTradeAction) || "BUY");
+      const act = (tr.action as StrategyTradeAction) || "BUY";
+      setTradeAction(act);
+      setDividendMode(act === "DIVIDEND" && tr.quantity === 1 ? "total_payout" : "per_unit");
       setTradeTicker(tr.ticker);
       setTradeStockName(tr.stock_name || "");
       setTradeQty(String(tr.quantity));
@@ -615,8 +748,15 @@ export function StrategyLedgerTool() {
       if (nextAction === "FULL_EXIT" && existingHolding) {
         setTradeQty(formatQty(existingHolding.quantity));
       } else if (nextAction === "DIVIDEND") {
-        setTradeQty("1");
+        if (existingHolding) {
+          setDividendMode("per_unit");
+          setTradeQty(formatQty(existingHolding.quantity));
+        } else {
+          setDividendMode("per_unit");
+          setTradeQty("1");
+        }
       } else {
+        setDividendMode("per_unit");
         setTradeQty("");
       }
       setTradePrice("");
@@ -636,8 +776,12 @@ export function StrategyLedgerTool() {
     const matchedHolding = activeSummary?.holdings.find((h) => h.ticker === cleanedTicker);
     if (nextAction === "FULL_EXIT" && matchedHolding) {
       setTradeQty(formatQty(matchedHolding.quantity));
-    } else if (nextAction === "DIVIDEND" && !tradeQty.trim()) {
-      setTradeQty("1");
+    } else if (nextAction === "DIVIDEND") {
+      if (matchedHolding && dividendMode === "per_unit") {
+        setTradeQty(formatQty(matchedHolding.quantity));
+      } else if (!tradeQty.trim() || dividendMode === "total_payout") {
+        setTradeQty("1");
+      }
     }
   };
 
@@ -647,9 +791,25 @@ export function StrategyLedgerTool() {
     if (holding.stockName) setTradeStockName(holding.stockName);
     if (tradeAction === "FULL_EXIT") {
       setTradeQty(formatQty(holding.quantity));
+    } else if (tradeAction === "DIVIDEND") {
+      setTradeQty(dividendMode === "per_unit" ? formatQty(holding.quantity) : "1");
     }
-    if (!tradePrice.trim() && holding.cmp) {
+    if (tradeAction !== "DIVIDEND" && !tradePrice.trim() && holding.cmp) {
       setTradePrice(String(holding.cmp));
+    }
+  };
+
+  const handleSelectDividendMode = (mode: DividendInputMode) => {
+    triggerHaptic(10);
+    setDividendMode(mode);
+    const cleanedTicker = tradeTicker.trim().toUpperCase();
+    const matchedHolding = activeSummary?.holdings.find((h) => h.ticker === cleanedTicker);
+    if (mode === "per_unit") {
+      if (matchedHolding) {
+        setTradeQty(formatQty(matchedHolding.quantity));
+      }
+    } else {
+      setTradeQty("1");
     }
   };
 
@@ -729,6 +889,9 @@ export function StrategyLedgerTool() {
     const nextCmp = parsePositiveNum(cmpDraft);
     if (nextCmp <= 0) return;
     const ts = nowUtcIso();
+    const existingCmp = cmpRecords.find(
+      (r) => r.strategy_id === holding.strategyId && r.ticker === holding.ticker && r.is_deleted === 0
+    );
     await saveStrategyHoldingCmpLocal({
       id: `cmp-${holding.strategyId}-${holding.ticker}`,
       strategy_id: holding.strategyId,
@@ -736,6 +899,7 @@ export function StrategyLedgerTool() {
       market: holding.market,
       currency: holding.currency,
       cmp: nextCmp,
+      sector: existingCmp?.sector || holding.sector || "",
       price_source: "manual",
       price_updated_at: ts,
       updated_at: ts,
@@ -1526,7 +1690,63 @@ export function StrategyLedgerTool() {
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {activeSummary.holdings.map((h) => {
+                    {/* Compact Holdings Sort Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { key: "weight", label: "Weight" },
+                            { key: "ticker", label: "A–Z" },
+                            {
+                              key: "pnl_abs",
+                              label: activeStrategy.currency === "USD" ? "P&L $" : "P&L ₹",
+                            },
+                            { key: "pnl_pct", label: "P&L %" },
+                          ] as Array<{ key: HoldingSortKey; label: string }>
+                        ).map((opt) => {
+                          const active = holdingSortKey === opt.key;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                triggerHaptic(10);
+                                if (holdingSortKey !== opt.key) {
+                                  setHoldingSortKey(opt.key);
+                                  setHoldingSortDir(opt.key === "ticker" ? "asc" : "desc");
+                                }
+                              }}
+                              className={`cursor-pointer min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-semibold border transition tabular-nums ${
+                                active
+                                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                                  : "bg-[#0D0D0F] border-white/[0.08] text-zinc-400 hover:text-white"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(10);
+                          setHoldingSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                        }}
+                        aria-label={`Sort direction ${holdingSortDir === "asc" ? "ascending" : "descending"}`}
+                        className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#0D0D0F] border border-white/[0.08] px-3 py-1.5 text-xs font-semibold font-mono tabular-nums text-zinc-200 hover:text-white active:scale-95 transition"
+                      >
+                        {holdingSortDir === "asc" ? (
+                          <ArrowUp className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <ArrowDown className="h-3.5 w-3.5 text-emerald-400" />
+                        )}
+                        <span>{holdingSortDir === "asc" ? "Asc" : "Desc"}</span>
+                      </button>
+                    </div>
+
+                    {sortedStrategyHoldings.map((h) => {
                       const isEditingCmp = editingCmpTicker === h.ticker;
                       return (
                         <div
@@ -1548,9 +1768,9 @@ export function StrategyLedgerTool() {
                                   </span>
                                 )}
                               </div>
-                              {h.stockName && (
+                              {(h.stockName || h.sector) && (
                                 <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                                  {h.stockName}
+                                  {[h.stockName, h.sector].filter(Boolean).join(" · ")}
                                 </div>
                               )}
                             </div>
@@ -2107,6 +2327,327 @@ export function StrategyLedgerTool() {
                 </div>
               </div>
 
+              {/* Charts 1–3: Sector Donut, Stock Weight Bars, Winners vs Laggards Diverging Bars */}
+              {activeSummary.holdings.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {/* Chart 1: Sector Allocation Donut */}
+                  <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-zinc-300">Sector Allocation</span>
+                      <span className="font-mono tabular-nums text-[11px] text-zinc-400">
+                        {simulatorChartsData.sectors.length} group
+                        {simulatorChartsData.sectors.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-center gap-4">
+                      {(() => {
+                        const r = 46;
+                        const cx = 64;
+                        const cy = 64;
+                        const circ = 2 * Math.PI * r;
+                        let offset = 0;
+                        return (
+                          <svg
+                            viewBox="0 0 128 128"
+                            className="h-32 w-32 shrink-0 text-white select-none"
+                            role="img"
+                            aria-label="Sector allocation donut chart"
+                          >
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={r}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeOpacity="0.1"
+                              strokeWidth="18"
+                            />
+                            <g transform={`rotate(-90 ${cx} ${cy})`}>
+                              {simulatorChartsData.sectors.map((sec) => {
+                                const frac =
+                                  simulatorChartsData.totalValue > 0
+                                    ? sec.value / simulatorChartsData.totalValue
+                                    : 0;
+                                const segLen = Math.max(0, frac * circ);
+                                const dashOffset = -offset;
+                                offset += segLen;
+                                return (
+                                  <circle
+                                    key={sec.label}
+                                    cx={cx}
+                                    cy={cy}
+                                    r={r}
+                                    fill="none"
+                                    stroke={sec.color}
+                                    strokeWidth="18"
+                                    strokeDasharray={`${Math.max(0, segLen - 1.2)} ${circ}`}
+                                    strokeDashoffset={dashOffset}
+                                  />
+                                );
+                              })}
+                            </g>
+                            <text
+                              x={cx}
+                              y={cy - 3}
+                              textAnchor="middle"
+                              fill="currentColor"
+                              fontSize="10"
+                              fontWeight="700"
+                              className="font-mono tabular-nums"
+                            >
+                              {formatStrategyCompact(
+                                simulatorChartsData.totalValue,
+                                activeStrategy.currency
+                              )}
+                            </text>
+                            <text
+                              x={cx}
+                              y={cy + 11}
+                              textAnchor="middle"
+                              fill="currentColor"
+                              fillOpacity="0.6"
+                              fontSize="8"
+                            >
+                              Holdings
+                            </text>
+                          </svg>
+                        );
+                      })()}
+
+                      <div className="flex-1 w-full min-w-0 space-y-1.5">
+                        {simulatorChartsData.sectors.map((sec) => (
+                          <div
+                            key={sec.label}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="h-2.5 w-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: sec.color }}
+                              />
+                              <span className="text-zinc-300 truncate">{sec.label}</span>
+                            </div>
+                            <div className="font-mono tabular-nums text-zinc-200 shrink-0">
+                              <span className="font-semibold">{sec.pct.toFixed(1)}%</span>
+                              <span className="text-zinc-500 ml-1.5">
+                                {formatStrategyCompact(sec.value, activeStrategy.currency)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Chart 2: Stock Weight Bar Chart */}
+                  <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-zinc-300">Stock Weight Share</span>
+                      {activeStrategy.per_stock_allocation &&
+                        simulatorChartsData.totalValue > 0 && (
+                          <span className="font-mono tabular-nums text-[10px] text-amber-300">
+                            Target ~
+                            {(
+                              (activeStrategy.per_stock_allocation /
+                                simulatorChartsData.totalValue) *
+                              100
+                            ).toFixed(1)}
+                            %
+                          </span>
+                        )}
+                    </div>
+
+                    {(() => {
+                      const rows = simulatorChartsData.topWeights;
+                      const maxPct = Math.max(
+                        10,
+                        ...rows.map((r) => r.portfolioSharePct),
+                        activeStrategy.per_stock_allocation && simulatorChartsData.totalValue > 0
+                          ? (activeStrategy.per_stock_allocation / simulatorChartsData.totalValue) *
+                              100
+                          : 0
+                      );
+                      const rowH = 22;
+                      const h = Math.max(44, rows.length * rowH + 8);
+                      const w = 320;
+                      const labelW = 76;
+                      const valW = 46;
+                      const barAreaW = w - labelW - valW - 8;
+                      const targetPct =
+                        activeStrategy.per_stock_allocation && simulatorChartsData.totalValue > 0
+                          ? (activeStrategy.per_stock_allocation / simulatorChartsData.totalValue) *
+                            100
+                          : null;
+                      const targetX =
+                        targetPct !== null
+                          ? labelW + Math.min(1, targetPct / maxPct) * barAreaW
+                          : null;
+
+                      return (
+                        <svg
+                          viewBox={`0 0 ${w} ${h}`}
+                          className="w-full h-auto text-zinc-400 select-none"
+                          role="img"
+                          aria-label="Stock weight percentage bar chart"
+                        >
+                          {targetX !== null && (
+                            <line
+                              x1={targetX}
+                              y1={2}
+                              x2={targetX}
+                              y2={h - 2}
+                              stroke="#F59E0B"
+                              strokeOpacity="0.65"
+                              strokeDasharray="3 3"
+                              strokeWidth="1.2"
+                            />
+                          )}
+                          {rows.map((r, idx) => {
+                            const y = 4 + idx * rowH;
+                            const bw = Math.max(
+                              2,
+                              (Math.max(0, r.portfolioSharePct) / maxPct) * barAreaW
+                            );
+                            const overTarget =
+                              targetPct !== null && r.portfolioSharePct > targetPct * 1.35;
+                            return (
+                              <g key={r.ticker}>
+                                <text
+                                  x={0}
+                                  y={y + 13}
+                                  fill="currentColor"
+                                  fontSize="9.5"
+                                  fontWeight="600"
+                                  className="font-mono"
+                                >
+                                  {r.ticker.slice(0, 10)}
+                                </text>
+                                <rect
+                                  x={labelW}
+                                  y={y + 4}
+                                  width={barAreaW}
+                                  height={11}
+                                  rx={4}
+                                  fill="currentColor"
+                                  fillOpacity="0.09"
+                                />
+                                <rect
+                                  x={labelW}
+                                  y={y + 4}
+                                  width={bw}
+                                  height={11}
+                                  rx={4}
+                                  fill={overTarget ? "#F59E0B" : "#10B981"}
+                                />
+                                <text
+                                  x={w - 2}
+                                  y={y + 13}
+                                  textAnchor="end"
+                                  fill="currentColor"
+                                  fontSize="9.5"
+                                  className="font-mono tabular-nums"
+                                >
+                                  {r.portfolioSharePct.toFixed(1)}%
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </svg>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Chart 3: Winners vs. Laggards Diverging P&L Bar */}
+                  <div className="md:col-span-2 rounded-2xl bg-[#0D0D0F] border border-white/[0.07] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-zinc-300">
+                        Winners vs. Laggards (Unrealized P&amp;L)
+                      </span>
+                      <span className="font-mono tabular-nums text-[10px] text-zinc-400">
+                        {simulatorChartsData.divergingPnl.length} shown
+                      </span>
+                    </div>
+
+                    {(() => {
+                      const rows = simulatorChartsData.divergingPnl;
+                      const maxAbs = simulatorChartsData.maxAbsPnl;
+                      const rowH = 22;
+                      const h = Math.max(44, rows.length * rowH + 8);
+                      const w = 440;
+                      const labelW = 78;
+                      const valW = 74;
+                      const chartW = w - labelW - valW - 12;
+                      const zeroX = labelW + chartW / 2;
+                      const halfW = chartW / 2;
+
+                      return (
+                        <svg
+                          viewBox={`0 0 ${w} ${h}`}
+                          className="w-full h-auto text-zinc-400 select-none"
+                          role="img"
+                          aria-label="Winners versus laggards unrealized profit and loss diverging bar chart"
+                        >
+                          <line
+                            x1={zeroX}
+                            y1={2}
+                            x2={zeroX}
+                            y2={h - 2}
+                            stroke="currentColor"
+                            strokeOpacity="0.35"
+                            strokeWidth="1"
+                          />
+                          {rows.map((r, idx) => {
+                            const y = 4 + idx * rowH;
+                            const pnl = r.unrealizedPnl;
+                            const isGain = pnl >= 0;
+                            const magW =
+                              Math.abs(pnl) > 0
+                                ? Math.max(3, (Math.abs(pnl) / maxAbs) * halfW)
+                                : 2;
+                            const barX = isGain ? zeroX : zeroX - magW;
+                            return (
+                              <g key={r.ticker}>
+                                <text
+                                  x={0}
+                                  y={y + 13}
+                                  fill="currentColor"
+                                  fontSize="9.5"
+                                  fontWeight="600"
+                                  className="font-mono"
+                                >
+                                  {r.ticker.slice(0, 10)}
+                                </text>
+                                <rect
+                                  x={barX}
+                                  y={y + 4}
+                                  width={magW}
+                                  height={11}
+                                  rx={3}
+                                  fill={isGain ? "#10B981" : "#F43F5E"}
+                                />
+                                <text
+                                  x={w - 2}
+                                  y={y + 13}
+                                  textAnchor="end"
+                                  fill={isGain ? "#10B981" : "#F43F5E"}
+                                  fontSize="9.5"
+                                  fontWeight="600"
+                                  className="font-mono tabular-nums"
+                                >
+                                  {isGain ? "+" : ""}
+                                  {formatStrategyCompact(pnl, activeStrategy.currency)}
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </svg>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
+
               {/* Theme-Aware SVG Trajectory Chart */}
               <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2600,11 +3141,46 @@ export function StrategyLedgerTool() {
                   </div>
                 )}
 
+                {/* Dividend Clarity Mode Switch */}
+                {tradeAction === "DIVIDEND" && (
+                  <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-zinc-400">Dividend Mode</span>
+                    <div className="inline-flex rounded-xl bg-[#16161A] border border-white/[0.08] p-0.5 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDividendMode("per_unit")}
+                        className={`cursor-pointer min-h-[40px] rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                          dividendMode === "per_unit"
+                            ? "bg-emerald-500 text-black font-bold"
+                            : "text-zinc-300 hover:text-white"
+                        }`}
+                      >
+                        Per Unit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDividendMode("total_payout")}
+                        className={`cursor-pointer min-h-[40px] rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                          dividendMode === "total_payout"
+                            ? "bg-emerald-500 text-black font-bold"
+                            : "text-zinc-300 hover:text-white"
+                        }`}
+                      >
+                        Total Payout
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Qty & Price */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1 min-w-0">
                     <label className="text-[11px] font-semibold text-zinc-400 block truncate">
-                      {tradeAction === "DIVIDEND" ? "Units (or 1)" : "Quantity"}
+                      {tradeAction === "DIVIDEND"
+                        ? dividendMode === "total_payout"
+                          ? "Units (1 = Lump Sum)"
+                          : "Units (Shares)"
+                        : "Quantity"}
                     </label>
                     <input
                       type="number"
@@ -2621,7 +3197,9 @@ export function StrategyLedgerTool() {
                   <div className="space-y-1 min-w-0">
                     <label className="text-[11px] font-semibold text-zinc-400 block truncate">
                       {tradeAction === "DIVIDEND"
-                        ? `Div / Unit (${activeStrategy.currency})`
+                        ? dividendMode === "total_payout"
+                          ? `Total Payout (${activeStrategy.currency})`
+                          : `Div / Unit (${activeStrategy.currency})`
                         : `Price (${activeStrategy.currency})`}
                     </label>
                     <input

@@ -465,7 +465,7 @@ TABLE_CONFIG = {
     },
     "strategy_holdings_cmp": {
         "cols": [
-            "id", "strategy_id", "ticker", "market", "currency", "cmp",
+            "id", "strategy_id", "ticker", "market", "currency", "cmp", "sector",
             "price_source", "price_updated_at", "updated_at", "is_deleted",
         ],
         "model": StrategyHoldingCmpItem,
@@ -474,7 +474,15 @@ TABLE_CONFIG = {
 }
 
 
-def merge_table(conn, table_name: str, incoming_items: list, last_synced_at: Optional[str], full_sync: bool, stats: SyncStats) -> list:
+def merge_table(
+    conn,
+    table_name: str,
+    incoming_items: list,
+    last_synced_at: Optional[str],
+    full_sync: bool,
+    stats: SyncStats,
+    override_server: bool = False,
+) -> list:
     if table_name not in TABLE_CONFIG:
         raise ValueError(f"Unsupported table: {table_name}")
     cfg = TABLE_CONFIG[table_name]
@@ -484,17 +492,22 @@ def merge_table(conn, table_name: str, incoming_items: list, last_synced_at: Opt
     update_assigns = ", ".join([f"{c} = ?" for c in cols[1:]])
 
     conflict_server_ids = set()
+    incoming_ids = set()
+    ts = now_utc_iso()
 
     for item in incoming_items:
         data = item.model_dump()
         row_id = data["id"]
+        incoming_ids.add(row_id)
         stats.pushed_total += 1
         existing = conn.execute(f"SELECT updated_at FROM {table_name} WHERE id = ?", (row_id,)).fetchone()
         if existing is None:
             values = [data[c] for c in cols]
             conn.execute(f"INSERT INTO {table_name} ({col_list}) VALUES ({placeholders})", values)
             stats.inserted += 1
-        elif data["updated_at"] > existing["updated_at"]:
+        elif override_server or data["updated_at"] > existing["updated_at"]:
+            if override_server and data["updated_at"] <= existing["updated_at"]:
+                data["updated_at"] = ts
             values = [data[c] for c in cols[1:]] + [row_id]
             conn.execute(f"UPDATE {table_name} SET {update_assigns} WHERE id = ?", values)
             stats.updated_from_client += 1
@@ -502,6 +515,15 @@ def merge_table(conn, table_name: str, incoming_items: list, last_synced_at: Opt
             stats.kept_server += 1
             if data["updated_at"] < existing["updated_at"]:
                 conflict_server_ids.add(row_id)
+
+    if override_server and full_sync:
+        active_rows = conn.execute(f"SELECT id FROM {table_name} WHERE is_deleted = 0").fetchall()
+        absent_ids = [r["id"] for r in active_rows if r["id"] not in incoming_ids]
+        if absent_ids:
+            conn.executemany(
+                f"UPDATE {table_name} SET is_deleted = 1, updated_at = ? WHERE id = ?",
+                [(ts, rid) for rid in absent_ids],
+            )
 
     if full_sync or not last_synced_at:
         server_rows = rows_to_dicts(
@@ -529,26 +551,27 @@ def merge_table(conn, table_name: str, incoming_items: list, last_synced_at: Opt
 @app.post("/api/sync", response_model=SyncResponse, dependencies=[Depends(require_sync_token)])
 def sync_bidirectional(payload: SyncPayload):
     stats = SyncStats()
+    override = bool(payload.override_server and payload.full_sync)
     with db_session() as conn:
         changes = SyncChanges(
-            expenses=merge_table(conn, "expenses", payload.expenses, payload.last_synced_at, payload.full_sync, stats),
-            monthly_records=merge_table(conn, "monthly_records", payload.monthly_records, payload.last_synced_at, payload.full_sync, stats),
-            credit_cards=merge_table(conn, "credit_cards", payload.credit_cards, payload.last_synced_at, payload.full_sync, stats),
-            payment_modes=merge_table(conn, "payment_modes", payload.payment_modes, payload.last_synced_at, payload.full_sync, stats),
-            notes_and_vouchers=merge_table(conn, "notes_and_vouchers", payload.notes_and_vouchers, payload.last_synced_at, payload.full_sync, stats),
-            months_meta=merge_table(conn, "months_meta", payload.months_meta, payload.last_synced_at, payload.full_sync, stats),
-            card_payment_logs=merge_table(conn, "card_payment_logs", payload.card_payment_logs, payload.last_synced_at, payload.full_sync, stats),
-            tag_colors=merge_table(conn, "tag_colors", payload.tag_colors, payload.last_synced_at, payload.full_sync, stats),
-            loan_profiles=merge_table(conn, "loan_profiles", payload.loan_profiles, payload.last_synced_at, payload.full_sync, stats),
-            goal_profiles=merge_table(conn, "goal_profiles", payload.goal_profiles, payload.last_synced_at, payload.full_sync, stats),
-            goals=merge_table(conn, "goals", payload.goals, payload.last_synced_at, payload.full_sync, stats),
-            wallet_history_logs=merge_table(conn, "wallet_history_logs", payload.wallet_history_logs, payload.last_synced_at, payload.full_sync, stats),
-            daily_ledgers=merge_table(conn, "daily_ledgers", payload.daily_ledgers, payload.last_synced_at, payload.full_sync, stats),
-            daily_ledger_pins=merge_table(conn, "daily_ledger_pins", payload.daily_ledger_pins, payload.last_synced_at, payload.full_sync, stats),
-            daily_ledger_entries=merge_table(conn, "daily_ledger_entries", payload.daily_ledger_entries, payload.last_synced_at, payload.full_sync, stats),
-            investment_strategies=merge_table(conn, "investment_strategies", payload.investment_strategies, payload.last_synced_at, payload.full_sync, stats),
-            strategy_trades=merge_table(conn, "strategy_trades", payload.strategy_trades, payload.last_synced_at, payload.full_sync, stats),
-            strategy_holdings_cmp=merge_table(conn, "strategy_holdings_cmp", payload.strategy_holdings_cmp, payload.last_synced_at, payload.full_sync, stats),
+            expenses=merge_table(conn, "expenses", payload.expenses, payload.last_synced_at, payload.full_sync, stats, override),
+            monthly_records=merge_table(conn, "monthly_records", payload.monthly_records, payload.last_synced_at, payload.full_sync, stats, override),
+            credit_cards=merge_table(conn, "credit_cards", payload.credit_cards, payload.last_synced_at, payload.full_sync, stats, override),
+            payment_modes=merge_table(conn, "payment_modes", payload.payment_modes, payload.last_synced_at, payload.full_sync, stats, override),
+            notes_and_vouchers=merge_table(conn, "notes_and_vouchers", payload.notes_and_vouchers, payload.last_synced_at, payload.full_sync, stats, override),
+            months_meta=merge_table(conn, "months_meta", payload.months_meta, payload.last_synced_at, payload.full_sync, stats, override),
+            card_payment_logs=merge_table(conn, "card_payment_logs", payload.card_payment_logs, payload.last_synced_at, payload.full_sync, stats, override),
+            tag_colors=merge_table(conn, "tag_colors", payload.tag_colors, payload.last_synced_at, payload.full_sync, stats, override),
+            loan_profiles=merge_table(conn, "loan_profiles", payload.loan_profiles, payload.last_synced_at, payload.full_sync, stats, override),
+            goal_profiles=merge_table(conn, "goal_profiles", payload.goal_profiles, payload.last_synced_at, payload.full_sync, stats, override),
+            goals=merge_table(conn, "goals", payload.goals, payload.last_synced_at, payload.full_sync, stats, override),
+            wallet_history_logs=merge_table(conn, "wallet_history_logs", payload.wallet_history_logs, payload.last_synced_at, payload.full_sync, stats, override),
+            daily_ledgers=merge_table(conn, "daily_ledgers", payload.daily_ledgers, payload.last_synced_at, payload.full_sync, stats, override),
+            daily_ledger_pins=merge_table(conn, "daily_ledger_pins", payload.daily_ledger_pins, payload.last_synced_at, payload.full_sync, stats, override),
+            daily_ledger_entries=merge_table(conn, "daily_ledger_entries", payload.daily_ledger_entries, payload.last_synced_at, payload.full_sync, stats, override),
+            investment_strategies=merge_table(conn, "investment_strategies", payload.investment_strategies, payload.last_synced_at, payload.full_sync, stats, override),
+            strategy_trades=merge_table(conn, "strategy_trades", payload.strategy_trades, payload.last_synced_at, payload.full_sync, stats, override),
+            strategy_holdings_cmp=merge_table(conn, "strategy_holdings_cmp", payload.strategy_holdings_cmp, payload.last_synced_at, payload.full_sync, stats, override),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 

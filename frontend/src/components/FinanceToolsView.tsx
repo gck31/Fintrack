@@ -3,8 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
 import {
+  ArrowDown,
   ArrowDownToLine,
   ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
+  ArrowUpToLine,
   Briefcase,
   Calculator,
   CalendarClock,
@@ -17,10 +21,12 @@ import {
   IndianRupee,
   Landmark,
   Percent,
+  RotateCcw,
   Scale,
   Sparkles,
   Target,
   TrendingUp,
+  X,
 } from "lucide-react";
 import {
   calculateEmiSchedule,
@@ -31,7 +37,9 @@ import {
   type InvestmentMode,
 } from "@/lib/calculators";
 import { formatINR, formatIndianCompact } from "@/lib/format";
+import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import type { FavoriteId } from "@/lib/favorites";
 import { DailyLedgerTool } from "./tools/DailyLedgerTool";
 import { GoalProfilesView } from "./tools/GoalProfilesView";
 import { LoanProfilesSection } from "./tools/LoanProfilesSection";
@@ -51,6 +59,7 @@ type TenureUnit = "years" | "months";
 type MobileToolStage = "slider" | "params" | "output" | "left" | "right";
 
 const TOOLS_SESSION_KEY = "fintrack_tools_state_v1";
+const TOOLS_ORDER_STORAGE_KEY = "fintrack_tools_order_v1";
 
 const VALID_ACTIVE_TOOLS: ReadonlySet<ActiveTool> = new Set([
   "emi",
@@ -110,6 +119,28 @@ const TOOL_TABS = [
   { id: "daily-ledger", label: "Daily Ledger", subtitle: "Calendar daily variable spend notebook", icon: CalendarDays },
   { id: "strategy-ledger", label: "Strategy Ledger", subtitle: "7 Bar & InvestingPro holdings, EOD trades & Auto-CMP", icon: Briefcase },
 ] as const;
+
+const DEFAULT_TOOL_ORDER: ActiveTool[] = TOOL_TABS.map((t) => t.id);
+
+function normalizeToolOrder(raw: unknown): ActiveTool[] {
+  const seen = new Set<ActiveTool>();
+  const ordered: ActiveTool[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string" && VALID_ACTIVE_TOOLS.has(item as ActiveTool)) {
+        const id = item as ActiveTool;
+        if (!seen.has(id)) {
+          seen.add(id);
+          ordered.push(id);
+        }
+      }
+    }
+  }
+  for (const id of DEFAULT_TOOL_ORDER) {
+    if (!seen.has(id)) ordered.push(id);
+  }
+  return ordered;
+}
 
 function triggerHaptic(ms = 10) {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -276,6 +307,11 @@ export function FinanceToolsView() {
   const [sliderIndex, setSliderIndex] = useState(0);
   const [sliderDir, setSliderDir] = useState<1 | -1>(1);
   const [isMobileScreen, setIsMobileScreen] = useState(false);
+  const [toolOrder, setToolOrder] = useState<ActiveTool[]>(DEFAULT_TOOL_ORDER);
+  const [reorderSheetOpen, setReorderSheetOpen] = useState(false);
+  const [strategyAutoLog, setStrategyAutoLog] = useState(false);
+  const [strategyFocusTicker, setStrategyFocusTicker] = useState<string | null>(null);
+  const [dailyOpenToday, setDailyOpenToday] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const workspaceTopRef = useRef<HTMLDivElement | null>(null);
   const sliderTouchStartRef = useRef<{ x: number; y: number; ignore: boolean } | null>(null);
@@ -294,8 +330,71 @@ export function FinanceToolsView() {
   const isStandaloneWorkspace =
     activeTool === "goals" || activeTool === "daily-ledger" || activeTool === "strategy-ledger";
 
+  const orderedTools = useMemo(
+    () =>
+      toolOrder
+        .map((id) => TOOL_TABS.find((t) => t.id === id))
+        .filter((t): t is (typeof TOOL_TABS)[number] => Boolean(t)),
+    [toolOrder]
+  );
+
+  const persistToolOrder = useCallback(
+    (nextOrder: ActiveTool[]) => {
+      const normalized = normalizeToolOrder(nextOrder);
+      const currentFocusedId = orderedTools[sliderIndex]?.id ?? activeTool;
+      setToolOrder(normalized);
+      const nextIdx = normalized.indexOf(currentFocusedId);
+      if (nextIdx >= 0) setSliderIndex(nextIdx);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(TOOLS_ORDER_STORAGE_KEY, JSON.stringify(normalized));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    },
+    [orderedTools, sliderIndex, activeTool]
+  );
+
+  const moveToolOrder = (idx: number, delta: -1 | 1) => {
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= toolOrder.length) return;
+    triggerHaptic(10);
+    const next = toolOrder.slice();
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    persistToolOrder(next);
+  };
+
+  const pinToolToTop = (idx: number) => {
+    if (idx <= 0 || idx >= toolOrder.length) return;
+    triggerHaptic(10);
+    const next = toolOrder.slice();
+    const [moved] = next.splice(idx, 1);
+    next.unshift(moved);
+    persistToolOrder(next);
+  };
+
+  const resetToolOrder = () => {
+    triggerHaptic(10);
+    setToolOrder(DEFAULT_TOOL_ORDER);
+    const nextIdx = DEFAULT_TOOL_ORDER.indexOf(activeTool);
+    if (nextIdx >= 0) setSliderIndex(nextIdx);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(TOOLS_ORDER_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
   useEffect(() => {
     const unwindStage = (): boolean => {
+      if (reorderSheetOpen) {
+        setReorderSheetOpen(false);
+        return true;
+      }
       if (typeof window !== "undefined" && window.innerWidth >= 1024) return false;
       if (mobileStage === "left" || mobileStage === "right") {
         setMobileStage("output");
@@ -326,7 +425,7 @@ export function FinanceToolsView() {
       document.removeEventListener("keydown", handleKey);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [mobileStage]);
+  }, [mobileStage, reorderSheetOpen]);
 
   const scrollWorkspaceTop = useCallback(() => {
     setTimeout(() => {
@@ -337,7 +436,7 @@ export function FinanceToolsView() {
   const stepSlider = (dir: 1 | -1) => {
     triggerHaptic(10);
     setSliderDir(dir);
-    setSliderIndex((prev) => (prev + dir + TOOL_TABS.length) % TOOL_TABS.length);
+    setSliderIndex((prev) => (prev + dir + orderedTools.length) % orderedTools.length);
   };
 
   const openToolFromSlider = (toolId: ActiveTool, idx: number) => {
@@ -467,6 +566,12 @@ export function FinanceToolsView() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
+      let resolvedOrder = DEFAULT_TOOL_ORDER;
+      const savedOrderRaw = window.localStorage.getItem(TOOLS_ORDER_STORAGE_KEY);
+      if (savedOrderRaw) {
+        resolvedOrder = normalizeToolOrder(JSON.parse(savedOrderRaw));
+        setToolOrder(resolvedOrder);
+      }
       const raw = window.sessionStorage.getItem(TOOLS_SESSION_KEY);
       if (raw) {
         const s = JSON.parse(raw) as Record<string, unknown>;
@@ -530,6 +635,26 @@ export function FinanceToolsView() {
         if (typeof s.cmpInvestReturn === "number" && Number.isFinite(s.cmpInvestReturn)) {
           setCmpInvestReturn(s.cmpInvestReturn);
         }
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const urlTool = params.get("tool");
+      if (urlTool && VALID_ACTIVE_TOOLS.has(urlTool as ActiveTool)) {
+        const t = urlTool as ActiveTool;
+        setActiveTool(t);
+        setMobileStage("params");
+        const idx = resolvedOrder.indexOf(t);
+        if (idx >= 0) setSliderIndex(idx);
+      }
+      if (params.get("action") === "log") {
+        setStrategyAutoLog(true);
+      }
+      const tickerParam = params.get("ticker");
+      if (tickerParam && tickerParam.trim()) {
+        setStrategyFocusTicker(tickerParam.trim().toUpperCase());
+      }
+      if (params.get("today") === "1") {
+        setDailyOpenToday(true);
       }
     } catch {
       // Ignore storage access or malformed JSON errors
@@ -773,10 +898,10 @@ export function FinanceToolsView() {
     [cmpExtraCash, cmpHorizonMonths, cmpLoanRate, cmpInvestReturn]
   );
 
-  const sliderTool = TOOL_TABS[sliderIndex] ?? TOOL_TABS[0];
+  const sliderTool = orderedTools[sliderIndex] ?? orderedTools[0];
   const SliderIcon = sliderTool.icon;
   const activeGuide = GUIDE_BY_TOOL[isMobileScreen && mobileStage === "slider" ? sliderTool.id : activeTool];
-  const activeTabMeta = TOOL_TABS.find((t) => t.id === activeTool) ?? TOOL_TABS[0];
+  const activeTabMeta = orderedTools.find((t) => t.id === activeTool) ?? orderedTools[0];
   const ActiveTabIcon = activeTabMeta.icon;
 
   const mobileStageHeading =
@@ -815,7 +940,27 @@ export function FinanceToolsView() {
             </p>
           </div>
 
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact={isMobileScreen} />
+          <div className="flex items-center gap-2 shrink-0">
+            <FavoriteStarButton
+              id={(isMobileScreen && mobileStage === "slider" ? sliderTool.id : activeTool) as FavoriteId}
+              label={isMobileScreen && mobileStage === "slider" ? sliderTool.label : activeTabMeta.label}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(10);
+                setReorderSheetOpen(true);
+              }}
+              aria-label="Reorder tools"
+              className={`${
+                mobileStage === "slider" ? "inline-flex" : "hidden lg:inline-flex"
+              } cursor-pointer min-h-[40px] items-center gap-1.5 rounded-xl bg-[#16161A] border border-white/[0.08] px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white hover:border-emerald-500/40 active:scale-95 transition`}
+            >
+              <ArrowUpDown className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Reorder</span>
+            </button>
+            <GuideToggleButton open={guide.open} onClick={guide.toggle} compact={isMobileScreen} />
+          </div>
         </div>
 
         <SectionGuide
@@ -851,7 +996,7 @@ export function FinanceToolsView() {
           >
             {/* Quick Tap Tool Chips (Top Strip) */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-              {TOOL_TABS.map((tab, idx) => {
+              {orderedTools.map((tab, idx) => {
                 const Icon = tab.icon;
                 const active = idx === sliderIndex;
                 return (
@@ -902,9 +1047,15 @@ export function FinanceToolsView() {
                       <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center">
                         <SliderIcon className="h-6 w-6" />
                       </div>
-                      <span className="rounded-full bg-white/[0.06] border border-white/[0.09] px-3 py-1 text-[11px] font-mono tabular-nums text-zinc-300">
-                        {sliderIndex + 1} / {TOOL_TABS.length}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <FavoriteStarButton
+                          id={sliderTool.id as FavoriteId}
+                          label={sliderTool.label}
+                        />
+                        <span className="rounded-full bg-white/[0.06] border border-white/[0.09] px-3 py-1 text-[11px] font-mono tabular-nums text-zinc-300">
+                          {sliderIndex + 1} / {orderedTools.length}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="my-4 space-y-1">
@@ -941,7 +1092,7 @@ export function FinanceToolsView() {
               </button>
 
               <div className="flex items-center gap-1.5">
-                {TOOL_TABS.map((tab, idx) => (
+                {orderedTools.map((tab, idx) => (
                   <button
                     key={tab.id}
                     type="button"
@@ -1046,7 +1197,7 @@ export function FinanceToolsView() {
           aria-label="Calculator Suite"
           className="hidden lg:flex flex-wrap gap-1.5 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-fit max-w-full"
         >
-          {TOOL_TABS.map((tab, idx) => {
+          {orderedTools.map((tab, idx) => {
             const Icon = tab.icon;
             const active = activeTool === tab.id;
             return (
@@ -3253,11 +3404,127 @@ export function FinanceToolsView() {
       ) : activeTool === "goals" ? (
         <GoalProfilesView />
       ) : activeTool === "daily-ledger" ? (
-        <DailyLedgerTool />
+        <DailyLedgerTool autoOpenToday={dailyOpenToday} />
       ) : (
-        <StrategyLedgerTool />
+        <StrategyLedgerTool
+          autoOpenAction={strategyAutoLog}
+          focusTicker={strategyFocusTicker}
+        />
       )}
       </div>
+
+      {/* Reorder Tools Sheet / Modal */}
+      <AnimatePresence>
+        {reorderSheetOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setReorderSheetOpen(false)}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-widest text-emerald-400">
+                    Customize Suite
+                  </span>
+                  <h3 className="text-base font-bold text-white">Reorder Finance Tools</h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close reorder tools"
+                  onClick={() => setReorderSheetOpen(false)}
+                  className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {orderedTools.map((tab, idx) => {
+                  const Icon = tab.icon;
+                  return (
+                    <div
+                      key={tab.id}
+                      className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-6 w-6 rounded-lg bg-white/[0.05] text-[11px] font-mono tabular-nums font-bold text-zinc-400 flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <Icon className="h-4 w-4 text-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{tab.label}</div>
+                          <div className="text-[10px] text-zinc-500 truncate">{tab.subtitle}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => pinToolToTop(idx)}
+                          disabled={idx === 0}
+                          aria-label={`Pin ${tab.label} to top`}
+                          title="Pin to top"
+                          className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-emerald-500/15 border border-white/[0.08] text-zinc-300 hover:text-emerald-300 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                        >
+                          <ArrowUpToLine className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveToolOrder(idx, -1)}
+                          disabled={idx === 0}
+                          aria-label={`Move ${tab.label} up`}
+                          title="Move Up"
+                          className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveToolOrder(idx, 1)}
+                          disabled={idx === orderedTools.length - 1}
+                          aria-label={`Move ${tab.label} down`}
+                          title="Move Down"
+                          className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 disabled:opacity-35 disabled:cursor-not-allowed transition"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.07]">
+                <button
+                  type="button"
+                  onClick={resetToolOrder}
+                  className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] px-3.5 py-2 text-xs font-semibold text-zinc-200"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Reset Order</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReorderSheetOpen(false)}
+                  className="cursor-pointer min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 px-5 py-2 text-xs font-bold text-black"
+                >
+                  Done
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -23,6 +23,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
@@ -40,7 +41,11 @@ import { resolveApiUrl } from "@/lib/api";
 import { getStoredActiveMonth } from "@/lib/finance";
 import { formatINR, formatLakhs, nowUtcIso, ordinalDay } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
+import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { ModesOptimizerView } from "./ModesOptimizerView";
+
+type WalletTab = "cards" | "vault";
 
 function cardGradient(card: CreditCardRecord): string {
   const theme = (card.card_visual_theme || card.card).toLowerCase();
@@ -267,6 +272,7 @@ function StackCardReorderItem({
 }
 
 export function CardsVaultView() {
+  const [walletTab, setWalletTab] = useState<WalletTab>("cards");
   const [cards, setCards] = useState<CreditCardRecord[]>([]);
   const [paymentLogs, setPaymentLogs] = useState<CardPaymentLogRecord[]>([]);
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
@@ -343,6 +349,32 @@ export function CardsVaultView() {
   }, [loadVault]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const applyQuery = () => {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get("tab");
+      setWalletTab(tab === "vault" ? "vault" : "cards");
+      const cardParam = params.get("card");
+      if (cardParam) {
+        setDetailCardId(cardParam);
+      }
+    };
+    applyQuery();
+    window.addEventListener("popstate", applyQuery);
+    return () => window.removeEventListener("popstate", applyQuery);
+  }, []);
+
+  const switchWalletTab = (next: WalletTab) => {
+    if (next === walletTab) return;
+    triggerHaptic(10);
+    setWalletTab(next);
+    if (typeof window !== "undefined") {
+      const nextUrl = next === "vault" ? "/cards?tab=vault" : "/cards";
+      window.history.replaceState(null, "", nextUrl);
+    }
+  };
+
+  useEffect(() => {
     if (cards.length > 0 && activeStackIndex >= cards.length) {
       setActiveStackIndex(cards.length - 1);
     }
@@ -399,8 +431,23 @@ export function CardsVaultView() {
     }, 0);
     const utilization = totalLimit > 0 ? (totalDue / totalLimit) * 100 : 0;
     const paidCount = cards.filter((c) => c.payment_status === 1).length;
-    return { totalLimit, totalDue, utilization, paidCount };
-  }, [cards, dueDrafts]);
+    const vouchers = notesVouchers.filter((n) => n.kind === "voucher");
+    let totalUnusedVault = 0;
+    let activeVaultCount = 0;
+    for (const v of vouchers) {
+      const rem = Math.max(0, v.remaining_amount);
+      totalUnusedVault += rem;
+      if (rem > 0) activeVaultCount += 1;
+    }
+    return {
+      totalLimit,
+      totalDue,
+      utilization,
+      paidCount,
+      totalUnusedVault: Math.round(totalUnusedVault * 100) / 100,
+      activeVaultCount,
+    };
+  }, [cards, dueDrafts, notesVouchers]);
 
   const logsByCard = useMemo(() => {
     const map = new Map<string, CardPaymentLogRecord[]>();
@@ -653,118 +700,191 @@ export function CardsVaultView() {
 
   return (
     <div className="space-y-5 sm:space-y-6 w-full max-w-full min-w-0">
-      {/* Desktop (lg:) Header */}
+      {/* Desktop (lg:) Unified Wallet Header */}
       <div className="hidden lg:flex items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">Credit Cards Vault</h1>
+          <h1 className="text-3xl font-bold tracking-tight text-white flex items-center gap-2.5">
+            <Wallet className="h-7 w-7 text-emerald-400 shrink-0" />
+            <span>Wallet</span>
+          </h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Track credit limits, statement dues, payment logs, and card perks.
+            Credit cards vault, statement dues, and unused voucher &amp; cash balances.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} />
-          <button
-            type="button"
-            onClick={() => setShowAddCardModal(true)}
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black px-3.5 py-2 text-xs font-semibold transition active:scale-95 shadow-lg shadow-emerald-500/20"
-          >
-            <Plus className="h-4 w-4" />
-            Add Card
-          </button>
-          <button
-            type="button"
-            onClick={handleRefreshIntel}
-            disabled={refreshingIntel}
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] px-3 py-2 text-xs font-semibold text-zinc-200 transition active:scale-95 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${refreshingIntel ? "animate-spin" : ""}`} />
-            Refresh Intel
-          </button>
-          <button
-            type="button"
-            onClick={() => handleResetBillingCycle()}
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Start New Billing Cycle
-          </button>
+          <FavoriteStarButton
+            id={walletTab === "cards" ? "wallet-cards" : "wallet-vault"}
+            label={walletTab === "cards" ? "Credit Cards Vault" : "Vouchers & Cash"}
+          />
+          {walletTab === "cards" && (
+            <>
+              <GuideToggleButton open={guide.open} onClick={guide.toggle} />
+              <button
+                type="button"
+                onClick={() => setShowAddCardModal(true)}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black px-3.5 py-2 text-xs font-semibold transition active:scale-95 shadow-lg shadow-emerald-500/20"
+              >
+                <Plus className="h-4 w-4" />
+                Add Card
+              </button>
+              <button
+                type="button"
+                onClick={handleRefreshIntel}
+                disabled={refreshingIntel}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] px-3 py-2 text-xs font-semibold text-zinc-200 transition active:scale-95 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${refreshingIntel ? "animate-spin" : ""}`} />
+                Refresh Intel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleResetBillingCycle()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Start New Billing Cycle
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Mobile (< 1024px) Calm Header */}
+      {/* Mobile (< 1024px) Unified Wallet Header */}
       <div className="flex lg:hidden items-center justify-between gap-2.5 min-w-0">
-        <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight text-white truncate">Cards Vault</h1>
+        <div className="min-w-0 flex items-center gap-2">
+          <Wallet className="h-5 w-5 text-emerald-400 shrink-0" />
+          <h1 className="text-xl font-bold tracking-tight text-white truncate">Wallet</h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
-          <button
-            type="button"
-            onClick={() => handleResetBillingCycle()}
-            title="Start New Billing Cycle"
-            aria-label="Start New Billing Cycle"
-            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>New Cycle</span>
-          </button>
+          <FavoriteStarButton
+            id={walletTab === "cards" ? "wallet-cards" : "wallet-vault"}
+            label={walletTab === "cards" ? "Credit Cards Vault" : "Vouchers & Cash"}
+          />
+          {walletTab === "cards" && (
+            <>
+              <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
+              <button
+                type="button"
+                onClick={() => handleResetBillingCycle()}
+                title="Start New Billing Cycle"
+                aria-label="Start New Billing Cycle"
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition active:scale-95"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>New Cycle</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      <SectionGuide
-        open={guide.open}
-        onDismiss={guide.dismiss}
-        heading="Cards Vault Quick Guide"
-        items={[
-          {
-            title: "Royal Vault & Hold-to-Reorder",
-            desc: "Tap or swipe up to unseal the Royal Vault. Hold & drag cards in the stack to reorder them; pull down or double-tap the stack border to seal.",
-          },
-          {
-            title: "4-Way Focused Card Deck",
-            desc: "Tap a card to focus: ‹ Swipe › cards · ↑ Card Details & Cashback Rules · ↓ Exit back to stack.",
-          },
-          {
-            title: "Inline Due & Payment Logs",
-            desc: "Edit any statement due directly in the ₹ box—utilization updates immediately, and Mark Paid logs the exact payment in history.",
-          },
-        ]}
-      />
-
-      {intelToast && (
-        <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-2.5 text-xs font-medium text-emerald-300">
-          {intelToast}
-        </div>
-      )}
-
-      {/* ==================== MOBILE (< 1024px): 4-STAGE ROYAL VAULT JOURNEY ==================== */}
-      <div className="lg:hidden space-y-4">
-        {/* Calm Top Summary Strip */}
+      {/* Combined Calm Wallet Header + 2-Pill Mode Switcher */}
+      <div className="space-y-3">
         <div className="obsidian-card rounded-2xl p-4 grid grid-cols-2 gap-3">
           <div className="min-w-0">
             <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
               Total Credit Limit
             </span>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-white truncate">
+            <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white truncate">
               {formatLakhs(stats.totalLimit)}
             </div>
-            <div className="text-[11px] text-emerald-400 font-mono tabular-nums mt-0.5">
-              {formatINR(stats.totalLimit)}
+            <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
+              Due{" "}
+              <span className="text-amber-400 font-semibold">{formatINR(stats.totalDue)}</span> ·{" "}
+              {stats.utilization.toFixed(1)}%
             </div>
           </div>
 
           <div className="min-w-0 text-right border-l border-white/[0.07] pl-3">
             <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
-              Total Due
+              Unused Voucher &amp; Cash
             </span>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-400 truncate">
-              {formatINR(stats.totalDue)}
+            <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-emerald-400 truncate">
+              {formatINR(stats.totalUnusedVault)}
             </div>
-            <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
-              {stats.utilization.toFixed(1)}% util · {stats.paidCount}/{cards.length} paid
+            <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
+              {stats.activeVaultCount} active {stats.activeVaultCount === 1 ? "wallet" : "wallets"}
             </div>
           </div>
         </div>
+
+        <div
+          role="tablist"
+          aria-label="Wallet sections"
+          className="inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={walletTab === "cards"}
+            onClick={() => switchWalletTab("cards")}
+            className={`cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              walletTab === "cards"
+                ? "bg-emerald-500 text-black font-bold shadow-sm"
+                : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
+            }`}
+          >
+            <CreditCard className="h-3.5 w-3.5 shrink-0" />
+            <span>Credit Cards</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={walletTab === "vault"}
+            onClick={() => switchWalletTab("vault")}
+            className={`cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              walletTab === "vault"
+                ? "bg-emerald-500 text-black font-bold shadow-sm"
+                : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5 shrink-0" />
+            <span>Vouchers &amp; Cash</span>
+          </button>
+        </div>
+      </div>
+
+      {walletTab === "vault" ? (
+        <ModesOptimizerView embedded />
+      ) : (
+        <>
+          <SectionGuide
+            open={guide.open}
+            onDismiss={guide.dismiss}
+            heading="Cards Vault Quick Guide"
+            items={[
+              {
+                title: "Royal Vault & Hold-to-Reorder",
+                desc: "Tap or swipe up to unseal the Royal Vault. Hold & drag cards in the stack to reorder them; pull down or double-tap the stack border to seal.",
+              },
+              {
+                title: "4-Way Focused Card Deck",
+                desc: "Tap a card to focus: ‹ Swipe › cards · ↑ Card Details & Cashback Rules · ↓ Exit back to stack.",
+              },
+              {
+                title: "Inline Due & Payment Logs",
+                desc: "Edit any statement due directly in the ₹ box—utilization updates immediately, and Mark Paid logs the exact payment in history.",
+              },
+            ]}
+          />
+
+          {intelToast && (
+            <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-2.5 text-xs font-medium text-emerald-300">
+              {intelToast}
+            </div>
+          )}
+
+          {/* ==================== MOBILE (< 1024px): 4-STAGE ROYAL VAULT JOURNEY ==================== */}
+          <div className="lg:hidden space-y-4">
+            {/* Cards Summary Strip (Paid count & Limit) */}
+            <div className="obsidian-card rounded-2xl px-4 py-3 flex items-center justify-between text-xs font-mono tabular-nums">
+              <span className="text-zinc-400">
+                {cards.length} Cards · <strong className="text-white">{stats.paidCount}/{cards.length} paid</strong>
+              </span>
+              <span className="text-emerald-400 font-semibold">
+                {formatINR(stats.totalLimit)} limit
+              </span>
+            </div>
 
         <AnimatePresence mode="wait">
           {/* STAGE 0: Royal Sealed Envelope Entry */}
@@ -2082,6 +2202,8 @@ export function CardsVaultView() {
           </motion.div>
         )}
       </AnimatePresence>
+        </>
+      )}
     </div>
   );
 }

@@ -6,10 +6,14 @@ import type {
 } from "./db";
 import { formatINR, formatIndianCompact } from "./format";
 
+export type HoldingSortKey = "weight" | "ticker" | "pnl_abs" | "pnl_pct";
+export type SortDirection = "asc" | "desc";
+
 export interface StrategyHoldingSummary {
   strategyId: string;
   ticker: string;
   stockName: string;
+  sector: string | null;
   market: string;
   currency: string;
   quantity: number;
@@ -85,6 +89,7 @@ export interface QuoteApiResultItem {
   market: string;
   currency: string;
   price: number | null;
+  sector?: string | null;
   source: string | null;
   fetched_at: string;
   cached: boolean;
@@ -339,6 +344,7 @@ export function computeStrategySummary(
       strategyId: strategy.id,
       ticker,
       stockName: state.stockName,
+      sector: cmpRec?.sector?.trim() || null,
       market: strategy.market,
       currency: strategy.currency,
       quantity: state.qty,
@@ -495,6 +501,47 @@ export function computeCrossStrategyOverlap(
   });
 
   return items;
+}
+
+const SECTOR_LABEL_PATTERN =
+  /^(ENERGY|FMCG|IT|TECH|TECHNOLOGY|BANKING|FINANCE|FINANCIALS|FINANCIAL SERVICES|PHARMA|HEALTHCARE|AUTO|AUTOMOBILES|METALS|MINING|CHEMICALS|UTILITIES|POWER|REALTY|REAL ESTATE|TELECOM|CONSUMER|CONSUMER STAPLES|CONSUMER DISCRETIONARY|INDUSTRIALS|CAPITAL GOODS|MATERIALS|OIL & GAS|INFRASTRUCTURE|MEDIA|SERVICES)$/i;
+
+export function inferHoldingSector(h: StrategyHoldingSummary): string {
+  if (h.sector && h.sector.trim()) return h.sector.trim();
+  const name = (h.stockName || "").trim();
+  if (
+    name &&
+    name !== h.ticker &&
+    (SECTOR_LABEL_PATTERN.test(name) ||
+      (name === name.toUpperCase() &&
+        /^[A-Z][A-Z\s&/\-]{1,24}$/.test(name) &&
+        !/\b(LTD|LIMITED|INC|CORP|PLC|LLC)\b/.test(name)))
+  ) {
+    return name;
+  }
+  return "Unclassified";
+}
+
+export function sortHoldings(
+  holdings: StrategyHoldingSummary[],
+  sortKey: HoldingSortKey,
+  direction: SortDirection
+): StrategyHoldingSummary[] {
+  const dir = direction === "asc" ? 1 : -1;
+  return holdings.slice().sort((a, b) => {
+    let cmp = 0;
+    if (sortKey === "ticker") {
+      cmp = a.ticker.localeCompare(b.ticker);
+    } else if (sortKey === "pnl_abs") {
+      cmp = a.unrealizedPnl - b.unrealizedPnl;
+    } else if (sortKey === "pnl_pct") {
+      cmp = a.unrealizedPnlPct - b.unrealizedPnlPct;
+    } else {
+      cmp = a.portfolioSharePct - b.portfolioSharePct || a.marketValue - b.marketValue;
+    }
+    if (cmp !== 0) return cmp * dir;
+    return a.ticker.localeCompare(b.ticker);
+  });
 }
 
 export async function fetchStrategyQuotesFromApi(

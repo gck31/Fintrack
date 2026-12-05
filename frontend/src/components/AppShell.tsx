@@ -8,17 +8,16 @@ import { Capacitor } from "@capacitor/core";
 import { motion } from "framer-motion";
 import {
   Calculator,
-  CreditCard,
   Flame,
-  LayoutDashboard,
+  Home,
   Moon,
+  Receipt,
   RefreshCw,
   ShieldCheck,
   Sun,
   Wallet,
   Wifi,
   WifiOff,
-  Zap,
 } from "lucide-react";
 import { isNativeCapacitorApp } from "@/lib/api";
 import { db } from "@/lib/db";
@@ -34,17 +33,17 @@ import {
 } from "@/lib/theme";
 
 const NAV_ITEMS = [
-  { href: "/cards", label: "Cards Vault", shortLabel: "Cards", icon: CreditCard, isCenter: false },
-  { href: "/modes", label: "Wallets & Vouchers", shortLabel: "Vault", icon: Zap, isCenter: false },
-  { href: "/", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard, isCenter: true },
+  { href: "/cards", label: "Wallet (Cards & Vault)", shortLabel: "Wallet", icon: Wallet, isCenter: false },
+  { href: "/expenses", label: "Monthly Expenses", shortLabel: "Expenses", icon: Receipt, isCenter: false },
+  { href: "/", label: "Home", shortLabel: "Home", icon: Home, isCenter: true },
   { href: "/tools", label: "Finance Tools", shortLabel: "Tools", icon: Calculator, isCenter: false },
   { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw, isCenter: false },
 ];
 
 const DESKTOP_NAV_ITEMS = [
   NAV_ITEMS[2],
-  NAV_ITEMS[0],
   NAV_ITEMS[1],
+  NAV_ITEMS[0],
   NAV_ITEMS[3],
   NAV_ITEMS[4],
 ];
