@@ -17,10 +17,11 @@ Inspect the frontend shell, views, shared utilities, styles, and service worker:
 - `frontend/src/components/DashboardView.tsx`, `RotaryCategoryDialer.tsx`, `CategoryChart.tsx`, `TagColorModal.tsx`, `HelpUI.tsx`
 - `frontend/src/components/CardsVaultView.tsx`
 - `frontend/src/components/ModesOptimizerView.tsx`
-- `frontend/src/components/FinanceToolsView.tsx` and `frontend/src/components/tools/*` (`DailyLedgerTool.tsx`, `GoalProfilesView.tsx`, `LoanProfilesSection.tsx`, `RealValueProjectorView.tsx`)
+- `frontend/src/components/FinanceToolsView.tsx` (8-tool suite) and `frontend/src/components/tools/*` (`DailyLedgerTool.tsx`, `GoalProfilesView.tsx`, `LoanProfilesSection.tsx`, `RealValueProjectorView.tsx`, and 8th tool `StrategyLedgerTool.tsx`)
 - `frontend/src/components/SyncExportView.tsx`
-- `frontend/src/lib/format.ts`, `colors.ts`, `theme.ts`, `version.ts`
-- `frontend/public/sw.js` and `frontend/public/manifest.json`
+- `frontend/src/lib/db.ts` (Dexie `v8` `storesV8`), `sync.ts`, `strategyLedger.ts`, `format.ts`, `colors.ts`, `theme.ts`, `version.ts`
+- `frontend/public/sw.js` (`fintrack-pwa-v28` baseline) and `frontend/public/manifest.json`
+- Backend sync/quote contract (`backend/app/database.py`, `backend/app/quotes.py`, `backend/app/main.py` — `investment_strategies`, `strategy_trades`, `strategy_holdings_cmp`, `strategy_quote_cache`, and `POST /api/strategy-ledger/quotes` for multi-source Auto-CMP via `yfinance` + `IndianAPI` / `Twelve Data` + `USD/INR` FX)
 
 ---
 
@@ -28,11 +29,13 @@ Inspect the frontend shell, views, shared utilities, styles, and service worker:
 
 ### 1. Hop-Count, Progressive Disclosure & Navigation Stack Check (`<= 3 Hops` Rule)
 - **Journey-First Progressive Disclosure:** Flag secondary KPIs, filters, rules, or multi-card summaries dumped above the fold; primary views must lead with one calm hero + progressive drill-down sheets.
-- **Hop-count discipline:** Trace every primary user flow from centered bottom-tab entry (`/cards`, `/modes`, `/`, `/tools`, `/sync`) to its terminal action (mark expense paid, edit month amount, log card payment, adjust wallet balance, log daily ledger entry, save loan/goal profile, run Wi-Fi sync / export CSV). Flag any flow exceeding **3 hops** (4 max in rare edge cases) or forcing repetitive sub-tab switching.
+- **Hop-count discipline:** Trace every primary user flow from centered bottom-tab entry (`/cards`, `/modes`, `/`, `/tools`, `/sync`) to its terminal action (mark expense paid, edit month amount, log card payment, adjust wallet balance, log daily ledger entry, log strategy action / inspect Strategy Ledger holdings & What-If simulator, save loan/goal profile, run Wi-Fi sync / export CSV). Flag any flow exceeding **3 hops** (4 max in rare edge cases) or forcing repetitive sub-tab switching.
 - **Strict Gesture Ownership & 2-Way Stitching:**
   - Global module switching must live strictly on the mobile bottom `<nav>` bar (`AppShell.tsx`); in-screen canvases/cards must never fight global tab swipes.
-  - In-screen swipes belong 100% to in-screen journeys (e.g., slider carousels, focused card stacks, 4-way calculator outputs, 3-mode Sync tabs).
+  - In-screen swipes belong 100% to in-screen journeys (e.g., slider carousels, focused card stacks, 4-way calculator outputs, 3-mode Sync tabs, Strategy Ledger deck & `Holdings` ↔ `History`).
   - Every directional transition (`left`/`right`/`up`/`down`) must be **2-way** with no dead-end leaf screens (explicit return gestures + visible edge cues + back button parity).
+  - **Gesture Collision Avoidance on Tall Scrollable Cards:** Flag primary swipe-up triggers on tall vertical cards where vertical touch movement overlaps with natural page scrolling; prefer **double-tap / double-click** on the card face for primary drill-down (`Overview` → `Holdings`), reserving deliberate swipe-up (guarded by `scrollDelta < 20`) for secondary analytical views (`Performance & What-If Simulator`), with 2-way horizontal swipes (`Holdings` ↔ `History`) and `Escape` / `fintrack:android-back` unwinding (`history` / `simulator` → `holdings` → `overview`).
+  - **No Redundant Bottom Switchers on Swipeable Decks:** Flag arrow buttons or duplicate horizontal pill strips placed beneath horizontal swipe decks; expect only a minimal centered pagination indicator (`dots` + `X/N` `tabular-nums` counter).
 - **Dismissal, Hardware Back & Draft Safety:** Check every modal, bottom sheet, dropdown menu, inline editor, and full-screen mobile sub-view for:
   - **Pull-down-at-top dismissal** (`scrollTop <= 2`) on mobile bottom/detail sheets.
   - **`fintrack:android-back` listener** (dispatched by `AppShell.tsx` on Capacitor `backButton`, requiring `e.preventDefault()` when an overlay/sub-stage is open).
@@ -53,7 +56,7 @@ Inspect the frontend shell, views, shared utilities, styles, and service worker:
 - **Horizontal overflow:** Verify flex/grid children inside cards, headers, tables, and carousels use `min-w-0`, `max-w-full`, `truncate`, `overflow-x-clip` / `overflow-x-auto`.
 - **Numeric alignment:** Flag currency amounts, percentages, counts, timestamps, version badges, and live KPI readouts that animate or align in columns/cards without `tabular-nums`.
 - **UTF-8 / Mojibake hygiene:** Scan all TSX/TS/CSS/JS/JSON files for broken UTF-8 sequences (`Ã`, `â‚¹`, `Â·`, `â€”`, `\uFFFD`) affecting symbols like `₹`, `·`, `—`, `→`, `⇄`, or `≤`.
-- **Service Worker & version sync:** Inspect `frontend/public/sw.js` (`CACHE_NAME`, `APP_ROUTES`, `CORE_ASSETS`, `fetch` strategies) against `frontend/src/app/` routes, `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`), `frontend/android/app/build.gradle` (`versionCode`, `versionName`), and `backend/app/main.py` APK fallback order for stale versions or unbusted cache risk.
+- **Service Worker & version sync:** Inspect `frontend/public/sw.js` (`CACHE_NAME` `fintrack-pwa-v28` baseline, `APP_ROUTES`, `CORE_ASSETS`, `fetch` strategies) against `frontend/src/app/` routes, `frontend/src/lib/db.ts` (Dexie `v8` `storesV8` including `investment_strategies`, `strategy_trades`, `strategy_holdings_cmp`), `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`), `frontend/android/app/build.gradle` (`versionCode`, `versionName`), and `backend/app/main.py` APK fallback order for stale versions or unbusted cache risk.
 
 ### 4. Dark & Light Theme Parity (`globals.css` & `.keep-dark-card`)
 - Cross-reference utility classes used in components against `html.light` overrides in `frontend/src/app/globals.css`.
@@ -62,7 +65,7 @@ Inspect the frontend shell, views, shared utilities, styles, and service worker:
   - Pinned table first-column backgrounds (`bg-[#141418]`, `bg-[#16161A]`) missing opaque `html.light` overrides so scrolled columns bleed through.
   - Low-contrast text, badges, placeholders, or SVG grid/axis strokes (`rgba(255,255,255,0.1)`, `text-rose-200/75`, `text-zinc-500`) in Light mode.
   - Intentional dark-card regions (credit card art, sealed vaults, metallic showcases) missing `.keep-dark-card`, or `.keep-dark-card` opacity modifiers (like `text-zinc-300/90`) that bypass selector overrides.
-  - Modal backdrops (`bg-black/75`, `bg-black/80`) and native `<input>` / `<select>` `color-scheme` behavior across both themes.
+  - Modal backdrops (`bg-black/75`, `bg-black/80`) and Android WebView form controls: flag native `<datalist>` popups in modals/sheets (require quick-select chip bars + clean text inputs instead), unstyled `<input type="date">` / `<select>` missing `appearance-none min-h-[42px]`, or missing `color-scheme` + `::-webkit-calendar-picker-indicator` Light/Dark overrides in `globals.css`.
 
 ### 5. Out-of-the-Box Native Interaction Opportunities (CRED / Duolingo / Swiggy Bar)
 Identify remaining static lists, dense modals, or manual flows that can advance beyond baseline rotary/deck/slider gestures grounded in FinTrack's actual data model:

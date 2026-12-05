@@ -11,7 +11,7 @@ from .database import db_session
 from .models import StrategyQuoteRequestItem
 from .utils import now_utc_iso
 
-_VALID_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-=&^]{0,24}$")
+_VALID_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-&]{0,20}$")
 
 
 def get_cache_ttl_seconds() -> int:
@@ -89,7 +89,7 @@ def _fetch_indianapi_price(base_ticker: str, exchange_hint: Optional[str] = None
     api_key = os.environ.get("INDIANAPI_KEY", "").strip()
     if not api_key:
         return None
-    encoded = urllib.parse.quote(base_ticker)
+    encoded = urllib.parse.quote(base_ticker, safe="")
     url = f"https://stock.indianapi.in/stock?name={encoded}"
     data = _http_get_json(url, headers={"X-Api-Key": api_key})
     if not data:
@@ -119,8 +119,8 @@ def _fetch_twelvedata_price(symbol: str) -> Optional[float]:
     api_key = os.environ.get("TWELVEDATA_API_KEY", "").strip()
     if not api_key:
         return None
-    encoded_sym = urllib.parse.quote(symbol)
-    encoded_key = urllib.parse.quote(api_key)
+    encoded_sym = urllib.parse.quote(symbol, safe="/")
+    encoded_key = urllib.parse.quote(api_key, safe="")
 
     price_data = _http_get_json(f"https://api.twelvedata.com/price?symbol={encoded_sym}&apikey={encoded_key}")
     if price_data and "price" in price_data:

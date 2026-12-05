@@ -262,7 +262,7 @@ class StrategyQuoteRequestItem(BaseModel):
 
 
 class StrategyQuoteRequest(BaseModel):
-    items: List[StrategyQuoteRequestItem] = Field(default_factory=list)
+    items: List[StrategyQuoteRequestItem] = Field(default_factory=list, max_length=100)
     force: bool = False
 
 

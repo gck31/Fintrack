@@ -1,7 +1,7 @@
-fastapi>=0.165.0
+fastapi>=0.165.2
 uvicorn[standard]>=0.55.0
 pydantic>=2.14.4
 qrcode[pil]>=8.2
 pillow>=13.0.0
 python-multipart>=0.0.34
-yfinance>=0.2.50
+yfinance>=1.8.0
