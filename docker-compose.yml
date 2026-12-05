@@ -9,7 +9,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./seed-data:/app/seed-data:ro
-      - ./frontend/android/app/build/outputs/apk/debug:/app/apk_releases:ro
+      - ./frontend/android/app/release:/app/apk_releases:ro
     environment:
       - FINTRACK_DB_PATH=/app/data/finance.db
       - SEED_DIR=/app/seed-data
@@ -17,7 +17,7 @@ services:
       - BACKEND_PORT=${BACKEND_PORT:-8000}
       - HOST_LAN_IP=${HOST_LAN_IP:-}
       - FINTRACK_SYNC_TOKEN=${FINTRACK_SYNC_TOKEN:-}
-      - FINTRACK_LATEST_APK_VERSION=1.1.0
+      - FINTRACK_LATEST_APK_VERSION=2.0.0
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]

@@ -11,3 +11,6 @@ z.rough
 .vscode
 *.tsbuildinfo
 frontend/android/.idea*
+frontend/android/app/meta
+frontend/android/app/release/
+frontend/android/app/build/
