@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import {
   ArrowDown,
   ArrowLeft,
@@ -59,6 +59,8 @@ import {
 } from "@/lib/strategyLedger";
 import { syncWithServer } from "@/lib/sync";
 import { HelpTip } from "../HelpUI";
+import { LiquidPourOverlay } from "../LiquidPourOverlay";
+import { PondRipple } from "../PondRipple";
 
 type ViewMode = "overview" | "holdings" | "history" | "simulator";
 type HoldingsTab = "strategy" | "overlap";
@@ -171,6 +173,38 @@ function slugifyId(raw: string): string {
   );
 }
 
+function HoldingsPourSection({
+  label,
+  countText,
+  children,
+}: {
+  label: string;
+  countText: string;
+  children: React.ReactNode;
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const { scrollYProgress } = useScroll({
+    target: listRef,
+    offset: ["start 85%", "end 95%"],
+  });
+  const pourProgress = useSpring(scrollYProgress, {
+    stiffness: 160,
+    damping: 26,
+    restDelta: 0.001,
+  });
+
+  return (
+    <div
+      ref={listRef}
+      aria-label={`${label} (${countText})`}
+      className="relative overflow-hidden rounded-2xl p-2 sm:p-2.5 border border-white/[0.06] bg-[#0D0D0F]/35"
+    >
+      <LiquidPourOverlay progress={pourProgress} />
+      <div className="relative z-10 space-y-2.5">{children}</div>
+    </div>
+  );
+}
+
 export function StrategyLedgerTool({
   autoOpenAction = false,
   focusTicker = null,
@@ -240,6 +274,14 @@ export function StrategyLedgerTool({
   const [simReturnPct, setSimReturnPct] = useState(12);
   const [simYears, setSimYears] = useState<1 | 3 | 5>(1);
   const simInitStrategyRef = useRef<string>("");
+  const [activeSlider, setActiveSlider] = useState<"capital" | "return" | null>(null);
+
+  // Flashlight Spotlight & Book Flip direction state
+  const [spotlightTicker, setSpotlightTicker] = useState<string | null>(
+    focusTicker ? focusTicker.trim().toUpperCase() : null
+  );
+  const [spotlightSector, setSpotlightSector] = useState<string | null>(null);
+  const prevViewModeRef = useRef<ViewMode>("overview");
 
   // Gesture refs
   const heroTouchRef = useRef<{
@@ -344,6 +386,14 @@ export function StrategyLedgerTool({
       // Ignore quota errors
     }
   }, [hydrated, sourceFilter, selectedStrategyId, viewMode]);
+
+  useEffect(() => {
+    prevViewModeRef.current = viewMode;
+  }, [viewMode]);
+
+  useEffect(() => {
+    setSpotlightSector(null);
+  }, [selectedStrategyId]);
 
   // Capture-phase Escape & Android Hardware Back handling so inner sheets/views unwind before leaving tool
   useEffect(() => {
@@ -1062,7 +1112,7 @@ export function StrategyLedgerTool({
                 }}
                 className={`shrink-0 whitespace-nowrap cursor-pointer min-h-[40px] rounded-xl px-3 py-2 text-xs font-semibold border transition active:scale-95 ${
                   active
-                    ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                    ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300 liquid-glass-pill"
                     : "bg-[#16161A] border-white/[0.08] text-zinc-400 hover:text-white"
                 }`}
               >
@@ -1102,12 +1152,13 @@ export function StrategyLedgerTool({
             type="button"
             onClick={() => void handleFetchCmps(false)}
             disabled={fetchingQuotes || !activeStrategy}
-            className="cursor-pointer min-h-[40px] whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#16161A] border border-white/[0.09] px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white hover:border-emerald-500/40 active:scale-95 transition disabled:opacity-50 shrink-0"
+            className="relative overflow-hidden cursor-pointer min-h-[40px] whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#16161A] border border-white/[0.09] px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white hover:border-emerald-500/40 active:scale-95 transition disabled:opacity-50 shrink-0"
           >
+            <PondRipple tone="emerald" hapticMs={false} />
             <RefreshCw
-              className={`h-3.5 w-3.5 text-emerald-400 shrink-0 ${fetchingQuotes ? "animate-spin" : ""}`}
+              className={`relative z-10 h-3.5 w-3.5 text-emerald-400 shrink-0 ${fetchingQuotes ? "animate-spin" : ""}`}
             />
-            <span>{fetchingQuotes ? "Fetching..." : "Fetch CMPs"}</span>
+            <span className="relative z-10">{fetchingQuotes ? "Fetching..." : "Fetch CMPs"}</span>
           </button>
         </div>
       </div>
@@ -1151,15 +1202,29 @@ export function StrategyLedgerTool({
           </button>
         </div>
       ) : (
-        <AnimatePresence mode="wait">
+        <div style={{ perspective: 1200 }}>
+          <AnimatePresence mode="wait">
           {/* VIEW 1: OVERVIEW HERO DECK */}
           {viewMode === "overview" && activeStrategy && activeSummary && (
             <motion.div
               key="view-overview"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.18 }}
+              initial={
+                prevViewModeRef.current === "history"
+                  ? { opacity: 0, rotateY: 16, scale: 0.985 }
+                  : prevViewModeRef.current === "simulator"
+                  ? { opacity: 0, rotateY: -16, scale: 0.985 }
+                  : { opacity: 0, y: 10 }
+              }
+              animate={{ opacity: 1, rotateY: 0, y: 0, scale: 1 }}
+              exit={
+                viewMode === ("history" as ViewMode)
+                  ? { opacity: 0, rotateY: 16, scale: 0.985 }
+                  : viewMode === ("simulator" as ViewMode)
+                  ? { opacity: 0, rotateY: -16, scale: 0.985 }
+                  : { opacity: 0, y: -10 }
+              }
+              style={{ transformStyle: "preserve-3d", transformOrigin: "center center" }}
+              transition={{ type: "spring", stiffness: 310, damping: 28 }}
               data-no-tab-swipe="true"
               className="space-y-3"
             >
@@ -1376,9 +1441,13 @@ export function StrategyLedgerTool({
                       </div>
                     </div>
 
-                    {/* Budget Cap & 1-Yr Review Status (when configured) */}
+                    {/* Budget Cap & 1-Yr Review Status (Sunset Horizon + Pour Scroll) */}
                     {(activeStrategy.target_budget || activeStrategy.review_end_date) && (
-                      <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-3.5 space-y-2.5">
+                      <div className="relative overflow-hidden rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-3.5 space-y-2.5">
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-4 top-0 h-[1.5px] rounded-full bg-gradient-to-r from-amber-400/75 via-emerald-400/75 to-teal-400/60"
+                        />
                         {activeStrategy.target_budget && activeStrategy.target_budget > 0 && (
                           <div className="space-y-1.5">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1395,16 +1464,19 @@ export function StrategyLedgerTool({
                                 )}
                               </span>
                             </div>
-                            <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  (activeSummary.budgetUsedPct ?? 0) > 100
-                                    ? "bg-rose-500"
-                                    : "bg-gradient-to-r from-emerald-500 to-amber-400"
-                                }`}
-                                style={{
+                            <div className="h-2.5 w-full rounded-full sunset-horizon-track overflow-hidden">
+                              <motion.div
+                                key={`budget-pour-${activeStrategy.id}`}
+                                initial={{ width: 0 }}
+                                animate={{
                                   width: `${Math.min(100, Math.max(0, activeSummary.budgetUsedPct ?? 0))}%`,
                                 }}
+                                transition={{ type: "spring", stiffness: 105, damping: 20, mass: 0.9 }}
+                                className={`h-full rounded-full ${
+                                  (activeSummary.budgetUsedPct ?? 0) > 100
+                                    ? "bg-gradient-to-r from-amber-500 to-rose-500"
+                                    : "bg-gradient-to-r from-amber-400 via-emerald-400 to-emerald-500"
+                                }`}
                               />
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-zinc-400">
@@ -1432,23 +1504,42 @@ export function StrategyLedgerTool({
                           (() => {
                             const review = computeReviewStatus(activeStrategy.review_end_date);
                             if (!review) return null;
+                            const elapsedPct = Math.min(
+                              100,
+                              Math.max(5, ((365 - Math.max(0, review.daysLeft)) / 365) * 100)
+                            );
                             return (
-                              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-xs">
-                                <span className="inline-flex items-center gap-1.5 text-zinc-400">
-                                  <CalendarClock className="h-3.5 w-3.5 text-amber-400" />
-                                  <span>1-Yr Trial Review</span>
-                                </span>
-                                <span
-                                  className={`font-mono tabular-nums font-semibold ${
-                                    review.tone === "emerald"
-                                      ? "text-emerald-400"
-                                      : review.tone === "amber"
-                                      ? "text-amber-400"
-                                      : "text-rose-400"
-                                  }`}
-                                >
-                                  {review.label}
-                                </span>
+                              <div className="space-y-1.5 pt-1.5 border-t border-white/[0.06] text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                                    <CalendarClock className="h-3.5 w-3.5 text-amber-400" />
+                                    <span>1-Yr Trial Review</span>
+                                  </span>
+                                  <span
+                                    className={`font-mono tabular-nums font-semibold ${
+                                      review.tone === "emerald"
+                                        ? "text-emerald-400"
+                                        : review.tone === "amber"
+                                        ? "text-amber-400"
+                                        : "text-rose-400"
+                                    }`}
+                                  >
+                                    {review.label}
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full sunset-horizon-track overflow-hidden">
+                                  <motion.div
+                                    key={`trial-pour-${activeStrategy.id}`}
+                                    initial={{ width: 0 }}
+                                    animate={{ width: `${elapsedPct}%` }}
+                                    transition={{ type: "spring", stiffness: 95, damping: 20 }}
+                                    className={`h-full rounded-full ${
+                                      review.tone === "rose"
+                                        ? "bg-gradient-to-r from-amber-500 to-rose-500"
+                                        : "bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400"
+                                    }`}
+                                  />
+                                </div>
                               </div>
                             );
                           })()}
@@ -1460,10 +1551,11 @@ export function StrategyLedgerTool({
                       <button
                         type="button"
                         onClick={() => openActionSheet()}
-                        className="cursor-pointer w-full min-h-[44px] whitespace-nowrap px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 active:scale-[0.98] transition"
+                        className="relative overflow-hidden cursor-pointer w-full min-h-[44px] whitespace-nowrap px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 active:scale-[0.98] transition"
                       >
-                        <Plus className="h-4 w-4 shrink-0 stroke-[2.5]" />
-                        <span>Log Action</span>
+                        <PondRipple tone="neutral" hapticMs={false} />
+                        <Plus className="relative z-10 h-4 w-4 shrink-0 stroke-[2.5]" />
+                        <span className="relative z-10">Log Action</span>
                       </button>
                     </div>
 
@@ -1746,12 +1838,30 @@ export function StrategyLedgerTool({
                       </button>
                     </div>
 
+                    <HoldingsPourSection
+                      label="Holdings Pour"
+                      countText={`${sortedStrategyHoldings.length} stocks`}
+                    >
+                    <div className="group/holdings space-y-2.5">
                     {sortedStrategyHoldings.map((h) => {
                       const isEditingCmp = editingCmpTicker === h.ticker;
+                      const isSpotlighted = spotlightTicker === h.ticker;
+                      const hasSpotlight = spotlightTicker !== null;
                       return (
                         <div
                           key={h.ticker}
-                          className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 space-y-3"
+                          onClick={(e) => {
+                            if (isInteractiveTarget(e.target)) return;
+                            triggerHaptic(10);
+                            setSpotlightTicker((cur) => (cur === h.ticker ? null : h.ticker));
+                          }}
+                          className={`rounded-2xl bg-[#0D0D0F] border p-3.5 space-y-3 transition-all duration-200 cursor-pointer ${
+                            hasSpotlight
+                              ? isSpotlighted
+                                ? "opacity-100 scale-[1.01] border-emerald-500/45 shadow-[0_8px_28px_rgba(16,185,129,0.14)] ring-1 ring-emerald-500/20"
+                                : "opacity-60 scale-[0.995] border-white/[0.06]"
+                              : "border-white/[0.08] sm:group-hover/holdings:opacity-75 hover:!opacity-100 hover:scale-[1.01] hover:border-emerald-500/35"
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -1810,6 +1920,23 @@ export function StrategyLedgerTool({
                               >
                                 <Plus className="h-4 w-4" />
                               </button>
+                            </div>
+                          </div>
+
+                          {/* Portfolio Weight Pour Bar (whileInView) */}
+                          <div className="space-y-1">
+                            <div className="h-1.5 w-full rounded-full sunset-horizon-track overflow-hidden">
+                              <motion.div
+                                initial={{ scaleX: 0 }}
+                                whileInView={{ scaleX: 1 }}
+                                viewport={{ once: true, amount: 0.25 }}
+                                transition={{ type: "spring", stiffness: 120, damping: 22 }}
+                                className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-emerald-500"
+                                style={{
+                                  width: `${Math.min(100, Math.max(2, h.portfolioSharePct))}%`,
+                                  transformOrigin: "left",
+                                }}
+                              />
                             </div>
                           </div>
 
@@ -1895,6 +2022,8 @@ export function StrategyLedgerTool({
                         </div>
                       );
                     })}
+                    </div>
+                    </HoldingsPourSection>
                   </div>
                 )
               ) : /* Tab B: Cross-Strategy Ticker Overlap */ overlapItems.length === 0 ? (
@@ -1904,11 +2033,28 @@ export function StrategyLedgerTool({
                     : "No open holdings across strategies yet."}
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  {overlapItems.map((item) => (
+                <HoldingsPourSection
+                  label="Overlap Pour"
+                  countText={`${overlapItems.length} tickers`}
+                >
+                <div className="group/overlap space-y-2.5">
+                  {overlapItems.map((item) => {
+                    const isSpot = spotlightTicker === item.ticker;
+                    const hasSpot = spotlightTicker !== null;
+                    return (
                     <div
                       key={item.key}
-                      className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-3.5 space-y-2.5"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setSpotlightTicker((cur) => (cur === item.ticker ? null : item.ticker));
+                      }}
+                      className={`rounded-2xl bg-[#0D0D0F] border p-3.5 space-y-2.5 transition-all duration-200 cursor-pointer ${
+                        hasSpot
+                          ? isSpot
+                            ? "opacity-100 scale-[1.01] border-emerald-500/45 shadow-[0_8px_28px_rgba(16,185,129,0.14)]"
+                            : "opacity-60 scale-[0.995] border-white/[0.06]"
+                          : "border-white/[0.08] sm:group-hover/overlap:opacity-75 hover:!opacity-100 hover:scale-[1.01] hover:border-emerald-500/35"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1966,8 +2112,10 @@ export function StrategyLedgerTool({
                         ))}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
+                </HoldingsPourSection>
               )}
 
               <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2000,14 +2148,15 @@ export function StrategyLedgerTool({
             </motion.div>
           )}
 
-          {/* VIEW 3: TRADE LOG / HISTORY (← from Overview or Swipe Right from Holdings; Swipe Left -> Holdings) */}
+          {/* VIEW 3: TRADE LOG / HISTORY (Book Flip page turn from Overview) */}
           {viewMode === "history" && activeStrategy && activeSummary && (
             <motion.div
               key="view-history"
-              initial={{ opacity: 0, x: -18 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -18 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0, rotateY: -18, x: -16, scale: 0.98 }}
+              animate={{ opacity: 1, rotateY: 0, x: 0, scale: 1 }}
+              exit={{ opacity: 0, rotateY: -18, x: -16, scale: 0.98 }}
+              style={{ transformStyle: "preserve-3d", transformOrigin: "left center" }}
+              transition={{ type: "spring", stiffness: 310, damping: 28 }}
               data-no-tab-swipe="true"
               onTouchStart={(e) => {
                 if (e.touches.length !== 1) return;
@@ -2220,14 +2369,15 @@ export function StrategyLedgerTool({
             </motion.div>
           )}
 
-          {/* VIEW 4: STRATEGY PERFORMANCE & "WHAT-IF" SIMULATOR (Swipe ↑ from Overview, Swipe ↓ to return) */}
+          {/* VIEW 4: STRATEGY PERFORMANCE & "WHAT-IF" SIMULATOR (Book Flip from Overview) */}
           {viewMode === "simulator" && activeStrategy && activeSummary && (
             <motion.div
               key="view-simulator"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 20 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0, rotateY: 16, y: 14, scale: 0.98 }}
+              animate={{ opacity: 1, rotateY: 0, y: 0, scale: 1 }}
+              exit={{ opacity: 0, rotateY: 16, y: 14, scale: 0.98 }}
+              style={{ transformStyle: "preserve-3d", transformOrigin: "center center" }}
+              transition={{ type: "spring", stiffness: 310, damping: 28 }}
               data-no-tab-swipe="true"
               onTouchStart={(e) => {
                 if (e.touches.length !== 1) return;
@@ -2372,6 +2522,8 @@ export function StrategyLedgerTool({
                                 const segLen = Math.max(0, frac * circ);
                                 const dashOffset = -offset;
                                 offset += segLen;
+                                const isDimmed = spotlightSector !== null && spotlightSector !== sec.label;
+                                const isSpot = spotlightSector === sec.label;
                                 return (
                                   <circle
                                     key={sec.label}
@@ -2380,9 +2532,14 @@ export function StrategyLedgerTool({
                                     r={r}
                                     fill="none"
                                     stroke={sec.color}
-                                    strokeWidth="18"
+                                    strokeWidth={isSpot ? "21" : "18"}
+                                    strokeOpacity={isDimmed ? 0.35 : 1}
                                     strokeDasharray={`${Math.max(0, segLen - 1.2)} ${circ}`}
                                     strokeDashoffset={dashOffset}
+                                    className="transition-all duration-200 cursor-pointer"
+                                    onClick={() =>
+                                      setSpotlightSector((cur) => (cur === sec.label ? null : sec.label))
+                                    }
                                   />
                                 );
                               })}
@@ -2415,27 +2572,44 @@ export function StrategyLedgerTool({
                         );
                       })()}
 
-                      <div className="flex-1 w-full min-w-0 space-y-1.5">
-                        {simulatorChartsData.sectors.map((sec) => (
-                          <div
-                            key={sec.label}
-                            className="flex items-center justify-between gap-2 text-[11px]"
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className="h-2.5 w-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: sec.color }}
-                              />
-                              <span className="text-zinc-300 truncate">{sec.label}</span>
-                            </div>
-                            <div className="font-mono tabular-nums text-zinc-200 shrink-0">
-                              <span className="font-semibold">{sec.pct.toFixed(1)}%</span>
-                              <span className="text-zinc-500 ml-1.5">
-                                {formatStrategyCompact(sec.value, activeStrategy.currency)}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
+                      <div className="group/sectors flex-1 w-full min-w-0 space-y-1.5">
+                        {simulatorChartsData.sectors.map((sec) => {
+                          const isSpot = spotlightSector === sec.label;
+                          const isDimmed = spotlightSector !== null && !isSpot;
+                          return (
+                            <button
+                              key={sec.label}
+                              type="button"
+                              onMouseEnter={() => setSpotlightSector(sec.label)}
+                              onMouseLeave={() => setSpotlightSector(null)}
+                              onClick={() => {
+                                triggerHaptic(10);
+                                setSpotlightSector((cur) => (cur === sec.label ? null : sec.label));
+                              }}
+                              className={`cursor-pointer w-full flex items-center justify-between gap-2 text-[11px] rounded-lg px-1.5 py-0.5 transition-all duration-150 ${
+                                isSpot
+                                  ? "opacity-100 scale-[1.01] bg-white/[0.06]"
+                                  : isDimmed
+                                  ? "opacity-45"
+                                  : "sm:group-hover/sectors:opacity-65 hover:!opacity-100 hover:bg-white/[0.04]"
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="h-2.5 w-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: sec.color }}
+                                />
+                                <span className="text-zinc-300 truncate">{sec.label}</span>
+                              </div>
+                              <div className="font-mono tabular-nums text-zinc-200 shrink-0">
+                                <span className="font-semibold">{sec.pct.toFixed(1)}%</span>
+                                <span className="text-zinc-500 ml-1.5">
+                                  {formatStrategyCompact(sec.value, activeStrategy.currency)}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
@@ -2511,14 +2685,26 @@ export function StrategyLedgerTool({
                             );
                             const overTarget =
                               targetPct !== null && r.portfolioSharePct > targetPct * 1.35;
+                            const isDimmed = spotlightTicker !== null && spotlightTicker !== r.ticker;
+                            const isSpot = spotlightTicker === r.ticker;
                             return (
-                              <g key={r.ticker}>
+                              <g
+                                key={r.ticker}
+                                opacity={isDimmed ? 0.35 : 1}
+                                className="cursor-pointer transition-opacity duration-150"
+                                onMouseEnter={() => setSpotlightTicker(r.ticker)}
+                                onMouseLeave={() => setSpotlightTicker(null)}
+                                onClick={() => {
+                                  triggerHaptic(10);
+                                  setSpotlightTicker((cur) => (cur === r.ticker ? null : r.ticker));
+                                }}
+                              >
                                 <text
                                   x={0}
                                   y={y + 13}
                                   fill="currentColor"
                                   fontSize="9.5"
-                                  fontWeight="600"
+                                  fontWeight={isSpot ? "800" : "600"}
                                   className="font-mono"
                                 >
                                   {r.ticker.slice(0, 10)}
@@ -2530,7 +2716,7 @@ export function StrategyLedgerTool({
                                   height={11}
                                   rx={4}
                                   fill="currentColor"
-                                  fillOpacity="0.09"
+                                  fillOpacity={isSpot ? "0.18" : "0.09"}
                                 />
                                 <rect
                                   x={labelW}
@@ -2546,6 +2732,7 @@ export function StrategyLedgerTool({
                                   textAnchor="end"
                                   fill="currentColor"
                                   fontSize="9.5"
+                                  fontWeight={isSpot ? "700" : "400"}
                                   className="font-mono tabular-nums"
                                 >
                                   {r.portfolioSharePct.toFixed(1)}%
@@ -2606,14 +2793,26 @@ export function StrategyLedgerTool({
                                 ? Math.max(3, (Math.abs(pnl) / maxAbs) * halfW)
                                 : 2;
                             const barX = isGain ? zeroX : zeroX - magW;
+                            const isDimmed = spotlightTicker !== null && spotlightTicker !== r.ticker;
+                            const isSpot = spotlightTicker === r.ticker;
                             return (
-                              <g key={r.ticker}>
+                              <g
+                                key={r.ticker}
+                                opacity={isDimmed ? 0.35 : 1}
+                                className="cursor-pointer transition-opacity duration-150"
+                                onMouseEnter={() => setSpotlightTicker(r.ticker)}
+                                onMouseLeave={() => setSpotlightTicker(null)}
+                                onClick={() => {
+                                  triggerHaptic(10);
+                                  setSpotlightTicker((cur) => (cur === r.ticker ? null : r.ticker));
+                                }}
+                              >
                                 <text
                                   x={0}
                                   y={y + 13}
                                   fill="currentColor"
                                   fontSize="9.5"
-                                  fontWeight="600"
+                                  fontWeight={isSpot ? "800" : "600"}
                                   className="font-mono"
                                 >
                                   {r.ticker.slice(0, 10)}
@@ -2632,7 +2831,7 @@ export function StrategyLedgerTool({
                                   textAnchor="end"
                                   fill={isGain ? "#10B981" : "#F43F5E"}
                                   fontSize="9.5"
-                                  fontWeight="600"
+                                  fontWeight={isSpot ? "800" : "600"}
                                   className="font-mono tabular-nums"
                                 >
                                   {isGain ? "+" : ""}
@@ -2801,7 +3000,7 @@ export function StrategyLedgerTool({
                 })()}
               </div>
 
-              {/* Interactive Sliders + Presets */}
+              {/* Interactive Sliders + Thumb-Safe Live Floating Readout Pills */}
               <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] p-4 space-y-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -2814,16 +3013,62 @@ export function StrategyLedgerTool({
                     </span>
                   </div>
 
-                  <input
-                    type="range"
-                    min={simBounds.min}
-                    max={simBounds.max}
-                    step={simBounds.step}
-                    value={simCapital}
-                    onChange={(e) => setSimCapital(Number(e.target.value))}
-                    aria-label="Simulated investment capital"
-                    className="w-full accent-emerald-500 cursor-pointer h-2 rounded-lg"
-                  />
+                  {(() => {
+                    const capFrac = Math.min(
+                      1,
+                      Math.max(
+                        0,
+                        (simCapital - simBounds.min) / Math.max(1, simBounds.max - simBounds.min)
+                      )
+                    );
+                    const pillLeft = `clamp(42px, calc(${(capFrac * 100).toFixed(2)}% + ${(
+                      8 -
+                      capFrac * 16
+                    ).toFixed(2)}px), calc(100% - 42px))`;
+                    return (
+                      <div className="relative pt-1 pb-1">
+                        <AnimatePresence>
+                          {activeSlider === "capital" && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 6, scale: 0.92 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: 4, scale: 0.92 }}
+                              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+                              style={{ left: pillLeft }}
+                              className="pointer-events-none absolute -top-9 z-20 -translate-x-1/2 whitespace-nowrap rounded-full liquid-glass border-emerald-400/50 px-2.5 py-1 text-[11px] font-mono font-bold tabular-nums text-white shadow-lg"
+                            >
+                              {formatStrategyMoney(simCapital, activeStrategy.currency)}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                        <div className="relative flex items-center">
+                          <div className="pointer-events-none absolute inset-x-0 h-2 rounded-full sunset-horizon-track overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400"
+                              style={{ width: `${(capFrac * 100).toFixed(1)}%` }}
+                            />
+                          </div>
+                          <input
+                            type="range"
+                            min={simBounds.min}
+                            max={simBounds.max}
+                            step={simBounds.step}
+                            value={simCapital}
+                            onPointerDown={() => setActiveSlider("capital")}
+                            onPointerUp={() => setActiveSlider(null)}
+                            onPointerCancel={() => setActiveSlider(null)}
+                            onTouchStart={() => setActiveSlider("capital")}
+                            onTouchEnd={() => setActiveSlider(null)}
+                            onFocus={() => setActiveSlider("capital")}
+                            onBlur={() => setActiveSlider(null)}
+                            onChange={(e) => setSimCapital(Number(e.target.value))}
+                            aria-label="Simulated investment capital"
+                            className="relative z-10 w-full accent-emerald-500 cursor-pointer h-5 bg-transparent"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     {(() => {
@@ -2886,16 +3131,65 @@ export function StrategyLedgerTool({
                       {simReturnPct.toFixed(1)}% / yr
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    min={-30}
-                    max={60}
-                    step={0.5}
-                    value={simReturnPct}
-                    onChange={(e) => setSimReturnPct(Number(e.target.value))}
-                    aria-label="Assumed annual return percentage"
-                    className="w-full accent-emerald-500 cursor-pointer h-2 rounded-lg"
-                  />
+                  {(() => {
+                    const retFrac = Math.min(1, Math.max(0, (simReturnPct - -30) / 90));
+                    const pillLeft = `clamp(38px, calc(${(retFrac * 100).toFixed(2)}% + ${(
+                      8 -
+                      retFrac * 16
+                    ).toFixed(2)}px), calc(100% - 38px))`;
+                    return (
+                      <div className="relative pt-1 pb-1">
+                        <AnimatePresence>
+                          {activeSlider === "return" && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 6, scale: 0.92 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: 4, scale: 0.92 }}
+                              transition={{ type: "spring", stiffness: 420, damping: 28 }}
+                              style={{ left: pillLeft }}
+                              className={`pointer-events-none absolute -top-9 z-20 -translate-x-1/2 whitespace-nowrap rounded-full liquid-glass px-2.5 py-1 text-[11px] font-mono font-bold tabular-nums shadow-lg ${
+                                simReturnPct >= 0
+                                  ? "border-emerald-400/50 text-emerald-300"
+                                  : "border-rose-400/50 text-rose-300"
+                              }`}
+                            >
+                              {simReturnPct >= 0 ? "+" : ""}
+                              {simReturnPct.toFixed(1)}%
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                        <div className="relative flex items-center">
+                          <div className="pointer-events-none absolute inset-x-0 h-2 rounded-full sunset-horizon-track overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                simReturnPct >= 0
+                                  ? "bg-gradient-to-r from-amber-400 to-emerald-400"
+                                  : "bg-gradient-to-r from-rose-500 to-amber-400"
+                              }`}
+                              style={{ width: `${(retFrac * 100).toFixed(1)}%` }}
+                            />
+                          </div>
+                          <input
+                            type="range"
+                            min={-30}
+                            max={60}
+                            step={0.5}
+                            value={simReturnPct}
+                            onPointerDown={() => setActiveSlider("return")}
+                            onPointerUp={() => setActiveSlider(null)}
+                            onPointerCancel={() => setActiveSlider(null)}
+                            onTouchStart={() => setActiveSlider("return")}
+                            onTouchEnd={() => setActiveSlider(null)}
+                            onFocus={() => setActiveSlider("return")}
+                            onBlur={() => setActiveSlider(null)}
+                            onChange={(e) => setSimReturnPct(Number(e.target.value))}
+                            aria-label="Assumed annual return percentage"
+                            className="relative z-10 w-full accent-emerald-500 cursor-pointer h-5 bg-transparent"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -2969,7 +3263,8 @@ export function StrategyLedgerTool({
               </div>
             </motion.div>
           )}
-        </AnimatePresence>
+          </AnimatePresence>
+        </div>
       )}
 
       {/* HOP 2: FAST EOD ACTION SHEET (Pull-down dismissible at scrollTop <= 2) */}
@@ -3008,7 +3303,7 @@ export function StrategyLedgerTool({
                   setActionSheetOpen(false);
                 }
               }}
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
             >
               <motion.div
                 onPanEnd={(_, info) => {
@@ -3336,7 +3631,7 @@ export function StrategyLedgerTool({
                   setStrategyModalOpen(false);
                 }
               }}
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
             >
               <motion.div
                 onPanEnd={(_, info) => {

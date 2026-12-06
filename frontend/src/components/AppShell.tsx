@@ -31,6 +31,9 @@ import {
   syncThemeToServer,
   type FinTrackTheme,
 } from "@/lib/theme";
+import { CelestialBackdrop } from "./CelestialBackdrop";
+import { GlassShatterOverlay, type GlassShatterBurst } from "./GlassShatterOverlay";
+import { PondRipple, triggerPondHaptic } from "./PondRipple";
 
 const NAV_ITEMS = [
   { href: "/cards", label: "Wallet (Cards & Vault)", shortLabel: "Wallet", icon: Wallet, isCenter: false },
@@ -58,6 +61,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<FinTrackTheme>("dark");
+  const [shatterBurst, setShatterBurst] = useState<GlassShatterBurst | null>(null);
+  const shatterTimerRef = useRef<number | null>(null);
   const [streak, setStreak] = useState<BudgetStreakInfo>({
     streakMonths: 0,
     currentMonthSpend: 0,
@@ -157,11 +162,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (backListenerHandle) {
         void backListenerHandle.remove();
       }
+      if (shatterTimerRef.current !== null) {
+        window.clearTimeout(shatterTimerRef.current);
+      }
     };
   }, [refreshMeta, triggerSync]);
 
-  const toggleTheme = () => {
+  const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     const next: FinTrackTheme = theme === "dark" ? "light" : "dark";
+    triggerPondHaptic(10);
+
+    if (
+      typeof window !== "undefined" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = rect.width > 0 ? rect.left + rect.width / 2 : window.innerWidth / 2;
+      const y = rect.height > 0 ? rect.top + rect.height / 2 : 36;
+      const id = Date.now();
+      setShatterBurst({ id, x, y, targetTheme: next });
+      if (shatterTimerRef.current !== null) {
+        window.clearTimeout(shatterTimerRef.current);
+      }
+      shatterTimerRef.current = window.setTimeout(() => {
+        setShatterBurst((cur) => (cur?.id === id ? null : cur));
+      }, 860);
+    }
+
     setTheme(next);
     persistThemeLocal(next);
     syncThemeToServer(next);
@@ -202,7 +229,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="fintrack-shell flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
+    <div className="fintrack-shell relative flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
+      <CelestialBackdrop theme={theme} />
+      <GlassShatterOverlay burst={shatterBurst} />
+
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
         <div className="flex items-center justify-between gap-2 px-5 py-6 border-b border-white/[0.06]">
@@ -234,9 +264,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`group relative flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors ${
+                className={`group relative overflow-hidden flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors ${
                   active
-                    ? "text-white bg-emerald-500/12 border border-emerald-500/25"
+                    ? "text-white bg-emerald-500/15 border border-emerald-500/30 liquid-glass-pill"
                     : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent"
                 }`}
               >
@@ -310,17 +340,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               onClick={() => triggerSync(false)}
               disabled={syncing}
-              className="mt-3 w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 py-2 text-xs font-semibold text-emerald-300 transition active:scale-[0.98] disabled:opacity-50"
+              className="relative overflow-hidden mt-3 w-full flex items-center justify-center gap-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 py-2 text-xs font-semibold text-emerald-300 transition active:scale-[0.98] disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-              {syncing ? "Syncing..." : "Sync Now"}
+              <PondRipple tone="emerald" />
+              <RefreshCw className={`relative z-10 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              <span className="relative z-10">{syncing ? "Syncing..." : "Sync Now"}</span>
             </button>
           </div>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 max-w-full md:pl-64 flex flex-col min-h-screen">
+      <div className="relative z-10 flex-1 min-w-0 max-w-full md:pl-64 flex flex-col min-h-screen">
         {/* Mobile Top Bar */}
         <header className="md:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
           <div className="h-14 flex items-center justify-between px-4">
@@ -352,14 +383,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
               <button
                 onClick={() => triggerSync(false)}
-                className="min-h-[40px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+                className="relative overflow-hidden min-h-[40px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
               >
+                <PondRipple tone="emerald" />
                 {online ? (
-                  <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
+                  <RefreshCw className={`relative z-10 h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
                 ) : (
-                  <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+                  <WifiOff className="relative z-10 h-3.5 w-3.5 text-amber-400" />
                 )}
-                <span>{pendingCount > 0 ? `${pendingCount}` : online ? "Sync" : "Offline"}</span>
+                <span className="relative z-10">{pendingCount > 0 ? `${pendingCount}` : online ? "Sync" : "Offline"}</span>
               </button>
             </div>
           </div>
@@ -420,7 +452,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {active && (
                   <motion.div
                     layoutId="mobile-tab-pill"
-                    className="absolute inset-0 rounded-xl bg-emerald-500/15 border border-emerald-500/25"
+                    className="absolute inset-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30 liquid-glass-pill"
                     transition={{ type: "spring", stiffness: 420, damping: 32 }}
                   />
                 )}
@@ -441,7 +473,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Sync Toast */}
       {toast && (
-        <div className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-40 rounded-xl bg-[#1C1C22] border border-emerald-500/35 px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
+        <div className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-40 rounded-xl liquid-glass border-emerald-500/35 px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
           {toast}
         </div>
       )}

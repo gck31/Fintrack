@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useScroll, useSpring } from "framer-motion";
 import {
   Archive,
   ArchiveRestore,
@@ -65,6 +65,7 @@ import { syncWithServer } from "@/lib/sync";
 import { CategoryChart, type CategorySlice } from "./CategoryChart";
 import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { LiquidPourOverlay } from "./LiquidPourOverlay";
 import {
   RotaryCategoryDialer,
   getShortCategoryLabel,
@@ -137,7 +138,18 @@ export function DashboardView() {
   const [actionAmountDraft, setActionAmountDraft] = useState("");
   const [rolloverDrafts, setRolloverDrafts] = useState<Record<string, RolloverItemOverride>>({});
   const lastProgressTapRef = useRef(0);
+  const expenseLedgerRef = useRef<HTMLDivElement | null>(null);
   const guide = useSectionGuide("dashboard");
+
+  const { scrollYProgress: expenseScrollProgress } = useScroll({
+    target: expenseLedgerRef,
+    offset: ["start 85%", "end 95%"],
+  });
+  const expensePourProgress = useSpring(expenseScrollProgress, {
+    stiffness: 160,
+    damping: 26,
+    restDelta: 0.001,
+  });
 
   const handleProgressTap = () => {
     const now = Date.now();
@@ -1122,12 +1134,13 @@ export function DashboardView() {
             </div>
           </div>
 
-          <div className="h-2.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+          <div className="h-2.5 w-full rounded-full sunset-horizon-track overflow-hidden">
             <motion.div
-              initial={false}
-              animate={{ width: `${monthProgress.pct}%` }}
-              transition={{ type: "spring", stiffness: 260, damping: 28 }}
-              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-emerald-400 to-amber-400"
+              initial={{ width: 0 }}
+              whileInView={{ width: `${monthProgress.pct}%` }}
+              viewport={{ once: true, amount: 0.25 }}
+              transition={{ type: "spring", stiffness: 140, damping: 24 }}
+              className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-teal-400"
             />
           </div>
         </div>
@@ -1259,6 +1272,8 @@ export function DashboardView() {
         </div>
       )}
 
+      {/* Scroll-Tracked Expense Ledger Container with Rising Glass-Vessel Liquid Pour */}
+      <div ref={expenseLedgerRef} className="space-y-4">
       {/* Mobile (< 1024px): Signature Half-Wheel Rotary Dialer or All List */}
       <div className="lg:hidden">
         {loading ? (
@@ -1266,24 +1281,31 @@ export function DashboardView() {
             Loading local ledger...
           </div>
         ) : mobileViewMode === "dialer" ? (
-          <RotaryCategoryDialer
-            slots={dialerSlots}
-            activeSlotId={dialerCategory}
-            onSelectSlot={setDialerCategory}
-            items={dialerItems}
-            selectedMonth={selectedMonth}
-            onTogglePaid={handleTogglePaid}
-            onOpenDetails={openActionSheet}
-            tagColors={tagColors}
-            onHaptic={() => triggerHaptic(10)}
-            emptyMessage={
-              statusFilter === "archived"
-                ? `No archived items in ${selectedMonth}.`
-                : "No expenses match the current filters."
-            }
-          />
+          <div className="relative overflow-hidden rounded-2xl">
+            <LiquidPourOverlay progress={expensePourProgress} />
+            <div className="relative z-10">
+              <RotaryCategoryDialer
+                slots={dialerSlots}
+                activeSlotId={dialerCategory}
+                onSelectSlot={setDialerCategory}
+                items={dialerItems}
+                selectedMonth={selectedMonth}
+                onTogglePaid={handleTogglePaid}
+                onOpenDetails={openActionSheet}
+                tagColors={tagColors}
+                onHaptic={() => triggerHaptic(10)}
+                emptyMessage={
+                  statusFilter === "archived"
+                    ? `No archived items in ${selectedMonth}.`
+                    : "No expenses match the current filters."
+                }
+              />
+            </div>
+          </div>
         ) : (
-          <div className="obsidian-card rounded-2xl p-3.5 space-y-3 w-full max-w-full min-w-0">
+          <div className="relative overflow-hidden obsidian-card rounded-2xl p-3.5 space-y-3 w-full max-w-full min-w-0">
+            <LiquidPourOverlay progress={expensePourProgress} />
+            <div className="relative z-10 space-y-3">
             {filteredItems.length === 0 ? (
               <div className="py-12 text-center text-sm text-zinc-500">
                 {statusFilter === "archived"
@@ -1328,6 +1350,20 @@ export function DashboardView() {
                           />
                         </div>
                       </button>
+                      <div className="h-[2px] w-full bg-white/[0.04] overflow-hidden">
+                        <motion.div
+                          initial={{ scaleX: 0 }}
+                          whileInView={{ scaleX: 1 }}
+                          viewport={{ once: true, amount: 0.25 }}
+                          transition={{ type: "spring", stiffness: 120, damping: 22 }}
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${totals.grand > 0 ? Math.min(100, Math.max(4, (group.subtotal / totals.grand) * 100)) : 0}%`,
+                            transformOrigin: "left",
+                            backgroundColor: catColor,
+                          }}
+                        />
+                      </div>
                       {!collapsed && (
                         <div className="p-2 space-y-2">{group.items.map(renderExpenseRow)}</div>
                       )}
@@ -1338,12 +1374,15 @@ export function DashboardView() {
             ) : (
               <div className="space-y-2">{filteredItems.map(renderExpenseRow)}</div>
             )}
+            </div>
           </div>
         )}
       </div>
 
       {/* Desktop (lg:) Spacious Ledger */}
-      <div className="hidden lg:block obsidian-card rounded-2xl p-5 space-y-4 w-full max-w-full min-w-0">
+      <div className="hidden lg:block relative overflow-hidden obsidian-card rounded-2xl p-5 space-y-4 w-full max-w-full min-w-0">
+        <LiquidPourOverlay progress={expensePourProgress} />
+        <div className="relative z-10 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="text-sm font-bold text-white">Expense Ledger</span>
@@ -1421,6 +1460,20 @@ export function DashboardView() {
                       />
                     </div>
                   </button>
+                  <div className="h-[2px] w-full bg-white/[0.04] overflow-hidden">
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true, amount: 0.25 }}
+                      transition={{ type: "spring", stiffness: 120, damping: 22 }}
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${totals.grand > 0 ? Math.min(100, Math.max(4, (group.subtotal / totals.grand) * 100)) : 0}%`,
+                        transformOrigin: "left",
+                        backgroundColor: catColor,
+                      }}
+                    />
+                  </div>
                   {!collapsed && (
                     <div className="p-3 space-y-1">{group.items.map(renderExpenseRow)}</div>
                   )}
@@ -1431,6 +1484,8 @@ export function DashboardView() {
         ) : (
           <div className="divide-y divide-white/[0.05]">{filteredItems.map(renderExpenseRow)}</div>
         )}
+        </div>
+      </div>
       </div>
 
       {/* Insights Slide-Up Sheet (Tier Breakdown, Live Caps & Category Chart) */}

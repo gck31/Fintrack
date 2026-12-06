@@ -162,11 +162,16 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
                 </div>
                 <div className="h-2 w-full rounded-full bg-white/[0.05] overflow-hidden">
                   <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${widthPct}%` }}
-                    transition={{ duration: 0.5, delay: idx * 0.03 }}
+                    initial={{ scaleX: 0 }}
+                    whileInView={{ scaleX: 1 }}
+                    viewport={{ once: true, amount: 0.25 }}
+                    transition={{ type: "spring", stiffness: 130, damping: 22, delay: idx * 0.025 }}
                     className="h-full rounded-full"
-                    style={{ backgroundColor: seg.color }}
+                    style={{
+                      width: `${widthPct}%`,
+                      transformOrigin: "left",
+                      backgroundColor: seg.color,
+                    }}
                   />
                 </div>
               </button>

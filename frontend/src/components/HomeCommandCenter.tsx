@@ -51,6 +51,7 @@ import {
   formatStrategyMoney,
 } from "@/lib/strategyLedger";
 import { getPendingDirtyCount, syncWithServer } from "@/lib/sync";
+import { PondRipple } from "./PondRipple";
 
 function triggerHaptic(ms = 10) {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -67,6 +68,29 @@ function getGreeting(): string {
   if (hr < 12) return "Good morning";
   if (hr < 17) return "Good afternoon";
   return "Good evening";
+}
+
+function getHorizonTheme() {
+  const hr = new Date().getHours();
+  if (hr >= 5 && hr < 12) {
+    return {
+      ambientGradient: "from-amber-400/20 via-emerald-400/10 to-transparent",
+      horizonBar: "from-amber-400 via-emerald-400 to-teal-400",
+      orbGlow: "bg-amber-400/15",
+    };
+  }
+  if (hr >= 12 && hr < 17) {
+    return {
+      ambientGradient: "from-emerald-400/16 via-teal-400/10 to-amber-400/10",
+      horizonBar: "from-emerald-400 via-teal-400 to-amber-400",
+      orbGlow: "bg-emerald-400/15",
+    };
+  }
+  return {
+    ambientGradient: "from-amber-500/22 via-rose-500/10 to-emerald-500/14",
+    horizonBar: "from-amber-400 via-orange-400 to-emerald-400",
+    orbGlow: "bg-amber-500/20",
+  };
 }
 
 function getTodayStrings() {
@@ -538,12 +562,27 @@ export function HomeCommandCenter() {
   };
 
   const statusTone = !online || pendingCount > 0 ? "amber" : "emerald";
+  const horizon = getHorizonTheme();
 
   return (
     <div className="space-y-5 sm:space-y-6 w-full max-w-full min-w-0">
-      {/* 1. Companion Avatar Hero Card */}
-      <section className="obsidian-card rounded-3xl p-4 sm:p-6 space-y-4 border border-white/[0.09]">
-        <div className="flex items-start justify-between gap-3">
+      {/* 1. Companion Avatar Hero Card (Liquid Glass + Sunset Horizon) */}
+      <section className="liquid-glass relative overflow-hidden rounded-3xl p-4 sm:p-6 space-y-4">
+        {/* Sunset Horizon Accent Backdrop */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-br ${horizon.ambientGradient}`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute -top-10 -right-10 h-36 w-36 rounded-full blur-2xl ${horizon.orbGlow}`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-6 top-0 h-[2px] rounded-full bg-gradient-to-r opacity-75 ${horizon.horizonBar}`}
+        />
+
+        <div className="relative z-10 flex items-start justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
             {/* Sleek Geometric Bot Companion Emblem */}
             <div className="relative shrink-0">
@@ -623,18 +662,19 @@ export function HomeCommandCenter() {
               setSearchOpen(true);
             }}
             aria-label="Quick Search"
-            className="cursor-pointer min-h-[40px] inline-flex items-center gap-2 rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/10 px-3 py-2 text-xs font-medium text-zinc-300 shrink-0 transition active:scale-95"
+            className="relative overflow-hidden cursor-pointer min-h-[40px] inline-flex items-center gap-2 rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/10 px-3 py-2 text-xs font-medium text-zinc-300 shrink-0 transition active:scale-95"
           >
-            <Search className="h-4 w-4 text-emerald-400" />
-            <span className="hidden sm:inline">Search</span>
-            <kbd className="hidden md:inline-block rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
+            <PondRipple tone="emerald" hapticMs={false} />
+            <Search className="relative z-10 h-4 w-4 text-emerald-400" />
+            <span className="relative z-10 hidden sm:inline">Search</span>
+            <kbd className="relative z-10 hidden md:inline-block rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
               ⌘K
             </kbd>
           </button>
         </div>
 
         {/* Live Local-Data Status Strip */}
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="relative z-10 grid grid-cols-3 gap-2.5">
           <Link
             href="/tools?tool=strategy-ledger"
             className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-emerald-500/35 p-3 min-w-0 transition"
@@ -698,47 +738,51 @@ export function HomeCommandCenter() {
         </div>
 
         {/* 2. Quick-Action Dock (<= 2 Hops) */}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="relative z-10 flex flex-wrap items-center gap-2 pt-1">
           <Link
             href="/tools?tool=strategy-ledger&action=log"
             onClick={() => triggerHaptic(10)}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-bold text-black shadow-md shadow-emerald-500/15 active:scale-95 transition"
+            className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-bold text-black shadow-md shadow-emerald-500/15 active:scale-95 transition"
           >
-            <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-            <span>Log EOD Trade</span>
+            <PondRipple tone="neutral" hapticMs={false} />
+            <Plus className="relative z-10 h-3.5 w-3.5 stroke-[2.5]" />
+            <span className="relative z-10">Log EOD Trade</span>
           </Link>
 
           <Link
             href="/tools?tool=daily-ledger&today=1"
             onClick={() => triggerHaptic(10)}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+            className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
           >
-            <CalendarDays className="h-3.5 w-3.5 text-emerald-400" />
-            <span>+ Daily Spend</span>
+            <PondRipple tone="emerald" hapticMs={false} />
+            <CalendarDays className="relative z-10 h-3.5 w-3.5 text-emerald-400" />
+            <span className="relative z-10">+ Daily Spend</span>
           </Link>
 
           <Link
             href="/expenses"
             onClick={() => triggerHaptic(10)}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+            className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
           >
-            <Receipt className="h-3.5 w-3.5 text-amber-400" />
-            <span>Monthly Expenses</span>
+            <PondRipple tone="amber" hapticMs={false} />
+            <Receipt className="relative z-10 h-3.5 w-3.5 text-amber-400" />
+            <span className="relative z-10">Monthly Expenses</span>
           </Link>
 
           <button
             type="button"
             onClick={() => void handleHomeSync()}
             disabled={syncing}
-            className="cursor-pointer min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition disabled:opacity-50"
+            className="relative overflow-hidden cursor-pointer min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition disabled:opacity-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
-            <span>{syncing ? "Syncing..." : "Sync Now"}</span>
+            <PondRipple tone="emerald" hapticMs={false} />
+            <RefreshCw className={`relative z-10 h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
+            <span className="relative z-10">{syncing ? "Syncing..." : "Sync Now"}</span>
           </button>
         </div>
 
         {syncToast && (
-          <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3.5 py-2 text-xs font-medium text-emerald-300">
+          <div className="relative z-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3.5 py-2 text-xs font-medium text-emerald-300">
             {syncToast}
           </div>
         )}
@@ -801,8 +845,9 @@ export function HomeCommandCenter() {
                       router.push(item.href);
                     }
                   }}
-                  className="cursor-pointer obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex flex-col justify-between gap-3 min-h-[116px] active:scale-[0.99]"
+                  className="relative overflow-hidden cursor-pointer obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex flex-col justify-between gap-3 min-h-[116px] active:scale-[0.99]"
                 >
+                  <PondRipple tone="emerald" hapticMs={false} />
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="h-8 w-8 rounded-xl bg-[#0D0D0F] border border-white/[0.08] flex items-center justify-center shrink-0">
@@ -820,6 +865,7 @@ export function HomeCommandCenter() {
                       type="button"
                       aria-label={`Unstar ${item.label}`}
                       title="Unstar from Home"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         triggerHaptic(10);
@@ -853,8 +899,9 @@ export function HomeCommandCenter() {
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Link
           href="/cards"
-          className="obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex items-center justify-between gap-3"
+          className="relative overflow-hidden obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex items-center justify-between gap-3"
         >
+          <PondRipple tone="amber" />
           <div className="flex items-center gap-3 min-w-0">
             <span className="h-10 w-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
               <Wallet className="h-5 w-5 text-amber-400" />
@@ -871,8 +918,9 @@ export function HomeCommandCenter() {
 
         <Link
           href="/tools"
-          className="obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex items-center justify-between gap-3"
+          className="relative overflow-hidden obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex items-center justify-between gap-3"
         >
+          <PondRipple tone="emerald" />
           <div className="flex items-center gap-3 min-w-0">
             <span className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
               <Flame className="h-5 w-5 text-emerald-400" />
@@ -903,7 +951,7 @@ export function HomeCommandCenter() {
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 24, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[82vh] flex flex-col obsidian-card rounded-3xl p-4 sm:p-5 space-y-3"
+              className="w-full max-w-lg max-h-[82vh] flex flex-col liquid-glass rounded-3xl p-4 sm:p-5 space-y-3"
             >
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -984,7 +1032,7 @@ export function HomeCommandCenter() {
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 40, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+              className="w-full max-w-lg max-h-[88vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
             >
               <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
               <div className="flex items-center justify-between gap-2">

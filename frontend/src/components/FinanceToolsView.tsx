@@ -306,6 +306,8 @@ export function FinanceToolsView() {
   const [mobileStage, setMobileStage] = useState<MobileToolStage>("slider");
   const [sliderIndex, setSliderIndex] = useState(0);
   const [sliderDir, setSliderDir] = useState<1 | -1>(1);
+  const [toolSwitchDir, setToolSwitchDir] = useState<1 | -1>(1);
+  const prevToolIndexRef = useRef<number>(0);
   const [isMobileScreen, setIsMobileScreen] = useState(false);
   const [toolOrder, setToolOrder] = useState<ActiveTool[]>(DEFAULT_TOOL_ORDER);
   const [reorderSheetOpen, setReorderSheetOpen] = useState(false);
@@ -337,6 +339,13 @@ export function FinanceToolsView() {
         .filter((t): t is (typeof TOOL_TABS)[number] => Boolean(t)),
     [toolOrder]
   );
+
+  useEffect(() => {
+    const idx = orderedTools.findIndex((t) => t.id === activeTool);
+    if (idx >= 0) {
+      prevToolIndexRef.current = idx;
+    }
+  }, [activeTool, orderedTools]);
 
   const persistToolOrder = useCallback(
     (nextOrder: ActiveTool[]) => {
@@ -439,10 +448,17 @@ export function FinanceToolsView() {
     setSliderIndex((prev) => (prev + dir + orderedTools.length) % orderedTools.length);
   };
 
-  const openToolFromSlider = (toolId: ActiveTool, idx: number) => {
-    triggerHaptic(10);
+  const selectActiveTool = (toolId: ActiveTool, idx: number) => {
+    const prevIdx = prevToolIndexRef.current;
+    setToolSwitchDir(idx >= prevIdx ? 1 : -1);
+    prevToolIndexRef.current = idx;
     setActiveTool(toolId);
     setSliderIndex(idx);
+  };
+
+  const openToolFromSlider = (toolId: ActiveTool, idx: number) => {
+    triggerHaptic(10);
+    selectActiveTool(toolId, idx);
     setMobileStage("params");
     scrollWorkspaceTop();
   };
@@ -971,8 +987,14 @@ export function FinanceToolsView() {
         />
 
         {/* Mobile (< 1024px) Full-Width Tool Swipe Slider */}
+        <AnimatePresence mode="wait" initial={false}>
         {mobileStage === "slider" && (
-          <div
+          <motion.div
+            key="tools-mobile-slider"
+            initial={{ opacity: 0, y: -14, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.985 }}
+            transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.85 }}
             data-no-tab-swipe="true"
             onTouchStart={(e) => {
               if (e.touches.length !== 1) return;
@@ -1006,7 +1028,7 @@ export function FinanceToolsView() {
                     onClick={() => openToolFromSlider(tab.id, idx)}
                     className={`shrink-0 min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
                       active
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300 liquid-glass-pill"
                         : "bg-[#16161A] border-white/[0.07] text-zinc-400 hover:text-white"
                     }`}
                   >
@@ -1120,12 +1142,17 @@ export function FinanceToolsView() {
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-          </div>
+          </motion.div>
         )}
 
         {/* Mobile (< 1024px) Stage Navigation Bar (when inside a tool) */}
         {mobileStage !== "slider" && (
-          <div
+          <motion.div
+            key="tools-mobile-topbar"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ type: "spring", stiffness: 320, damping: 30 }}
             ref={workspaceTopRef}
             className="lg:hidden flex items-center justify-between gap-2 scroll-mt-16"
           >
@@ -1188,8 +1215,9 @@ export function FinanceToolsView() {
             ) : (
               <span className="w-[40px] shrink-0" />
             )}
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         {/* Desktop Full Horizontal Pill Bar (lg:flex) */}
         <div
@@ -1207,31 +1235,84 @@ export function FinanceToolsView() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => {
-                  setActiveTool(tab.id);
-                  setSliderIndex(idx);
+                  triggerHaptic(10);
+                  selectActiveTool(tab.id, idx);
                 }}
-                className={`min-h-[38px] cursor-pointer inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
+                className={`relative min-h-[38px] cursor-pointer inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
                   active
-                    ? "bg-emerald-500 text-black shadow-sm"
+                    ? "text-black"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{tab.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="desktop-tool-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-xl bg-emerald-500 liquid-glass-pill"
+                  />
+                )}
+                <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className={mobileStage === "slider" ? "hidden lg:block" : "block"}>
+      <div
+        style={{ perspective: 1200 }}
+        className={mobileStage === "slider" ? "hidden lg:block" : "block silk-stage-enter"}
+      >
+      <AnimatePresence mode="wait" initial={false} custom={toolSwitchDir}>
+      <motion.div
+        key={activeTool}
+        custom={toolSwitchDir}
+        variants={{
+          enter: (d: 1 | -1) => ({
+            opacity: 0,
+            x: d * 68,
+            rotateY: d * -9,
+            skewX: d * -2.5,
+            scale: 0.98,
+          }),
+          center: {
+            opacity: 1,
+            x: 0,
+            rotateY: 0,
+            skewX: 0,
+            scale: 1,
+          },
+          exit: (d: 1 | -1) => ({
+            opacity: 0,
+            x: d * -68,
+            rotateY: d * 9,
+            skewX: d * 2.5,
+            scale: 0.98,
+          }),
+        }}
+        initial="enter"
+        animate="center"
+        exit="exit"
+        style={{ transformStyle: "preserve-3d" }}
+        transition={{ type: "spring", stiffness: 270, damping: 28, mass: 0.9 }}
+        className="relative overflow-hidden"
+      >
+      {/* Passing Diagonal Silk Specular Sheen */}
+      <motion.div
+        key={`silk-sheen-${activeTool}`}
+        aria-hidden="true"
+        initial={{ x: `${toolSwitchDir * -125}%`, opacity: 0.6 }}
+        animate={{ x: `${toolSwitchDir * 145}%`, opacity: 0 }}
+        transition={{ duration: 0.58, ease: [0.22, 1, 0.36, 1] }}
+        className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/15 to-transparent z-20"
+      />
       {activeTool === "emi" ? (
         <div className="space-y-6 w-full max-w-full min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
             {/* EMI Inputs */}
             <div
               className={`${
-                mobileStage === "params" ? "block" : "hidden lg:block"
+                mobileStage === "params" ? "block silk-stage-enter" : "hidden lg:block"
               } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -1475,7 +1556,7 @@ export function FinanceToolsView() {
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
                 className={`${
-                  mobileStage === "output" ? "block" : "hidden lg:block"
+                  mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
                     ? "touch-none select-none cursor-grab active:cursor-grabbing"
@@ -1635,7 +1716,7 @@ export function FinanceToolsView() {
                 onTouchStart={handleStageTouchStart}
                 onTouchEnd={handleLeftStageTouchEnd}
                 className={`${
-                  mobileStage === "left" ? "block" : "hidden lg:block"
+                  mobileStage === "left" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl overflow-hidden`}
               >
                 {mobileStage === "left" && (
@@ -1822,7 +1903,7 @@ export function FinanceToolsView() {
             data-no-tab-swipe="true"
             onTouchStart={handleStageTouchStart}
             onTouchEnd={handleRightStageTouchEnd}
-            className={mobileStage === "right" ? "block space-y-2" : "hidden lg:block"}
+            className={mobileStage === "right" ? "block silk-stage-enter space-y-2" : "hidden lg:block"}
           >
             {mobileStage === "right" && (
               <div className="lg:hidden flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px]">
@@ -1867,7 +1948,7 @@ export function FinanceToolsView() {
             {/* Investment Inputs */}
             <div
               className={`${
-                mobileStage === "params" ? "block" : "hidden lg:block"
+                mobileStage === "params" ? "block silk-stage-enter" : "hidden lg:block"
               } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
             >
               {/* Mode Selector Tabs */}
@@ -2136,7 +2217,7 @@ export function FinanceToolsView() {
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
                 className={`${
-                  mobileStage === "output" ? "block" : "hidden lg:block"
+                  mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
                     ? "touch-none select-none cursor-grab active:cursor-grabbing"
@@ -2277,7 +2358,7 @@ export function FinanceToolsView() {
                 onTouchStart={handleStageTouchStart}
                 onTouchEnd={handleLeftStageTouchEnd}
                 className={`${
-                  mobileStage === "left" ? "block" : "hidden lg:block"
+                  mobileStage === "left" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl overflow-hidden`}
               >
                 {mobileStage === "left" && (
@@ -2384,7 +2465,7 @@ export function FinanceToolsView() {
                   data-no-tab-swipe="true"
                   onTouchStart={handleStageTouchStart}
                   onTouchEnd={handleRightStageTouchEnd}
-                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-3"
+                  className="lg:hidden silk-stage-enter obsidian-card rounded-2xl p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
                     <button
@@ -2469,7 +2550,7 @@ export function FinanceToolsView() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
             <div
               className={`${
-                mobileStage === "params" ? "block" : "hidden lg:block"
+                mobileStage === "params" ? "block silk-stage-enter" : "hidden lg:block"
               } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -2638,7 +2719,7 @@ export function FinanceToolsView() {
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
                 className={`${
-                  mobileStage === "output" ? "block" : "hidden lg:block"
+                  mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
                     ? "touch-none select-none cursor-grab active:cursor-grabbing"
@@ -2746,7 +2827,7 @@ export function FinanceToolsView() {
                 onTouchStart={handleStageTouchStart}
                 onTouchEnd={handleLeftStageTouchEnd}
                 className={`${
-                  mobileStage === "left" ? "block" : "hidden lg:block"
+                  mobileStage === "left" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl overflow-hidden`}
               >
                 {mobileStage === "left" && (
@@ -2840,7 +2921,7 @@ export function FinanceToolsView() {
                   data-no-tab-swipe="true"
                   onTouchStart={handleStageTouchStart}
                   onTouchEnd={handleRightStageTouchEnd}
-                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-3"
+                  className="lg:hidden silk-stage-enter obsidian-card rounded-2xl p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
                     <button
@@ -2906,7 +2987,7 @@ export function FinanceToolsView() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
             <div
               className={`${
-                mobileStage === "params" ? "block" : "hidden lg:block"
+                mobileStage === "params" ? "block silk-stage-enter" : "hidden lg:block"
               } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -3071,7 +3152,7 @@ export function FinanceToolsView() {
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
                 className={`${
-                  mobileStage === "output" ? "block" : "hidden lg:block"
+                  mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
                     ? "touch-none select-none cursor-grab active:cursor-grabbing"
@@ -3209,7 +3290,7 @@ export function FinanceToolsView() {
                   data-no-tab-swipe="true"
                   onTouchStart={handleStageTouchStart}
                   onTouchEnd={handleLeftStageTouchEnd}
-                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-4"
+                  className="lg:hidden silk-stage-enter obsidian-card rounded-2xl p-4 space-y-4"
                 >
                   <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
                     <span className="text-zinc-400">Swipe right to return</span>
@@ -3264,7 +3345,7 @@ export function FinanceToolsView() {
                   data-no-tab-swipe="true"
                   onTouchStart={handleStageTouchStart}
                   onTouchEnd={handleRightStageTouchEnd}
-                  className="lg:hidden obsidian-card rounded-2xl p-4 space-y-3"
+                  className="lg:hidden silk-stage-enter obsidian-card rounded-2xl p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between text-[11px] pb-2 border-b border-white/[0.06]">
                     <button
@@ -3411,6 +3492,8 @@ export function FinanceToolsView() {
           focusTicker={strategyFocusTicker}
         />
       )}
+      </motion.div>
+      </AnimatePresence>
       </div>
 
       {/* Reorder Tools Sheet / Modal */}
@@ -3428,7 +3511,7 @@ export function FinanceToolsView() {
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 40, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+              className="w-full max-w-lg max-h-[88vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
             >
               <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
               <div className="flex items-center justify-between gap-2">
