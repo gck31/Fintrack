@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Bot,
   Check,
   ChevronDown,
   Copy,
@@ -26,9 +27,19 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Upload,
   Wifi,
 } from "lucide-react";
+import {
+  DEFAULT_OPENROUTER_MODEL,
+  fetchOpenRouterFreeModels,
+  getCachedFreeModels,
+  testOpenRouterConnection,
+  useAiConfig,
+  type AiSystemPersona,
+  type OpenRouterModelOption,
+} from "@/lib/aiAdvisor";
 import { db } from "@/lib/db";
 import {
   applyBackupSnapshotToDexie,
@@ -58,7 +69,7 @@ import {
 import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
-type SyncMode = "sync" | "app" | "backups";
+type SyncMode = "sync" | "ai" | "app" | "backups";
 type SyncDirectionMode = "bidirectional" | "pull_laptop" | "push_phone";
 
 const MODE_TABS: Array<{
@@ -67,11 +78,12 @@ const MODE_TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "sync", label: "Sync", icon: RefreshCw },
+  { id: "ai", label: "AI Advisor", icon: Bot },
   { id: "app", label: "App & APK", icon: Smartphone },
   { id: "backups", label: "Backups", icon: Download },
 ];
 
-const MODE_ORDER: SyncMode[] = ["sync", "app", "backups"];
+const MODE_ORDER: SyncMode[] = ["sync", "ai", "app", "backups"];
 
 const VISUAL_STEPS_BY_MODE: Record<
   SyncMode,
@@ -92,6 +104,23 @@ const VISUAL_STEPS_BY_MODE: Record<
       step: 3,
       title: "Tap Sync Now",
       desc: "Merges phone IndexedDB and laptop SQLite cleanly by updated_at timestamp.",
+    },
+  ],
+  ai: [
+    {
+      step: 1,
+      title: "Add OpenRouter Key",
+      desc: "Paste your free OpenRouter API key once—stored only in this device's localStorage.",
+    },
+    {
+      step: 2,
+      title: "Pick Live :free Model",
+      desc: "Tap Refresh :free Models anytime to pull new weekly free models without rebuilding the APK.",
+    },
+    {
+      step: 3,
+      title: "Ask Bot on Home",
+      desc: "Tap the roaming Home Mini-Bot -> Ask FinTrack AI for executive briefings over mobile data or Wi-Fi.",
     },
   ],
   app: [
@@ -258,9 +287,25 @@ export function SyncExportView() {
   // Per-mode Visual Steps toggles
   const [stepsOpenByMode, setStepsOpenByMode] = useState<Record<SyncMode, boolean>>({
     sync: false,
+    ai: false,
     app: false,
     backups: false,
   });
+
+  // OpenRouter AI Advisor Settings state
+  const { config: aiConfig, updateConfig: updateAiConfig } = useAiConfig();
+  const [aiKeyInput, setAiKeyInput] = useState("");
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [aiKeySavedToast, setAiKeySavedToast] = useState(false);
+  const [customModelInput, setCustomModelInput] = useState(DEFAULT_OPENROUTER_MODEL);
+  const [freeModels, setFreeModels] = useState<OpenRouterModelOption[]>(getCachedFreeModels);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [modelsSourceNotice, setModelsSourceNotice] = useState<string | null>(null);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   // Collapsible secondary controls inside Sync mode
   const [showQrPanel, setShowQrPanel] = useState(false);
@@ -383,6 +428,12 @@ export function SyncExportView() {
   }, []);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "ai" || tabParam === "sync" || tabParam === "app" || tabParam === "backups") {
+        setActiveMode(tabParam);
+      }
+    }
     const savedHost =
       typeof window !== "undefined" ? localStorage.getItem("fintrack_lan_host") || "" : "";
     const storedUrl = getStoredMobileServerUrl();
@@ -402,6 +453,11 @@ export function SyncExportView() {
       window.removeEventListener("fintrack:local-change", handler);
     };
   }, [fetchQr, fetchAppVersion, loadMeta]);
+
+  useEffect(() => {
+    setAiKeyInput(aiConfig.apiKey);
+    setCustomModelInput(aiConfig.model);
+  }, [aiConfig.apiKey, aiConfig.model]);
 
   useEffect(() => {
     const closeTopDrawer = (): boolean => {
@@ -687,6 +743,64 @@ export function SyncExportView() {
     window.location.href = resolveApiUrl(`/api/export/csv?dataset=${dataset}`);
   };
 
+  const handleSaveAiKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    triggerHaptic(10);
+    updateAiConfig({ apiKey: aiKeyInput.trim() });
+    setAiKeySavedToast(true);
+    setAiTestResult(null);
+    setTimeout(() => setAiKeySavedToast(false), 2500);
+  };
+
+  const handleApplyCustomModel = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = customModelInput.trim() || DEFAULT_OPENROUTER_MODEL;
+    triggerHaptic(10);
+    updateAiConfig({ model: cleaned });
+    setCustomModelInput(cleaned);
+    setAiTestResult(null);
+  };
+
+  const handleRefreshFreeModels = async () => {
+    if (refreshingModels) return;
+    triggerHaptic(10);
+    setRefreshingModels(true);
+    setModelsSourceNotice(null);
+    const res = await fetchOpenRouterFreeModels();
+    setFreeModels(res.models);
+    setRefreshingModels(false);
+    setModelsSourceNotice(
+      res.fromLive
+        ? `Loaded ${res.models.length} live :free models from OpenRouter.`
+        : `Offline fallback: showing ${res.models.length} cached/curated :free models.`
+    );
+  };
+
+  const handleTestAiConnection = async () => {
+    if (testingAi) return;
+    triggerHaptic(10);
+    setTestingAi(true);
+    setAiTestResult(null);
+    const effectiveKey = aiKeyInput.trim() || aiConfig.apiKey;
+    const effectiveModel = customModelInput.trim() || aiConfig.model;
+    if (effectiveKey !== aiConfig.apiKey || effectiveModel !== aiConfig.model) {
+      updateAiConfig({ apiKey: effectiveKey, model: effectiveModel });
+    }
+    const res = await testOpenRouterConnection(effectiveKey, effectiveModel);
+    setTestingAi(false);
+    if (res.ok) {
+      setAiTestResult({
+        ok: true,
+        message: `Connected (${res.via === "direct" ? "Direct OpenRouter" : "Laptop Proxy"}) · ${res.modelUsed} · ${res.latencyMs}ms`,
+      });
+    } else {
+      setAiTestResult({
+        ok: false,
+        message: res.error || "Connection test failed.",
+      });
+    }
+  };
+
   const hasApkUpdate = Boolean(appVersion && appVersion.latest_version !== FINTRACK_CLIENT_VERSION);
 
   return (
@@ -695,10 +809,10 @@ export function SyncExportView() {
       <div className="flex items-center justify-between gap-2.5">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-white">
-            Sync &amp; Backups
+            Sync &amp; Settings
           </h1>
           <p className="hidden lg:block text-xs text-zinc-400 mt-1">
-            Calm local-first sync with laptop SQLite, Wi-Fi APK updates, and CSV backups.
+            Calm local-first sync with laptop SQLite, OpenRouter AI Advisor, Wi-Fi APK updates, and CSV backups.
           </p>
         </div>
         <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
@@ -707,19 +821,19 @@ export function SyncExportView() {
       <SectionGuide
         open={guide.open}
         onDismiss={guide.dismiss}
-        heading="Sync, App & Backups Guide"
+        heading="Sync, AI Advisor &amp; Backups Guide"
         items={[
           {
-            title: "3-Mode Swipe Overview",
-            desc: "Swipe or tap across Sync (Phone IndexedDB ⇄ Laptop SQLite over Wi-Fi), App & APK updates, and Backups for JSON/CSV exports.",
+            title: "4-Mode Swipe Overview",
+            desc: "Swipe or tap across Sync (Phone IndexedDB ⇄ Laptop SQLite), AI Advisor (OpenRouter :free models), App & APK updates, and Backups.",
           },
           {
-            title: "Timestamp Conflict Merge",
-            desc: "Tapping Sync Now compares per-record updated_at timestamps between devices so the newest offline or desktop edit always wins.",
+            title: "Direct Mobile AI + Optional Proxy",
+            desc: "With your OpenRouter API key saved locally, Android queries OpenRouter directly over mobile data or Wi-Fi—even away from your laptop.",
           },
           {
             title: "Zero-Cloud Privacy & LAN QR",
-            desc: "All data stays locally in IndexedDB and ./data/finance.db. Enter your laptop's Wi-Fi IPv4 once if needed so QR pairing persists.",
+            desc: "Financial data stays locally in IndexedDB and ./data/finance.db; AI context is shared only when you ask a question with telemetry enabled.",
           },
         ]}
       />
@@ -728,8 +842,8 @@ export function SyncExportView() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div
           role="tablist"
-          aria-label="Sync and Export sections"
-          className="inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
+          aria-label="Sync and Settings sections"
+          className="grid grid-cols-4 sm:inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
         >
           {MODE_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -744,7 +858,7 @@ export function SyncExportView() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => switchMode(tab.id)}
-                className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1 rounded-xl px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold transition ${
                   isActive
                     ? "text-black"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
@@ -1349,6 +1463,290 @@ export function SyncExportView() {
                   </motion.div>
                 )}
               </AnimatePresence>
+            </motion.div>
+          )}
+
+          {activeMode === "ai" && (
+            <motion.div
+              key="mode-ai"
+              initial={{ opacity: 0, x: swipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: swipeDir * -24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-emerald-400" />
+                    <span>OpenRouter AI Financial Advisor</span>
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Works directly from Android over mobile data or Wi-Fi—swap :free models anytime without an APK rebuild
+                  </p>
+                </div>
+                <span
+                  className={`self-start sm:self-auto rounded-full px-2.5 py-1 text-[11px] font-semibold border ${
+                    aiConfig.apiKey
+                      ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                      : "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                  }`}
+                >
+                  {aiConfig.apiKey ? "Key Configured" : "Key Not Set"}
+                </span>
+              </div>
+
+              <VisualStepsDrawer
+                mode="ai"
+                open={stepsOpenByMode.ai}
+                onToggle={() =>
+                  setStepsOpenByMode((prev) => ({ ...prev, ai: !prev.ai }))
+                }
+              />
+
+              {/* OpenRouter API Key */}
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="openrouter-api-key"
+                    className="text-xs font-semibold text-white flex items-center gap-1.5"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-amber-400" />
+                    <span>OpenRouter API Key</span>
+                    <HelpTip text="Stored only in localStorage (fintrack_openrouter_config_v1) and sent straight to openrouter.ai when you ask the Home Bot. Leave blank only if your laptop backend sets OPENROUTER_API_KEY." />
+                  </label>
+                  {aiKeySavedToast && (
+                    <span className="text-[11px] font-semibold text-emerald-400">Saved</span>
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSaveAiKey}
+                  className="flex flex-col sm:flex-row gap-2 min-w-0"
+                >
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      id="openrouter-api-key"
+                      type={showAiKey ? "text" : "password"}
+                      value={aiKeyInput}
+                      onChange={(e) => setAiKeyInput(e.target.value)}
+                      placeholder="sk-or-v1-..."
+                      autoComplete="off"
+                      className="w-full min-h-[42px] rounded-xl bg-[#16161A] border border-white/10 pl-3 pr-10 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAiKey((v) => !v)}
+                      aria-label={showAiKey ? "Hide OpenRouter key" : "Reveal OpenRouter key"}
+                      className="cursor-pointer absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-white"
+                    >
+                      {showAiKey ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="submit"
+                      className="cursor-pointer flex-1 sm:flex-initial min-h-[42px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-4 py-2 text-xs font-semibold text-emerald-300"
+                    >
+                      Save Key
+                    </button>
+                    {aiConfig.apiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiKeyInput("");
+                          updateAiConfig({ apiKey: "" });
+                          setAiTestResult(null);
+                        }}
+                        className="cursor-pointer min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-2 text-xs font-semibold text-zinc-300"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+
+              {/* Active :free Model Picker + Live Refresh + Custom Slug */}
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-white">
+                      Active OpenRouter Model
+                    </div>
+                    <div className="text-[11px] font-mono text-emerald-400 mt-0.5 break-all">
+                      {aiConfig.model}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshFreeModels()}
+                    disabled={refreshingModels}
+                    className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${refreshingModels ? "animate-spin" : ""}`}
+                    />
+                    <span>{refreshingModels ? "Fetching..." : "Refresh :free Models"}</span>
+                  </button>
+                </div>
+
+                {modelsSourceNotice && (
+                  <p className="text-[11px] text-zinc-400">{modelsSourceNotice}</p>
+                )}
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="openrouter-model-select"
+                    className="text-[11px] font-medium text-zinc-400 block"
+                  >
+                    Choose from live / curated :free models ({freeModels.length})
+                  </label>
+                  <select
+                    id="openrouter-model-select"
+                    value={
+                      freeModels.some((m) => m.id === aiConfig.model) ? aiConfig.model : "__custom__"
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__custom__") return;
+                      triggerHaptic(10);
+                      updateAiConfig({ model: val });
+                      setCustomModelInput(val);
+                      setAiTestResult(null);
+                    }}
+                    className="w-full min-h-[42px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500/50"
+                  >
+                    {freeModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({Math.round(m.context_length / 1024)}K ctx)
+                      </option>
+                    ))}
+                    {!freeModels.some((m) => m.id === aiConfig.model) && (
+                      <option value="__custom__">Custom: {aiConfig.model}</option>
+                    )}
+                  </select>
+                </div>
+
+                <form
+                  onSubmit={handleApplyCustomModel}
+                  className="flex flex-col sm:flex-row gap-2 min-w-0"
+                >
+                  <input
+                    type="text"
+                    value={customModelInput}
+                    onChange={(e) => setCustomModelInput(e.target.value)}
+                    placeholder="Custom OpenRouter slug (e.g. google/gemma-3-27b-it:free)"
+                    aria-label="Custom OpenRouter model slug"
+                    className="flex-1 min-w-0 min-h-[42px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
+                  />
+                  <button
+                    type="submit"
+                    className="cursor-pointer shrink-0 min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-4 py-2 text-xs font-semibold text-zinc-200"
+                  >
+                    Use Slug
+                  </button>
+                </form>
+              </div>
+
+              {/* Persona & Telemetry Privacy Controls */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-white">Advisor Style</div>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#16161A] border border-white/[0.08] p-1">
+                    {(
+                      [
+                        { id: "concise_advisor", label: "Concise Advisor" },
+                        { id: "deep_analyst", label: "Deep Analyst" },
+                      ] as Array<{ id: AiSystemPersona; label: string }>
+                    ).map((opt) => {
+                      const active = aiConfig.systemPersona === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(10);
+                            updateAiConfig({ systemPersona: opt.id });
+                          }}
+                          className={`cursor-pointer min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? "bg-emerald-500 text-black font-bold"
+                              : "text-zinc-300 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiConfig.includeFinancialContext}
+                  onClick={() => {
+                    triggerHaptic(10);
+                    updateAiConfig({
+                      includeFinancialContext: !aiConfig.includeFinancialContext,
+                    });
+                  }}
+                  className="cursor-pointer text-left rounded-xl bg-[#0D0D0F] border border-white/[0.08] hover:border-emerald-500/35 p-4 flex items-center justify-between gap-3 min-h-[44px] transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">
+                      Share Local Portfolio &amp; Expense Summary with AI
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Packs Strategy Ledger, active month bills, card dues, loans &amp; goals (~2K tokens) when you ask
+                    </p>
+                  </div>
+                  <span
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                      aiConfig.includeFinancialContext ? "bg-emerald-500" : "bg-zinc-600"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        aiConfig.includeFinancialContext ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+
+              {/* Test Connection + Status */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleTestAiConnection()}
+                  disabled={testingAi}
+                  className="cursor-pointer w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition disabled:opacity-50"
+                >
+                  <Bot className={`h-4 w-4 ${testingAi ? "animate-pulse" : ""}`} />
+                  <span>{testingAi ? "Testing Connection..." : "Test Connection"}</span>
+                </button>
+                <span className="text-[11px] text-zinc-500">
+                  Tip: Direct client mode needs zero laptop connection when an API key is saved.
+                </span>
+              </div>
+
+              {aiTestResult && (
+                <div
+                  className={`rounded-xl p-3 text-xs border ${
+                    aiTestResult.ok
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                      : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                  }`}
+                >
+                  {aiTestResult.message}
+                </div>
+              )}
             </motion.div>
           )}
 

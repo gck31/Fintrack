@@ -1,8 +1,10 @@
 import csv
 import io
+import json
 import os
 import re
 import secrets
+import urllib.error
 import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -16,6 +18,7 @@ from fastapi.responses import FileResponse, Response
 from .card_intel import CARD_OFFICIAL_URLS, get_default_card_intel
 from .database import db_session, init_db
 from .models import (
+    AiChatRequest,
     CardPaymentLogItem,
     CreditCardItem,
     DailyLedgerEntryItem,
@@ -579,6 +582,69 @@ def sync_bidirectional(payload: SyncPayload):
 @app.post("/api/strategy-ledger/quotes", dependencies=[Depends(require_sync_token)])
 def fetch_strategy_ledger_quotes(body: StrategyQuoteRequest):
     return resolve_strategy_quotes(body.items, force=body.force)
+
+
+@app.post("/api/ai/chat", dependencies=[Depends(require_sync_token)])
+def ai_chat_proxy(body: AiChatRequest):
+    """Forward FinTrack AI Advisor requests to OpenRouter when client delegates to laptop backend."""
+    api_key = (body.api_key or "").strip() or os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="OpenRouter API key not configured. Add it in Settings -> AI Advisor or set OPENROUTER_API_KEY.",
+        )
+
+    model_slug = (body.model or "").strip() or "meta-llama/llama-3.3-70b-instruct:free"
+    payload = {
+        "model": model_slug,
+        "messages": [{"role": m.role, "content": m.content} for m in body.messages],
+        "temperature": body.temperature,
+        "max_tokens": body.max_tokens,
+    }
+    req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "http://localhost:3000",
+            "X-Title": "FinTrack AI Advisor",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        detail = f"OpenRouter error ({exc.code})"
+        if err_body:
+            try:
+                parsed_err = json.loads(err_body)
+                msg = parsed_err.get("error", {}).get("message") or parsed_err.get("message")
+                if msg:
+                    detail = f"{detail}: {msg}"
+            except ValueError:
+                detail = f"{detail}: {err_body[:240]}"
+        raise HTTPException(status_code=exc.code if 400 <= exc.code < 600 else 502, detail=detail) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Unable to reach OpenRouter: {exc}") from exc
+
+    choices = data.get("choices") or []
+    reply = ""
+    if choices and isinstance(choices[0], dict):
+        msg_obj = choices[0].get("message") or {}
+        if isinstance(msg_obj, dict):
+            reply = str(msg_obj.get("content") or "").strip()
+    if not reply:
+        raise HTTPException(status_code=502, detail="OpenRouter returned an empty completion.")
+
+    return {
+        "reply": reply,
+        "model": data.get("model") or model_slug,
+        "usage": data.get("usage") or {},
+    }
 
 
 @app.post("/api/expenses/toggle-month")

@@ -13,6 +13,7 @@ import {
   Moon,
   Receipt,
   RefreshCw,
+  Settings,
   ShieldCheck,
   Sun,
   Wallet,
@@ -40,7 +41,7 @@ const NAV_ITEMS = [
   { href: "/expenses", label: "Monthly Expenses", shortLabel: "Expenses", icon: Receipt, isCenter: false },
   { href: "/", label: "Home", shortLabel: "Home", icon: Home, isCenter: true },
   { href: "/tools", label: "Finance Tools", shortLabel: "Tools", icon: Calculator, isCenter: false },
-  { href: "/sync", label: "Sync & Export", shortLabel: "Sync", icon: RefreshCw, isCenter: false },
+  { href: "/sync", label: "Sync & Settings", shortLabel: "Settings", icon: Settings, isCenter: false },
 ];
 
 const DESKTOP_NAV_ITEMS = [

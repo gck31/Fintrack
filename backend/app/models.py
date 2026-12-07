@@ -339,3 +339,16 @@ class LanIpSettingRequest(BaseModel):
 class ThemeSettingRequest(BaseModel):
     theme: str = "dark"
 
+
+class AiChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class AiChatRequest(BaseModel):
+    messages: List[AiChatMessage] = Field(min_length=1, max_length=40)
+    model: str = "meta-llama/llama-3.3-70b-instruct:free"
+    api_key: Optional[str] = None
+    temperature: float = Field(default=0.4, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=1024, ge=1, le=4096)
+

@@ -21,6 +21,7 @@ services:
       - TWELVEDATA_API_KEY=${TWELVEDATA_API_KEY:-}
       - INDIANAPI_KEY=${INDIANAPI_KEY:-}
       - CMP_CACHE_TTL_SECONDS=${CMP_CACHE_TTL_SECONDS:-300}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
     restart: unless-stopped
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" ]
