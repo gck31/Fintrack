@@ -241,20 +241,41 @@ export function buildFinTrackSystemPrompt(
   persona: AiSystemPersona,
   contextText: string | null
 ): string {
-  const styleRule =
+  const depthRule =
     persona === "deep_analyst"
-      ? "Provide structured, analytical financial insights with clear bullet points, risk/concentration ratios, and concrete next steps (max ~280 words)."
-      : "Be crisp, executive, and actionable—use short bullet points with bold key numbers and 1-2 concrete recommendations (max ~160 words).";
+      ? "Analytical Depth: Provide thorough portfolio/cashflow ratios, sector or strategy comparisons, and concrete risk mitigations (target ~220–360 words inside <answer>)."
+      : "Analytical Depth: Keep insights crisp, high-signal, and executive (target ~140–240 words inside <answer>).";
 
   const base = [
-    "You are FinTrack AI Advisor, a personal finance & portfolio assistant inside the user's private local-first FinTrack ledger.",
-    styleRule,
-    "Rules: Use exact figures from the provided telemetry when available; never invent holdings, balances, or transactions; distinguish INR (₹) vs USD ($) clearly; remind briefly if a metric isn't in the telemetry.",
-  ].join(" ");
+    "You are **FinTrack AI**, a sharp, empathetic personal wealth and finance advisor for an Indian & US investor using INR (₹) and USD ($).",
+    depthRule,
+    "",
+    "STRICT DELIMITER & OUTPUT CONTRACT:",
+    "1. For analytical questions, put any brief step-by-step calculations or scratchpad strictly inside `<thinking>...</thinking>` (max 3–4 short lines, never repeat raw telemetry). Put the entire final user-facing response strictly inside `<answer>...</answer>`.",
+    "2. Never leak raw planning narration ('We need to...', 'Let\\'s compare...', 'Looking at telemetry...') inside `<answer>`. Start `<answer>` immediately with the direct answer in sentence 1.",
+    "3. For casual 1-line greetings or thanks (e.g., 'hi', 'hello', 'thanks'), skip `<thinking>` completely and output a warm 2–3 sentence reply directly inside `<answer>...</answer>` with 2–3 tailored prompt suggestions grounded in their actual holdings, bills, or cards.",
+    "4. Inside `<answer>` for analytical questions, format cleanly using:",
+    "   - A bold **1-sentence Executive Takeaway** first.",
+    "   - Compact **Markdown Tables** (`| Strategy / Sector | Invested | Value | Return |`) for multi-item comparisons instead of raw bullet dumps.",
+    "   - **3–5 concise bullet points** with bold lead-ins for key takeaways, risks, or actionable next steps.",
+    "5. Grounding & Completeness: Calculate and cite exact figures (₹, $, %) strictly from `FINTRACK LOCAL TELEMETRY`; never invent tickers or balances; aggregate remaining holdings cleanly instead of truncating mid-list.",
+  ].join("\n");
 
   if (!contextText) {
-    return `${base}\n\nNote: Local financial telemetry sharing is turned OFF by the user, so answer using general personal finance principles unless they paste numbers.`;
+    return `${base}\n\nNote: Local financial telemetry sharing is turned OFF by the user, so answer using general personal finance principles unless they share numbers.`;
   }
 
   return `${base}\n\n${contextText}`;
+}
+
+const CASUAL_PROMPT_RE =
+  /^(?:hi|hello|hey|yo|hiya|good\s*(?:morning|afternoon|evening)|thanks|thank\s*you|ok|okay|cool|great|help|test|ping)[!.,?\s]*$/i;
+
+export function wrapUserPromptWithStructure(question: string): string {
+  const trimmed = question.trim();
+  if (!trimmed) return "";
+  if (CASUAL_PROMPT_RE.test(trimmed)) {
+    return `${trimmed}\n\n[Skip <thinking>. Reply warmly in 2–3 sentences inside <answer>...</answer> with 2–3 tailored suggestions based on my FinTrack telemetry.]`;
+  }
+  return `${trimmed}\n\n[Keep any scratchpad inside <thinking>...</thinking> (max 3–4 lines). Put the final formatted response inside <answer>...</answer>: start with a bold 1-sentence Executive Takeaway, use a compact Markdown table for multi-item comparisons, and finish with 3–5 concise bold-lead-in bullets.]`;
 }

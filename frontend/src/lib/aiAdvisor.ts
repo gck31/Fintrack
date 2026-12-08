@@ -11,6 +11,7 @@ export interface OpenRouterConfig {
   model: string;
   includeFinancialContext: boolean;
   systemPersona: AiSystemPersona;
+  modelCustomized?: boolean;
 }
 
 export interface OpenRouterModelOption {
@@ -28,6 +29,7 @@ export interface AiChatTurn {
   id: string;
   role: "user" | "assistant";
   content: string;
+  thinking?: string;
   model?: string;
   timestamp: string;
   contextIncluded?: boolean;
@@ -37,6 +39,13 @@ export const AI_CONFIG_STORAGE_KEY = "fintrack_openrouter_config_v1";
 export const AI_MODELS_CACHE_KEY = "fintrack_openrouter_free_models_v1";
 export const AI_HISTORY_STORAGE_KEY = "fintrack_ai_history_v1";
 export const DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct:free";
+
+export const AUTO_FAILOVER_FREE_MODELS: string[] = [
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "google/gemma-3-27b-it:free",
+  "qwen/qwen-2.5-72b-instruct:free",
+  "openrouter/free",
+];
 
 const AI_CONFIG_EVENT = "fintrack:ai-config-changed";
 const AI_HISTORY_EVENT = "fintrack:ai-history-changed";
@@ -54,11 +63,6 @@ export const DEFAULT_AI_CONFIG: OpenRouterConfig = {
 
 export const CURATED_FREE_MODELS: OpenRouterModelOption[] = [
   {
-    id: "openrouter/free",
-    name: "OpenRouter: Free Models Router (auto-selects healthy free model)",
-    context_length: 128000,
-  },
-  {
     id: "meta-llama/llama-3.3-70b-instruct:free",
     name: "Meta: Llama 3.3 70B Instruct (free)",
     context_length: 131072,
@@ -69,18 +73,23 @@ export const CURATED_FREE_MODELS: OpenRouterModelOption[] = [
     context_length: 96000,
   },
   {
-    id: "deepseek/deepseek-r1:free",
-    name: "DeepSeek: R1 (free)",
-    context_length: 163840,
-  },
-  {
     id: "qwen/qwen-2.5-72b-instruct:free",
     name: "Qwen: Qwen 2.5 72B Instruct (free)",
     context_length: 32768,
   },
   {
+    id: "deepseek/deepseek-r1:free",
+    name: "DeepSeek: R1 (free)",
+    context_length: 163840,
+  },
+  {
     id: "mistralai/mistral-small-3.1-24b-instruct:free",
     name: "Mistral: Small 3.1 24B Instruct (free)",
+    context_length: 128000,
+  },
+  {
+    id: "openrouter/free",
+    name: "OpenRouter: Free Models Router (auto-selects healthy free model)",
     context_length: 128000,
   },
 ];
@@ -213,17 +222,19 @@ function normalizeConfig(raw: unknown): OpenRouterConfig {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_AI_CONFIG };
   const rec = raw as Record<string, unknown>;
   const apiKey = typeof rec.apiKey === "string" ? rec.apiKey.trim() : "";
+  const modelCustomized = rec.modelCustomized === true;
+  const rawModel = typeof rec.model === "string" ? rec.model.trim() : "";
   const model =
-    typeof rec.model === "string" && rec.model.trim()
-      ? rec.model.trim()
-      : DEFAULT_OPENROUTER_MODEL;
+    !rawModel || (!modelCustomized && rawModel === "openrouter/free")
+      ? DEFAULT_OPENROUTER_MODEL
+      : rawModel;
   const includeFinancialContext =
     typeof rec.includeFinancialContext === "boolean"
       ? rec.includeFinancialContext
       : DEFAULT_AI_CONFIG.includeFinancialContext;
   const systemPersona: AiSystemPersona =
     rec.systemPersona === "deep_analyst" ? "deep_analyst" : "concise_advisor";
-  return { apiKey, model, includeFinancialContext, systemPersona };
+  return { apiKey, model, includeFinancialContext, systemPersona, modelCustomized };
 }
 
 export function getAiConfig(): OpenRouterConfig {
@@ -238,7 +249,19 @@ export function getAiConfig(): OpenRouterConfig {
 }
 
 export function saveAiConfig(patch: Partial<OpenRouterConfig>): OpenRouterConfig {
-  const next = normalizeConfig({ ...getAiConfig(), ...patch });
+  const current = getAiConfig();
+  const hasExplicitModel =
+    typeof patch.model === "string" && patch.model.trim().length > 0;
+  const next = normalizeConfig({
+    ...current,
+    ...patch,
+    modelCustomized:
+      patch.modelCustomized !== undefined
+        ? patch.modelCustomized
+        : hasExplicitModel
+        ? true
+        : current.modelCustomized,
+  });
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(next));
@@ -287,6 +310,17 @@ export function getCachedFreeModels(): OpenRouterModelOption[] {
   } catch {
     return [...CURATED_FREE_MODELS];
   }
+}
+
+function isTinyFreeModel(id: string): boolean {
+  return /(?:^|[-_/:])(?:0\.\d+|1(?:\.\d+)?|2(?:\.\d+)?|3(?:\.\d+)?)b(?=$|[-_/:])/i.test(id);
+}
+
+function extractModelParamSize(id: string): number {
+  const m = id.match(/(?:^|[-_/:])(\d+(?:\.\d+)?)b(?=$|[-_/:])/i);
+  if (!m) return 0;
+  const num = Number(m[1]);
+  return Number.isFinite(num) ? num : 0;
 }
 
 function isZeroPrice(val: unknown): boolean {
@@ -345,11 +379,20 @@ export async function fetchOpenRouterFreeModels(): Promise<{
 
     const curatedRank = new Map(CURATED_FREE_MODELS.map((m, idx) => [m.id, idx]));
     freeModels.sort((a, b) => {
+      const tinyA = isTinyFreeModel(a.id);
+      const tinyB = isTinyFreeModel(b.id);
+      if (tinyA !== tinyB) return tinyA ? 1 : -1;
+
       const ra = curatedRank.get(a.id);
       const rb = curatedRank.get(b.id);
       if (ra !== undefined && rb !== undefined) return ra - rb;
       if (ra !== undefined) return -1;
       if (rb !== undefined) return 1;
+
+      const sizeA = extractModelParamSize(a.id);
+      const sizeB = extractModelParamSize(b.id);
+      if (sizeA !== sizeB) return sizeB - sizeA;
+
       return a.name.localeCompare(b.name);
     });
 
@@ -436,15 +479,105 @@ export function useAiHistory() {
   return { history, appendTurns, clear };
 }
 
-function cleanAssistantReply(raw: string): string {
-  // Remove complete <think>...</think> blocks
-  let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  // If truncated inside an unclosed <think> block, keep only content before <think>
-  const unclosedIdx = cleaned.toLowerCase().indexOf("<think>");
-  if (unclosedIdx !== -1) {
-    cleaned = cleaned.slice(0, unclosedIdx).trim();
+const SCRATCHPAD_OPENING_RE =
+  /^(?:we need to\b|we should\b|we must\b|let'?s\s+(?:analyze|break down|look|examine|check|calculate|review|start|address|answer|organize|compare)|first,\s*(?:identify|let'?s|check|analyze|we\b)|okay,\s*(?:let'?s|so\b|we\b)|alright,\s*(?:let'?s|so\b|we\b)|to answer this\b|looking at the (?:provided )?telemetry\b|i need to\b|step\s*1[:.])/i;
+
+function stripThinkingTags(raw: string): string {
+  let cleaned = raw.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "").trim();
+  const unclosed = cleaned.search(/<think(?:ing)?>/i);
+  if (unclosed !== -1) {
+    cleaned = cleaned.slice(0, unclosed).trim();
   }
-  return cleaned;
+  return cleaned.replace(/<\/?answer>/gi, "").trim();
+}
+
+export function splitThoughtsAndAnswer(
+  rawContent: string,
+  reasoningField = ""
+): { reply: string; thinking: string; isIncompleteMonologue: boolean } {
+  const thoughtParts: string[] = [];
+
+  // 1. Collect explicit <thinking>...</thinking> and <think>...</think> blocks
+  const closedTagRe = /<(think(?:ing)?)>([\s\S]*?)<\/\1>/gi;
+  let withoutThoughts = rawContent.replace(closedTagRe, (_, _tag, inner: string) => {
+    const trimmed = inner.trim();
+    if (trimmed) thoughtParts.push(trimmed);
+    return "";
+  });
+
+  // Handle unclosed trailing <thinking> / <think> if truncated before closing
+  const unclosedThoughtMatch = withoutThoughts.match(/<think(?:ing)?>([\s\S]*)$/i);
+  if (unclosedThoughtMatch && unclosedThoughtMatch.index !== undefined) {
+    const trailing = unclosedThoughtMatch[1].trim();
+    if (trailing && !/<answer>/i.test(trailing)) {
+      thoughtParts.push(trailing);
+      withoutThoughts = withoutThoughts.slice(0, unclosedThoughtMatch.index);
+    }
+  }
+
+  if (reasoningField.trim()) {
+    thoughtParts.push(reasoningField.trim());
+  }
+
+  // 2. Extract <answer>...</answer> if present
+  let replyCandidate = "";
+  const answerMatch = withoutThoughts.match(/<answer>([\s\S]*?)<\/answer>/i);
+  if (answerMatch) {
+    replyCandidate = stripThinkingTags(answerMatch[1]);
+  } else {
+    const openAnswerMatch = withoutThoughts.match(/<answer>([\s\S]*)$/i);
+    if (openAnswerMatch) {
+      replyCandidate = stripThinkingTags(openAnswerMatch[1]);
+    } else {
+      replyCandidate = stripThinkingTags(withoutThoughts);
+    }
+  }
+
+  let isIncompleteMonologue = false;
+
+  // 3. Guard against untagged internal monologue from small models
+  if (replyCandidate && SCRATCHPAD_OPENING_RE.test(replyCandidate)) {
+    const formattedMatch = replyCandidate.match(
+      /\n\s*(?:#{1,4}\s+\S|\*\*[^*\n]{4,}\*\*|\|[^|\n]+\|)/
+    );
+    if (formattedMatch && formattedMatch.index !== undefined) {
+      const preamble = replyCandidate.slice(0, formattedMatch.index).trim();
+      const formattedBody = replyCandidate.slice(formattedMatch.index).trim();
+      if (formattedBody.length >= 24) {
+        if (preamble) thoughtParts.unshift(preamble);
+        replyCandidate = formattedBody;
+      } else {
+        thoughtParts.push(replyCandidate);
+        replyCandidate = "";
+        isIncompleteMonologue = true;
+      }
+    } else {
+      const paragraphs = replyCandidate.split(/\n{2,}/);
+      const rest = paragraphs.slice(1).join("\n\n").trim();
+      if (paragraphs.length > 1 && rest.length >= 24 && !SCRATCHPAD_OPENING_RE.test(rest)) {
+        thoughtParts.unshift(paragraphs[0].trim());
+        replyCandidate = rest;
+      } else {
+        thoughtParts.push(replyCandidate);
+        replyCandidate = "";
+        isIncompleteMonologue = true;
+      }
+    }
+  }
+
+  const dedupedThoughts: string[] = [];
+  for (const part of thoughtParts) {
+    const p = part.trim();
+    if (p && !dedupedThoughts.includes(p)) {
+      dedupedThoughts.push(p);
+    }
+  }
+
+  return {
+    reply: replyCandidate.trim(),
+    thinking: dedupedThoughts.join("\n\n"),
+    isIncompleteMonologue,
+  };
 }
 
 function extractTextFromContentField(content: unknown): string {
@@ -468,7 +601,8 @@ function extractTextFromContentField(content: unknown): string {
 
 function extractOpenRouterChoice(data: Record<string, unknown>): {
   reply: string;
-  reasoningOnly: string;
+  thinking: string;
+  isIncompleteMonologue: boolean;
   finishReason: string;
 } {
   const choices = Array.isArray(data?.choices) ? data.choices : [];
@@ -479,15 +613,19 @@ function extractOpenRouterChoice(data: Record<string, unknown>): {
   const rawContent =
     extractTextFromContentField(message?.content) ||
     (typeof first?.text === "string" ? first.text : "");
-  const reply = cleanAssistantReply(rawContent);
 
   const rawReasoning =
     (typeof message?.reasoning === "string" && message.reasoning) ||
     (typeof message?.reasoning_content === "string" && message.reasoning_content) ||
     "";
-  const reasoningOnly = rawReasoning.trim();
 
-  return { reply, reasoningOnly, finishReason };
+  const split = splitThoughtsAndAnswer(rawContent, rawReasoning);
+  return {
+    reply: split.reply,
+    thinking: split.thinking,
+    isIncompleteMonologue: split.isIncompleteMonologue,
+    finishReason,
+  };
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -530,14 +668,22 @@ export async function askFinTrackAi(params: {
   timeoutMs?: number;
   signal?: AbortSignal;
   allowReasoningFallback?: boolean;
-}): Promise<{ reply: string; model: string; via: "direct" | "proxy" }> {
+  allowFailover?: boolean;
+}): Promise<{ reply: string; thinking?: string; model: string; via: "direct" | "proxy" }> {
   const cfg = params.config ?? getAiConfig();
-  const model = cfg.model.trim() || DEFAULT_OPENROUTER_MODEL;
+  const primaryModel = cfg.model.trim() || DEFAULT_OPENROUTER_MODEL;
   const apiKey = cfg.apiKey.trim();
   const temperature = params.temperature ?? (cfg.systemPersona === "deep_analyst" ? 0.3 : 0.45);
   const baseMaxTokens =
-    params.maxTokens ?? (cfg.systemPersona === "deep_analyst" ? 1400 : 900);
+    params.maxTokens ?? (cfg.systemPersona === "deep_analyst" ? 2000 : 1300);
   const timeoutMs = params.timeoutMs ?? CHAT_TIMEOUT_MS;
+
+  const canFailover =
+    params.allowFailover !== false &&
+    (!cfg.modelCustomized || primaryModel === DEFAULT_OPENROUTER_MODEL);
+  const candidateModels = canFailover
+    ? Array.from(new Set([primaryModel, ...AUTO_FAILOVER_FREE_MODELS]))
+    : [primaryModel];
 
   if (apiKey) {
     const referer =
@@ -545,78 +691,139 @@ export async function askFinTrackAi(params: {
         ? window.location.origin
         : "https://fintrack.local";
 
-    const maxAttempts = 2;
-    let includeReasoningEffort = true;
     let lastError = "OpenRouter returned an empty response.";
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const attemptStarted = performance.now();
-      const requestBody: Record<string, unknown> = {
-        model,
-        messages: params.messages,
-        temperature,
-        max_tokens: baseMaxTokens,
-      };
-      if (includeReasoningEffort) {
-        requestBody.reasoning = {
-          effort: cfg.systemPersona === "deep_analyst" ? "low" : "minimal",
+    for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+      const targetModel = candidateModels[mIdx];
+      const hasNextFallback = mIdx < candidateModels.length - 1;
+      const maxAttempts = hasNextFallback ? 1 : 2;
+      let includeReasoningEffort = true;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const attemptStarted = performance.now();
+        const requestBody: Record<string, unknown> = {
+          model: targetModel,
+          messages: params.messages,
+          temperature,
+          max_tokens: baseMaxTokens,
         };
-      }
+        if (includeReasoningEffort) {
+          requestBody.reasoning = {
+            effort: cfg.systemPersona === "deep_analyst" ? "low" : "minimal",
+          };
+        }
 
-      const res = await httpJsonRequest({
-        url: "https://openrouter.ai/api/v1/chat/completions",
-        method: "POST",
-        timeoutMs,
-        signal: params.signal,
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": referer,
-          "X-Title": "FinTrack AI Advisor",
-        },
-        body: requestBody,
-      });
+        let res: HttpJsonResult;
+        try {
+          res = await httpJsonRequest({
+            url: "https://openrouter.ai/api/v1/chat/completions",
+            method: "POST",
+            timeoutMs,
+            signal: params.signal,
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+              "HTTP-Referer": referer,
+              "X-Title": "FinTrack AI Advisor",
+            },
+            body: requestBody,
+          });
+        } catch (err) {
+          if (params.signal?.aborted) throw err;
+          lastError = err instanceof Error ? err.message : "Unable to reach OpenRouter.";
+          if (hasNextFallback) break;
+          throw err;
+        }
 
-      const attemptElapsed = performance.now() - attemptStarted;
+        const attemptElapsed = performance.now() - attemptStarted;
 
-      if (!res.ok) {
-        const msg = extractErrorMessage(res.data, res.status);
-        // If a provider rejects the reasoning parameter with 400, strip it and retry once
-        if (res.status === 400 && includeReasoningEffort && /reasoning|effort/i.test(msg) && attempt < maxAttempts) {
-          includeReasoningEffort = false;
+        if (!res.ok) {
+          const msg = extractErrorMessage(res.data, res.status);
+          lastError = msg;
+          if (res.status === 400 && includeReasoningEffort && /reasoning|effort/i.test(msg)) {
+            includeReasoningEffort = false;
+            if (attempt < maxAttempts) continue;
+            // Retry same model once without reasoning field before failing over
+            const retryRes = await httpJsonRequest({
+              url: "https://openrouter.ai/api/v1/chat/completions",
+              method: "POST",
+              timeoutMs,
+              signal: params.signal,
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json",
+                "HTTP-Referer": referer,
+                "X-Title": "FinTrack AI Advisor",
+              },
+              body: {
+                model: targetModel,
+                messages: params.messages,
+                temperature,
+                max_tokens: baseMaxTokens,
+              },
+            });
+            if (retryRes.ok) {
+              res = retryRes;
+            } else {
+              lastError = extractErrorMessage(retryRes.data, retryRes.status);
+              if (hasNextFallback && [404, 429, 502, 503, 504].includes(retryRes.status)) {
+                break;
+              }
+              throw new Error(lastError);
+            }
+          } else {
+            const isTransient =
+              res.status === 404 ||
+              res.status === 429 ||
+              res.status === 502 ||
+              res.status === 503 ||
+              res.status === 504;
+            if (isTransient && hasNextFallback) {
+              break;
+            }
+            if (isTransient && attemptElapsed < 15_000 && attempt < maxAttempts) {
+              await sleep(1400, params.signal);
+              continue;
+            }
+            throw new Error(msg);
+          }
+        }
+
+        const { reply, thinking, isIncompleteMonologue } = extractOpenRouterChoice(res.data);
+        const resolvedModel = String(res.data?.model || targetModel);
+
+        if (reply && !isIncompleteMonologue) {
+          return {
+            reply,
+            thinking: thinking || undefined,
+            model: resolvedModel,
+            via: "direct",
+          };
+        }
+
+        if (thinking && params.allowReasoningFallback) {
+          return {
+            reply: "OK (reasoning model responded)",
+            thinking,
+            model: resolvedModel,
+            via: "direct",
+          };
+        }
+
+        lastError = isIncompleteMonologue
+          ? "Selected model returned only partial reasoning without a final answer."
+          : "OpenRouter returned an empty response. The selected :free model may be congested—try retrying or switching to another :free model.";
+
+        if (hasNextFallback) {
+          break;
+        }
+        if (attemptElapsed < 15_000 && attempt < maxAttempts) {
+          await sleep(1200, params.signal);
           continue;
         }
-        const isTransient = res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504;
-        if (isTransient && attemptElapsed < 15_000 && attempt < maxAttempts) {
-          await sleep(1400, params.signal);
-          continue;
-        }
-        throw new Error(msg);
+
+        throw new Error(lastError);
       }
-
-      const { reply, reasoningOnly } = extractOpenRouterChoice(res.data);
-      const resolvedModel = String(res.data?.model || model);
-
-      if (reply) {
-        return { reply, model: resolvedModel, via: "direct" };
-      }
-
-      if (reasoningOnly) {
-        return {
-          reply: params.allowReasoningFallback ? "OK (reasoning model responded)" : reasoningOnly,
-          model: resolvedModel,
-          via: "direct",
-        };
-      }
-
-      lastError =
-        "OpenRouter returned an empty response. The selected :free model may be congested—try retrying or switching to openrouter/free.";
-      if (attemptElapsed < 15_000 && attempt < maxAttempts) {
-        await sleep(1200, params.signal);
-        continue;
-      }
-
-      throw new Error(lastError);
     }
 
     throw new Error(lastError);
@@ -631,7 +838,7 @@ export async function askFinTrackAi(params: {
     headers: getSyncHeaders({ "Content-Type": "application/json" }),
     body: {
       messages: params.messages,
-      model,
+      model: primaryModel,
       temperature,
       max_tokens: baseMaxTokens,
     },
@@ -642,13 +849,14 @@ export async function askFinTrackAi(params: {
         "No OpenRouter API key configured. Add your key in Settings -> AI Advisor."
     );
   }
-  const reply = cleanAssistantReply(String(res.data?.reply || ""));
-  if (!reply) {
+  const split = splitThoughtsAndAnswer(String(res.data?.reply || ""));
+  if (!split.reply) {
     throw new Error("AI proxy returned an empty response.");
   }
   return {
-    reply,
-    model: String(res.data?.model || model),
+    reply: split.reply,
+    thinking: split.thinking || undefined,
+    model: String(res.data?.model || primaryModel),
     via: "proxy",
   };
 }
@@ -671,6 +879,7 @@ export async function testOpenRouterConnection(
         model: model.trim() || DEFAULT_OPENROUTER_MODEL,
         includeFinancialContext: false,
         systemPersona: "concise_advisor",
+        modelCustomized: true,
       },
       messages: [
         { role: "system", content: "Reply briefly with OK." },
@@ -680,6 +889,7 @@ export async function testOpenRouterConnection(
       maxTokens: 256,
       timeoutMs: TEST_TIMEOUT_MS,
       allowReasoningFallback: true,
+      allowFailover: false,
     });
     return {
       ok: true,

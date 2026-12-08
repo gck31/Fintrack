@@ -11,6 +11,8 @@ import {
   Briefcase,
   Calculator,
   CalendarDays,
+  Check,
+  Copy,
   CreditCard,
   History,
   MessageSquare,
@@ -36,7 +38,11 @@ import {
   type AiChatMessageInput,
   type AiChatTurn,
 } from "@/lib/aiAdvisor";
-import { buildFinTrackAiContext, buildFinTrackSystemPrompt } from "@/lib/aiContextBuilder";
+import {
+  buildFinTrackAiContext,
+  buildFinTrackSystemPrompt,
+  wrapUserPromptWithStructure,
+} from "@/lib/aiContextBuilder";
 import {
   db,
   type CreditCardRecord,
@@ -71,6 +77,7 @@ import {
   formatStrategyMoney,
 } from "@/lib/strategyLedger";
 import { getPendingDirtyCount, syncWithServer } from "@/lib/sync";
+import { AiBriefingRenderer } from "./AiBriefingRenderer";
 import {
   MiniBotAvatar,
   type BotStageMode,
@@ -155,66 +162,6 @@ const PATROL_WAYPOINTS: Array<{ nx: number; ny: number }> = [
   { nx: 0.7, ny: -0.22 },
 ];
 
-function renderInlineFormatted(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
-        <strong key={idx} className="font-bold text-white">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-      return (
-        <code
-          key={idx}
-          className="rounded bg-white/[0.08] px-1 py-0.5 font-mono text-[11px] text-emerald-300"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
-
-function FormattedBriefingText({ content }: { content: string }) {
-  const lines = content
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  return (
-    <div className="space-y-2 text-xs sm:text-[13px] leading-relaxed text-zinc-200 tabular-nums">
-      {lines.map((line, i) => {
-        const bulletMatch = line.match(/^(?:[-*•]|(\d+)\.)\s+(.*)$/);
-        if (bulletMatch) {
-          const numMarker = bulletMatch[1];
-          const body = bulletMatch[2];
-          return (
-            <div key={i} className="flex items-start gap-2">
-              <span className="mt-1 shrink-0 text-[11px] font-mono font-bold text-emerald-400">
-                {numMarker ? `${numMarker}.` : "•"}
-              </span>
-              <span className="min-w-0 flex-1">{renderInlineFormatted(body)}</span>
-            </div>
-          );
-        }
-        if (line.startsWith("#")) {
-          const cleanHeading = line.replace(/^#+\s*/, "");
-          return (
-            <div key={i} className="text-xs font-bold uppercase tracking-wider text-emerald-400 pt-1">
-              {renderInlineFormatted(cleanHeading)}
-            </div>
-          );
-        }
-        return <p key={i}>{renderInlineFormatted(line)}</p>;
-      })}
-    </div>
-  );
-}
-
 export function HomeCommandCenter() {
   const router = useRouter();
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -258,6 +205,7 @@ export function HomeCommandCenter() {
   const [aiError, setAiError] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [copiedBriefing, setCopiedBriefing] = useState(false);
   const aiInputRef = useRef<HTMLInputElement | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
   const speakingTimerRef = useRef<number | null>(null);
@@ -860,6 +808,8 @@ export function HomeCommandCenter() {
     if (!question || aiLoading) return;
     triggerHaptic(10);
     if (!promptOverride) setAiQuery("");
+    setTranscriptOpen(false);
+    setCopiedBriefing(false);
     setLastPrompt(question);
     setAiError(null);
     setAiLoading(true);
@@ -887,7 +837,7 @@ export function HomeCommandCenter() {
       const messages: AiChatMessageInput[] = [
         { role: "system", content: systemPrompt },
         ...recentTurns,
-        { role: "user", content: question },
+        { role: "user", content: wrapUserPromptWithStructure(question) },
       ];
 
       const result = await askFinTrackAi({
@@ -907,6 +857,7 @@ export function HomeCommandCenter() {
         id: `a-${Date.now() + 1}`,
         role: "assistant",
         content: result.reply,
+        thinking: result.thinking,
         model: result.model,
         timestamp: nowIso,
         contextIncluded: aiConfig.includeFinancialContext,
@@ -945,6 +896,18 @@ export function HomeCommandCenter() {
     }
     return null;
   }, [aiHistory]);
+
+  const handleCopyBriefing = async () => {
+    if (!latestAssistantTurn?.content) return;
+    triggerHaptic(10);
+    try {
+      await navigator.clipboard.writeText(latestAssistantTurn.content);
+      setCopiedBriefing(true);
+      setTimeout(() => setCopiedBriefing(false), 2000);
+    } catch {
+      // Ignore clipboard failures on restricted contexts
+    }
+  };
 
   // Bounded patrol pixel offset in roam mode
   const activeWaypoint =
@@ -1697,7 +1660,11 @@ export function HomeCommandCenter() {
                                   {turn.model ? ` · ${turn.model.split("/").pop()}` : ""}
                                 </span>
                               </div>
-                              <FormattedBriefingText content={turn.content} />
+                              <AiBriefingRenderer
+                                content={turn.content}
+                                thinking={turn.thinking}
+                                compact
+                              />
                             </div>
                           ))}
                         </div>
@@ -1720,10 +1687,25 @@ export function HomeCommandCenter() {
                             {latestAssistantTurn?.model || aiConfig.model}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-zinc-400">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] text-zinc-400 mr-1">
                             {aiConfig.includeFinancialContext ? "Local Context ON" : "Context OFF"}
                           </span>
+                          {latestAssistantTurn && !aiLoading && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyBriefing()}
+                              aria-label="Copy latest AI briefing"
+                              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-300"
+                            >
+                              {copiedBriefing ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                              <span>{copiedBriefing ? "Copied" : "Copy"}</span>
+                            </button>
+                          )}
                           {latestUserTurn && !aiLoading && (
                             <button
                               type="button"
@@ -1817,7 +1799,10 @@ export function HomeCommandCenter() {
                               Q: {latestUserTurn.content}
                             </div>
                           )}
-                          <FormattedBriefingText content={latestAssistantTurn.content} />
+                          <AiBriefingRenderer
+                            content={latestAssistantTurn.content}
+                            thinking={latestAssistantTurn.thinking}
+                          />
                         </div>
                       ) : aiConfig.apiKey ? (
                         <p className="text-xs text-zinc-300 leading-relaxed">
