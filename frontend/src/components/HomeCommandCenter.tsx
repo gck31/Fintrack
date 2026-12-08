@@ -12,7 +12,6 @@ import {
   Calculator,
   CalendarDays,
   CreditCard,
-  Flame,
   History,
   MessageSquare,
   Plus,
@@ -22,13 +21,11 @@ import {
   Search,
   Send,
   Settings,
-  SlidersHorizontal,
   Sparkles,
   Star,
   Target,
   Trash2,
   TrendingUp,
-  Wallet,
   X,
   Zap,
 } from "lucide-react";
@@ -251,14 +248,18 @@ export function HomeCommandCenter() {
   const [patrolIdx, setPatrolIdx] = useState(0);
   const [thoughtIdx, setThoughtIdx] = useState(0);
   const [stageBounds, setStageBounds] = useState({ width: 340, height: 220 });
+  const [stageTilt, setStageTilt] = useState({ rx: 0, ry: 0 });
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   const [aiQuery, setAiQuery] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiElapsedSeconds, setAiElapsedSeconds] = useState(0);
   const [aiSpeaking, setAiSpeaking] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const aiInputRef = useRef<HTMLInputElement | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
   const speakingTimerRef = useRef<number | null>(null);
 
   // Quick Search & Customize Favorites modals
@@ -849,14 +850,27 @@ export function HomeCommandCenter() {
     setTimeout(() => aiInputRef.current?.focus(), 140);
   };
 
+  const handleCancelAi = () => {
+    triggerHaptic(10);
+    aiAbortRef.current?.abort();
+  };
+
   const handleAskAi = async (promptOverride?: string) => {
     const question = (promptOverride ?? aiQuery).trim();
     if (!question || aiLoading) return;
     triggerHaptic(10);
     if (!promptOverride) setAiQuery("");
+    setLastPrompt(question);
     setAiError(null);
     setAiLoading(true);
+    setAiElapsedSeconds(0);
     setAiSpeaking(false);
+
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const tick = window.setInterval(() => {
+      setAiElapsedSeconds((s) => s + 1);
+    }, 1000);
 
     try {
       let contextText: string | null = null;
@@ -876,7 +890,11 @@ export function HomeCommandCenter() {
         { role: "user", content: question },
       ];
 
-      const result = await askFinTrackAi({ messages, config: aiConfig });
+      const result = await askFinTrackAi({
+        messages,
+        config: aiConfig,
+        signal: controller.signal,
+      });
       const nowIso = new Date().toISOString();
       const userTurn: AiChatTurn = {
         id: `u-${Date.now()}`,
@@ -906,6 +924,10 @@ export function HomeCommandCenter() {
         err instanceof Error ? err.message : "Unable to reach OpenRouter right now."
       );
     } finally {
+      window.clearInterval(tick);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+      }
       setAiLoading(false);
     }
   };
@@ -938,6 +960,22 @@ export function HomeCommandCenter() {
   const bubbleAlign =
     activeWaypoint.nx < -0.35 ? "left" : activeWaypoint.nx > 0.35 ? "right" : "center";
 
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (prefersReducedMotion || e.pointerType === "touch") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+    setStageTilt({
+      rx: Math.max(-3.5, Math.min(3.5, -ny * 3.5)),
+      ry: Math.max(-4.5, Math.min(4.5, nx * 4.5)),
+    });
+  };
+
+  const handleStagePointerLeave = () => {
+    setStageTilt({ rx: 0, ry: 0 });
+  };
+
   const botStatus: BotStatus = aiLoading
     ? "thinking"
     : aiSpeaking
@@ -946,15 +984,44 @@ export function HomeCommandCenter() {
     ? "offline"
     : "idle";
 
+  const orbitalNodes = useMemo(() => {
+    const ringItems = favoriteItems.slice(0, 6);
+    const leftCount = Math.ceil(ringItems.length / 2);
+    const rightCount = ringItems.length - leftCount;
+
+    const wingY = (idxInWing: number, totalInWing: number): number => {
+      if (totalInWing <= 1) return 48;
+      if (totalInWing === 2) return idxInWing === 0 ? 27 : 69;
+      return idxInWing === 0 ? 18 : idxInWing === 1 ? 48 : 78;
+    };
+
+    const wingX = (side: "left" | "right", yPct: number): number => {
+      const distFromMid = Math.abs(yPct - 48) / 30;
+      const inward = distFromMid * 4.5;
+      return side === "left" ? 15.5 + inward : 84.5 - inward;
+    };
+
+    return ringItems.map((item, idx) => {
+      const isLeft = idx < leftCount;
+      const idxInWing = isLeft ? idx : idx - leftCount;
+      const totalInWing = isLeft ? leftCount : rightCount;
+      const yPct = wingY(idxInWing, totalInWing);
+      const xPct = wingX(isLeft ? "left" : "right", yPct);
+      return { item, xPct, yPct };
+    });
+  }, [favoriteItems]);
+
+  const overflowFavorites = useMemo(() => favoriteItems.slice(6), [favoriteItems]);
+
   const statusTone = !online || pendingCount > 0 ? "amber" : "emerald";
   const horizon = getHorizonTheme();
 
   return (
-    <div className="space-y-5 sm:space-y-6 w-full max-w-full min-w-0">
-      {/* 1. Spatial 3D-Styled Mini-Bot World Stage */}
+    <div className="w-full max-w-full min-w-0">
+      {/* Main Full-Canvas Spatial AI Companion & Command Center */}
       <section
         data-no-tab-swipe="true"
-        className="liquid-glass relative overflow-hidden rounded-3xl p-4 sm:p-6 space-y-4"
+        className="liquid-glass relative overflow-hidden rounded-3xl p-4 sm:p-6 min-h-[calc(100dvh-10.5rem)] md:min-h-[calc(100dvh-5.5rem)] flex flex-col justify-between gap-4"
       >
         {/* Sunset Horizon Accent Backdrop */}
         <div
@@ -1025,13 +1092,49 @@ export function HomeCommandCenter() {
         {/* Spatial Interactive Mini-Bot Stage */}
         <div
           ref={stageRef}
-          className="relative z-10 rounded-2xl bg-[#0D0D0F]/70 border border-white/[0.08] p-3 sm:p-5 overflow-hidden"
+          onPointerMove={handleStagePointerMove}
+          onPointerLeave={handleStagePointerLeave}
+          style={{
+            transform: prefersReducedMotion
+              ? undefined
+              : `perspective(1050px) rotateX(${stageTilt.rx}deg) rotateY(${stageTilt.ry}deg)`,
+            transition: "transform 220ms ease-out",
+          }}
+          className="relative z-10 flex-1 flex flex-col justify-center rounded-2xl bg-[#0D0D0F]/70 border border-white/[0.08] p-3 sm:p-5 overflow-hidden"
         >
-          {/* Subtle Orbital Stage Floor Rings */}
+          {/* 3D Perspective Floor Grid, Concentric Sonar Rings & Volumetric Reflection */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-2 mx-auto h-24 w-64 sm:w-80 rounded-[100%] border border-emerald-500/15 bg-gradient-to-t from-emerald-500/5 to-transparent"
-          />
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-44 sm:h-52 overflow-hidden"
+          >
+            <div className="stage-3d-floor absolute -inset-x-10 -bottom-8 top-2 opacity-80" />
+            <div
+              style={{ transform: "perspective(520px) rotateX(68deg)" }}
+              className="stage-3d-sonar-ring absolute left-1/2 bottom-4 -translate-x-1/2 h-40 w-[300px] sm:w-[440px] rounded-full"
+            />
+            <div
+              style={{ transform: "perspective(520px) rotateX(68deg)" }}
+              className="stage-3d-sonar-ring absolute left-1/2 bottom-7 -translate-x-1/2 h-24 w-[180px] sm:w-[270px] rounded-full opacity-75"
+            />
+            <motion.div
+              animate={{
+                x: stageMode === "roam" ? botTargetX : 0,
+                y: stageMode === "roam" ? botTargetY * 0.45 : 0,
+              }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: "spring", stiffness: 58, damping: 16 }
+              }
+              className={`absolute left-1/2 bottom-6 -translate-x-1/2 h-10 w-32 rounded-full blur-xl transition-colors duration-300 ${
+                botStatus === "thinking" || botStatus === "offline"
+                  ? "bg-amber-400/25"
+                  : botStatus === "speaking"
+                  ? "bg-emerald-400/35"
+                  : "bg-emerald-500/20"
+              }`}
+            />
+          </div>
 
           <AnimatePresence mode="wait">
             {stageMode === "roam" && (
@@ -1103,107 +1206,317 @@ export function HomeCommandCenter() {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.98 }}
                 transition={{ duration: 0.2 }}
-                className="relative space-y-4 py-1"
+                className="relative space-y-3.5 py-1"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
                     <Sparkles className="h-3.5 w-3.5" />
-                    Orbital Hub
+                    Radial Orbit Hub
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(10);
-                      setStageMode("roam");
-                    }}
-                    className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-300"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>Patrol</span>
-                  </button>
-                </div>
-
-                {/* Centered Bot + Warm Greeting */}
-                <div className="flex flex-col items-center text-center gap-2">
-                  <MiniBotAvatar
-                    mode="menu"
-                    status={botStatus}
-                    onTap={handleBotTap}
-                    reducedMotion={prefersReducedMotion}
-                    size="md"
-                  />
-                  <div className="liquid-glass rounded-2xl px-4 py-2.5 max-w-md">
-                    <p className="text-xs sm:text-sm font-medium text-zinc-100">
-                      Hey! Where should we jump—or want to ask me about your money?
-                    </p>
-                  </div>
-                </div>
-
-                {/* Branch 1: ★ Favorites Orbital Nodes */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                      <Star className="h-3.5 w-3.5 fill-amber-400" />
-                      Favorites ({favoriteItems.length})
-                    </span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         triggerHaptic(10);
                         setCustomizeOpen(true);
                       }}
-                      className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-zinc-200"
+                      className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300"
                     >
-                      <Plus className="h-3.5 w-3.5 text-amber-400" />
+                      <Plus className="h-3.5 w-3.5" />
                       <span>Customize ★</span>
                     </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {favoriteItems.map((item) => {
-                      const metric = renderFavoriteMetric(item.id);
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic(10);
-                            router.push(item.href);
-                          }}
-                          className="cursor-pointer liquid-glass rounded-2xl px-3.5 py-2.5 min-h-[44px] flex items-center justify-between gap-2.5 text-left hover:border-emerald-500/40 transition active:scale-[0.98]"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="h-8 w-8 rounded-xl bg-[#0D0D0F] border border-white/10 flex items-center justify-center shrink-0">
-                              {renderFavoriteIcon(item.id)}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-white truncate">
-                                {item.label}
-                              </div>
-                              <div className="text-[10px] text-zinc-400 truncate tabular-nums">
-                                {metric.secondary}
-                              </div>
-                            </div>
-                          </div>
-                          <span className={`text-xs font-bold font-mono tabular-nums shrink-0 ${metric.tone}`}>
-                            {metric.primary}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setStageMode("roam");
+                      }}
+                      className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-300"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Patrol</span>
+                    </button>
                   </div>
                 </div>
 
-                {/* Branch 2: Ask FinTrack AI Trigger */}
-                <button
-                  type="button"
-                  onClick={openPresenterMode}
-                  className="cursor-pointer w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition active:scale-[0.99]"
-                >
-                  <Bot className="h-4 w-4" />
-                  <span>Ask FinTrack AI (Stage Presenter)</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+                {favoriteItems.length === 0 ? (
+                  <div className="flex flex-col items-center text-center gap-3 py-2">
+                    <MiniBotAvatar
+                      mode="menu"
+                      status={botStatus}
+                      onTap={handleBotTap}
+                      reducedMotion={prefersReducedMotion}
+                      size="md"
+                    />
+                    <div className="liquid-glass rounded-2xl px-4 py-2.5 max-w-md">
+                      <p className="text-xs sm:text-sm font-medium text-zinc-100">
+                        Hey! Where should we jump—or want to ask me about your money?
+                      </p>
+                    </div>
+                    <div className="liquid-glass rounded-2xl p-4 w-full max-w-lg text-center space-y-3">
+                      <p className="text-xs text-zinc-400">
+                        No modules pinned yet. Jump straight into a core tool or tap{" "}
+                        <strong>Pick Favorites</strong> to customize your orbit.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Link
+                          href="/tools?tool=strategy-ledger"
+                          onClick={() => triggerHaptic(10)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition"
+                        >
+                          <Briefcase className="h-3.5 w-3.5" />
+                          <span>Strategy Ledger</span>
+                        </Link>
+                        <Link
+                          href="/tools?tool=daily-ledger"
+                          onClick={() => triggerHaptic(10)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition"
+                        >
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          <span>Daily Ledger</span>
+                        </Link>
+                        <Link
+                          href="/tools?tool=goals"
+                          onClick={() => triggerHaptic(10)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition"
+                        >
+                          <Target className="h-3.5 w-3.5" />
+                          <span>Goals</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(10);
+                            setCustomizeOpen(true);
+                          }}
+                          className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3.5 py-1.5 text-xs font-bold text-amber-300 transition"
+                        >
+                          <Star className="h-3.5 w-3.5" />
+                          <span>Pick Favorites</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* Desktop & Tablet (sm+): Radial Orbital Ring Stage */}
+                    <div className="hidden sm:block relative h-[380px] md:h-[410px] w-full">
+                      {/* Faint Radial SVG Tethers & Orbital Ring Guide */}
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 w-full h-full"
+                      >
+                        <ellipse
+                          cx="50"
+                          cy="48"
+                          rx="34"
+                          ry="34"
+                          fill="none"
+                          stroke="rgba(16,185,129,0.16)"
+                          strokeWidth="0.35"
+                          strokeDasharray="1.5 1.5"
+                        />
+                        {orbitalNodes.map(({ item, xPct, yPct }) => (
+                          <line
+                            key={`tether-${item.id}`}
+                            x1="50"
+                            y1="48"
+                            x2={xPct}
+                            y2={yPct}
+                            stroke="rgba(16,185,129,0.28)"
+                            strokeWidth="0.4"
+                            strokeDasharray="1.4 1.2"
+                          />
+                        ))}
+                      </svg>
+
+                      {/* Center Bot Core */}
+                      <div className="absolute left-1/2 top-[48%] -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center text-center gap-2 w-[210px] md:w-[240px]">
+                        <MiniBotAvatar
+                          mode="menu"
+                          status={botStatus}
+                          onTap={handleBotTap}
+                          reducedMotion={prefersReducedMotion}
+                          size="md"
+                        />
+                        <div className="liquid-glass rounded-2xl px-3 py-2">
+                          <p className="text-[11px] md:text-xs font-medium text-zinc-100 leading-snug">
+                            Hey! Where should we jump—or want to ask me about your money?
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Radial Orbital Favorite Nodes */}
+                      {orbitalNodes.map(({ item, xPct, yPct }) => {
+                        const metric = renderFavoriteMetric(item.id);
+                        return (
+                          <motion.button
+                            key={item.id}
+                            type="button"
+                            initial={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.88 }}
+                            animate={prefersReducedMotion ? undefined : { opacity: 1, scale: 1 }}
+                            transition={{ type: "spring", stiffness: 260, damping: 22 }}
+                            style={{ left: `${xPct}%`, top: `${yPct}%` }}
+                            onClick={() => {
+                              triggerHaptic(10);
+                              router.push(item.href);
+                            }}
+                            className="cursor-pointer absolute -translate-x-1/2 -translate-y-1/2 z-20 w-[176px] md:w-[205px] min-h-[44px] liquid-glass rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:border-emerald-500/45 transition active:scale-[0.97]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-8 w-8 rounded-xl bg-[#0D0D0F] border border-white/10 flex items-center justify-center shrink-0">
+                                {renderFavoriteIcon(item.id)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-white truncate">
+                                  {item.label}
+                                </div>
+                                <div className={`text-[11px] font-bold font-mono tabular-nums truncate ${metric.tone}`}>
+                                  {metric.primary}
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+
+                    {overflowFavorites.length > 0 && (
+                      <div className="hidden sm:grid sm:grid-cols-3 gap-2 pt-1">
+                        {overflowFavorites.map((item) => {
+                          const metric = renderFavoriteMetric(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                triggerHaptic(10);
+                                router.push(item.href);
+                              }}
+                              className="cursor-pointer liquid-glass rounded-2xl px-3 py-2 min-h-[44px] flex items-center justify-between gap-2 text-left hover:border-emerald-500/40 transition active:scale-[0.98]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {renderFavoriteIcon(item.id)}
+                                <span className="text-[11px] font-bold text-white truncate">
+                                  {item.label}
+                                </span>
+                              </div>
+                              <span className={`text-[11px] font-bold font-mono tabular-nums shrink-0 ${metric.tone}`}>
+                                {metric.primary}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Mobile (< 640px): Compact 2x2 Orbital Satellite Pods Framing the Bot */}
+                    <div className="sm:hidden relative space-y-2.5">
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 w-full h-full opacity-75"
+                      >
+                        <line x1="50" y1="50" x2="25" y2="18" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
+                        <line x1="50" y1="50" x2="75" y2="18" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
+                        <line x1="50" y1="50" x2="25" y2="82" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
+                        <line x1="50" y1="50" x2="75" y2="82" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
+                      </svg>
+
+                      <div className="relative z-10 grid grid-cols-2 gap-2">
+                        {favoriteItems.slice(0, 2).map((item) => {
+                          const metric = renderFavoriteMetric(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                triggerHaptic(10);
+                                router.push(item.href);
+                              }}
+                              className="cursor-pointer liquid-glass rounded-2xl px-2.5 py-2 min-h-[44px] flex items-center gap-2 text-left hover:border-emerald-500/40 transition active:scale-[0.97]"
+                            >
+                              <span className="h-7 w-7 rounded-lg bg-[#0D0D0F] border border-white/10 flex items-center justify-center shrink-0">
+                                {renderFavoriteIcon(item.id)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-white truncate">
+                                  {item.label}
+                                </div>
+                                <div className={`text-[11px] font-bold font-mono tabular-nums truncate ${metric.tone}`}>
+                                  {metric.primary}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="relative z-10 flex flex-col items-center text-center gap-1.5 py-0.5">
+                        <MiniBotAvatar
+                          mode="menu"
+                          status={botStatus}
+                          onTap={handleBotTap}
+                          reducedMotion={prefersReducedMotion}
+                          size="md"
+                        />
+                        <div className="liquid-glass rounded-2xl px-3.5 py-2 max-w-xs">
+                          <p className="text-[11px] font-medium text-zinc-100 leading-snug">
+                            Hey! Where should we jump—or want to ask me about your money?
+                          </p>
+                        </div>
+                      </div>
+
+                      {favoriteItems.length > 2 && (
+                        <div className="relative z-10 grid grid-cols-2 gap-2">
+                          {favoriteItems.slice(2).map((item) => {
+                            const metric = renderFavoriteMetric(item.id);
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  triggerHaptic(10);
+                                  router.push(item.href);
+                                }}
+                                className="cursor-pointer liquid-glass rounded-2xl px-2.5 py-2 min-h-[44px] flex items-center gap-2 text-left hover:border-emerald-500/40 transition active:scale-[0.97]"
+                              >
+                                <span className="h-7 w-7 rounded-lg bg-[#0D0D0F] border border-white/10 flex items-center justify-center shrink-0">
+                                  {renderFavoriteIcon(item.id)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-[11px] font-bold text-white truncate">
+                                    {item.label}
+                                  </div>
+                                  <div className={`text-[11px] font-bold font-mono tabular-nums truncate ${metric.tone}`}>
+                                    {metric.primary}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {/* Primary Bottom-Center Orbital Dock CTA: Ask FinTrack AI */}
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={openPresenterMode}
+                    className="cursor-pointer w-full sm:w-auto sm:min-w-[300px] min-h-[46px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black font-bold text-xs sm:text-sm px-6 flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition active:scale-[0.99]"
+                  >
+                    <Bot className="h-4 w-4" />
+                    <span>Ask FinTrack AI (Stage Presenter)</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
               </motion.div>
             )}
 
@@ -1218,18 +1531,32 @@ export function HomeCommandCenter() {
               >
                 {/* Top Presenter Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(10);
-                      setTranscriptOpen(false);
-                      setStageMode("roam");
-                    }}
-                    className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-200"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>Roam Mode</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setTranscriptOpen(false);
+                        setStageMode("roam");
+                      }}
+                      className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-200"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Patrol</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setTranscriptOpen(false);
+                        setStageMode("menu");
+                      }}
+                      className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 px-3 py-1.5 text-xs font-semibold text-amber-300"
+                    >
+                      <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                      <span>Favorites</span>
+                    </button>
+                  </div>
 
                   <div className="flex items-center gap-2">
                     <button
@@ -1401,9 +1728,9 @@ export function HomeCommandCenter() {
                             <button
                               type="button"
                               onClick={() => void handleAskAi(latestUserTurn.content)}
-                              className="cursor-pointer min-h-[32px] inline-flex items-center gap-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] px-2 py-1 text-[11px] font-semibold text-zinc-300"
+                              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-300"
                             >
-                              <RotateCcw className="h-3 w-3" />
+                              <RotateCcw className="h-3.5 w-3.5" />
                               <span>Retry</span>
                             </button>
                           )}
@@ -1413,15 +1740,35 @@ export function HomeCommandCenter() {
                       {aiError && (
                         <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300 space-y-2">
                           <p>{aiError}</p>
-                          {!aiConfig.apiKey && (
-                            <Link
-                              href="/sync?tab=ai"
-                              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-bold text-black"
-                            >
-                              <span>Configure OpenRouter Key in Settings</span>
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </Link>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {lastPrompt && aiConfig.apiKey && !aiLoading && (
+                              <button
+                                type="button"
+                                onClick={() => void handleAskAi(lastPrompt)}
+                                className="cursor-pointer inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 px-3 py-1.5 text-xs font-semibold text-white"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>Retry</span>
+                              </button>
+                            )}
+                            {!aiConfig.apiKey ? (
+                              <Link
+                                href="/sync?tab=ai"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-bold text-black"
+                              >
+                                <span>Configure OpenRouter Key in Settings</span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </Link>
+                            ) : (
+                              <Link
+                                href="/sync?tab=ai"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-200"
+                              >
+                                <Settings className="h-3.5 w-3.5" />
+                                <span>Switch :free Model</span>
+                              </Link>
+                            )}
+                          </div>
                         </div>
                       )}
 
@@ -1444,10 +1791,22 @@ export function HomeCommandCenter() {
                       )}
 
                       {aiLoading ? (
-                        <div className="py-3 space-y-2">
-                          <div className="text-xs font-semibold text-amber-300">
-                            Analyzing your local Dexie ledger &amp; querying OpenRouter...
+                        <div className="py-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-xs font-semibold text-amber-300 tabular-nums">
+                              Analyzing your local Dexie ledger &amp; querying OpenRouter... ({aiElapsedSeconds}s)
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleCancelAi}
+                              className="cursor-pointer min-h-[40px] rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 px-3 py-1.5 text-xs font-semibold text-zinc-200 shrink-0"
+                            >
+                              Cancel
+                            </button>
                           </div>
+                          <p className="text-[11px] text-zinc-400">
+                            Free OpenRouter models can take 10–45s during peak load. Waiting up to 65s...
+                          </p>
                           <div className="h-2.5 w-3/4 rounded-full bg-white/[0.08] animate-pulse" />
                           <div className="h-2.5 w-1/2 rounded-full bg-white/[0.06] animate-pulse" />
                         </div>
@@ -1633,154 +1992,6 @@ export function HomeCommandCenter() {
             {syncToast}
           </div>
         )}
-      </section>
-
-      {/* 3. Pinned Favorites (★) Live Telemetry Grid */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-            <h2 className="text-sm sm:text-base font-bold text-white">Pinned Favorites</h2>
-            <span className="rounded-full bg-white/[0.06] border border-white/[0.08] px-2 py-0.5 text-[10px] font-mono tabular-nums text-zinc-400">
-              {favoriteItems.length}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(10);
-              setCustomizeOpen(true);
-            }}
-            className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#16161A] border border-white/[0.08] px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white active:scale-95 transition"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-            <span>Customize ★</span>
-          </button>
-        </div>
-
-        {favoriteItems.length === 0 ? (
-          <div className="obsidian-card rounded-2xl p-6 text-center space-y-3">
-            <p className="text-xs text-zinc-400">
-              No modules starred yet. Tap <strong>Customize ★</strong> or the ★ button on any tool to pin it here.
-            </p>
-            <button
-              type="button"
-              onClick={() => setCustomizeOpen(true)}
-              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 px-4 py-2 text-xs font-bold text-amber-300"
-            >
-              <Star className="h-3.5 w-3.5" />
-              <span>Pick Favorites</span>
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {favoriteItems.map((item) => {
-              const metric = renderFavoriteMetric(item.id);
-              return (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    triggerHaptic(10);
-                    router.push(item.href);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      router.push(item.href);
-                    }
-                  }}
-                  className="relative overflow-hidden cursor-pointer obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex flex-col justify-between gap-3 min-h-[116px] active:scale-[0.99]"
-                >
-                  <PondRipple tone="emerald" hapticMs={false} />
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="h-8 w-8 rounded-xl bg-[#0D0D0F] border border-white/[0.08] flex items-center justify-center shrink-0">
-                        {renderFavoriteIcon(item.id)}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{item.label}</div>
-                        <div className="text-[10px] text-zinc-500 uppercase tracking-wider">
-                          {item.group}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      aria-label={`Unstar ${item.label}`}
-                      title="Unstar from Home"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        triggerHaptic(10);
-                        toggle(item.id);
-                      }}
-                      className="cursor-pointer min-h-[40px] min-w-[40px] -mt-1 -mr-1 flex items-center justify-center rounded-xl hover:bg-white/[0.06] text-amber-400 shrink-0"
-                    >
-                      <Star className="h-4 w-4 fill-amber-400" />
-                    </button>
-                  </div>
-
-                  <div className="flex items-end justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                    <div className="min-w-0">
-                      <div className={`text-lg font-bold font-mono tabular-nums truncate ${metric.tone}`}>
-                        {metric.primary}
-                      </div>
-                      <div className="text-[11px] font-mono tabular-nums text-zinc-400 truncate">
-                        {metric.secondary}
-                      </div>
-                    </div>
-                    <ArrowRight className="h-4 w-4 text-zinc-500 shrink-0" />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Wallet & Credit Snapshot Bar (1-hop jump to /cards) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Link
-          href="/cards"
-          className="relative overflow-hidden obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex items-center justify-between gap-3"
-        >
-          <PondRipple tone="amber" />
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="h-10 w-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
-              <Wallet className="h-5 w-5 text-amber-400" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-white truncate">Wallet · Cards &amp; Cash</div>
-              <div className="text-[11px] font-mono tabular-nums text-zinc-400 truncate">
-                Due {formatINR(telemetry.totalCardDue)} · Vault {formatINR(telemetry.totalVoucherBalance)}
-              </div>
-            </div>
-          </div>
-          <ArrowRight className="h-4 w-4 text-zinc-500 shrink-0" />
-        </Link>
-
-        <Link
-          href="/tools"
-          className="relative overflow-hidden obsidian-card rounded-2xl p-4 hover:border-emerald-500/35 transition flex items-center justify-between gap-3"
-        >
-          <PondRipple tone="emerald" />
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-              <Flame className="h-5 w-5 text-emerald-400" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-white truncate">All Finance Tools</div>
-              <div className="text-[11px] font-mono tabular-nums text-zinc-400 truncate">
-                Daily Today {formatINR(telemetry.todayDailySpend)} · {telemetry.goalsCount} Goals
-              </div>
-            </div>
-          </div>
-          <ArrowRight className="h-4 w-4 text-zinc-500 shrink-0" />
-        </Link>
       </section>
 
       {/* Quick Search Modal (⌘K / Mobile Search) */}

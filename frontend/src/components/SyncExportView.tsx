@@ -302,6 +302,7 @@ export function SyncExportView() {
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [modelsSourceNotice, setModelsSourceNotice] = useState<string | null>(null);
   const [testingAi, setTestingAi] = useState(false);
+  const [testingAiSeconds, setTestingAiSeconds] = useState(0);
   const [aiTestResult, setAiTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -780,24 +781,32 @@ export function SyncExportView() {
     if (testingAi) return;
     triggerHaptic(10);
     setTestingAi(true);
+    setTestingAiSeconds(0);
     setAiTestResult(null);
     const effectiveKey = aiKeyInput.trim() || aiConfig.apiKey;
     const effectiveModel = customModelInput.trim() || aiConfig.model;
     if (effectiveKey !== aiConfig.apiKey || effectiveModel !== aiConfig.model) {
       updateAiConfig({ apiKey: effectiveKey, model: effectiveModel });
     }
-    const res = await testOpenRouterConnection(effectiveKey, effectiveModel);
-    setTestingAi(false);
-    if (res.ok) {
-      setAiTestResult({
-        ok: true,
-        message: `Connected (${res.via === "direct" ? "Direct OpenRouter" : "Laptop Proxy"}) · ${res.modelUsed} · ${res.latencyMs}ms`,
-      });
-    } else {
-      setAiTestResult({
-        ok: false,
-        message: res.error || "Connection test failed.",
-      });
+    const tick = window.setInterval(() => {
+      setTestingAiSeconds((s) => s + 1);
+    }, 1000);
+    try {
+      const res = await testOpenRouterConnection(effectiveKey, effectiveModel);
+      if (res.ok) {
+        setAiTestResult({
+          ok: true,
+          message: `Connected (${res.via === "direct" ? "Direct OpenRouter" : "Laptop Proxy"}) · ${res.modelUsed} · ${(res.latencyMs / 1000).toFixed(1)}s`,
+        });
+      } else {
+        setAiTestResult({
+          ok: false,
+          message: res.error || "Connection test failed.",
+        });
+      }
+    } finally {
+      window.clearInterval(tick);
+      setTestingAi(false);
     }
   };
 
@@ -1729,10 +1738,14 @@ export function SyncExportView() {
                   className="cursor-pointer w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition disabled:opacity-50"
                 >
                   <Bot className={`h-4 w-4 ${testingAi ? "animate-pulse" : ""}`} />
-                  <span>{testingAi ? "Testing Connection..." : "Test Connection"}</span>
+                  <span className="tabular-nums">
+                    {testingAi ? `Testing Connection... ${testingAiSeconds}s` : "Test Connection"}
+                  </span>
                 </button>
                 <span className="text-[11px] text-zinc-500">
-                  Tip: Direct client mode needs zero laptop connection when an API key is saved.
+                  {testingAi
+                    ? "Waiting up to 60s — free OpenRouter models can take 15–45s to cold-start."
+                    : "Tip: Direct client mode needs zero laptop connection when an API key is saved."}
                 </span>
               </div>
 

@@ -17,7 +17,7 @@ import {
   inferHoldingSector,
 } from "./strategyLedger";
 
-const MAX_CONTEXT_CHARS = 7600;
+const MAX_CONTEXT_CHARS = 4200;
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -90,7 +90,7 @@ export async function buildFinTrackAiContext(): Promise<BuiltAiContext> {
           cur
         )}, Realized ${formatStrategyMoney(sum.realizedPnl, cur)}, Return ${totalReturnStr}`
       );
-      const topHoldings = sum.holdings.slice(0, 8);
+      const topHoldings = sum.holdings.slice(0, 6);
       holdingsCount += sum.holdings.length;
       if (topHoldings.length > 0) {
         const holdingParts = topHoldings.map((h) => {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -2093,19 +2094,21 @@ export function DailyLedgerTool({
         </>
       )}
 
-      {/* Entry History Modal/Drawer (opened on double-click / double-tap of a category row) */}
-      <AnimatePresence>
-        {activeHistoryGroup && selectedDay && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={async () => {
-              await flushAllPending();
-              setHistoryCategoryKey(null);
-            }}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
+      {/* Entry History Modal/Drawer (Rendered via Portal to avoid transformed-parent clipping) */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {activeHistoryGroup && selectedDay && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={async () => {
+                  await flushAllPending();
+                  setHistoryCategoryKey(null);
+                }}
+                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+              >
             <motion.div
               initial={{ opacity: 0, y: 24, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -2262,7 +2265,9 @@ export function DailyLedgerTool({
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import { getSyncHeaders, resolveApiUrl } from "./api";
 import type {
   InvestmentStrategyRecord,
@@ -101,6 +102,7 @@ export interface QuoteApiResponse {
   usd_inr: QuoteApiResultItem | null;
   cache_ttl_seconds: number;
   server_time: string;
+  via?: "backend" | "direct";
 }
 
 const ACTION_SORT_PRIORITY: Record<string, number> = {
@@ -544,17 +546,256 @@ export function sortHoldings(
   });
 }
 
+function isNativeCapacitor(): boolean {
+  try {
+    return typeof window !== "undefined" && Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+function toPositiveNumber(val: unknown): number | null {
+  if (typeof val === "number") {
+    return Number.isFinite(val) && val > 0 ? Math.round(val * 10000) / 10000 : null;
+  }
+  if (typeof val === "string") {
+    const cleaned = val.replace(/,/g, "").trim();
+    const num = Number(cleaned);
+    return cleaned !== "" && Number.isFinite(num) && num > 0
+      ? Math.round(num * 10000) / 10000
+      : null;
+  }
+  return null;
+}
+
+async function fetchJsonDirect(url: string, timeoutMs = 10000): Promise<Record<string, unknown> | null> {
+  const headers = {
+    "User-Agent":
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+    Accept: "application/json",
+  };
+
+  if (isNativeCapacitor()) {
+    try {
+      const res = await CapacitorHttp.get({
+        url,
+        headers,
+        connectTimeout: Math.min(8000, timeoutMs),
+        readTimeout: timeoutMs,
+        responseType: "json",
+      });
+      if (res.status < 200 || res.status >= 300) return null;
+      if (res.data && typeof res.data === "object") {
+        return res.data as Record<string, unknown>;
+      }
+      if (typeof res.data === "string" && res.data.trim()) {
+        const parsed = JSON.parse(res.data);
+        return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const parsed = await res.json();
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchYahooChartPriceDirect(yfSymbol: string): Promise<number | null> {
+  const encoded = encodeURIComponent(yfSymbol);
+  const hosts = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"];
+
+  for (const host of hosts) {
+    const url = `https://${host}/v8/finance/chart/${encoded}?range=5d&interval=1d`;
+    const data = await fetchJsonDirect(url, 10000);
+    if (!data) continue;
+
+    const chart = data.chart as Record<string, unknown> | undefined;
+    const results = Array.isArray(chart?.result) ? chart.result : [];
+    const first = (results[0] || null) as Record<string, unknown> | null;
+    if (!first) continue;
+
+    const meta = (first.meta || {}) as Record<string, unknown>;
+    for (const key of ["regularMarketPrice", "previousClose", "chartPreviousClose"]) {
+      const price = toPositiveNumber(meta[key]);
+      if (price !== null) return price;
+    }
+
+    const indicators = first.indicators as Record<string, unknown> | undefined;
+    const quoteList = Array.isArray(indicators?.quote) ? indicators.quote : [];
+    const firstQuote = (quoteList[0] || {}) as Record<string, unknown>;
+    const closes = Array.isArray(firstQuote.close) ? firstQuote.close : [];
+    for (let i = closes.length - 1; i >= 0; i--) {
+      const price = toPositiveNumber(closes[i]);
+      if (price !== null) return price;
+    }
+  }
+  return null;
+}
+
+async function runWithConcurrency<T, R>(
+  list: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(list.length);
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(limit, list.length) }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= list.length) break;
+      results[idx] = await worker(list[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+export async function fetchStrategyQuotesDirect(
+  items: Array<{ ticker: string; market: "IN" | "US"; exchange_hint?: string }>
+): Promise<QuoteApiResponse> {
+  const seen = new Set<string>();
+  const uniqueItems: Array<{ baseTicker: string; market: "IN" | "US"; exchangeHint?: string }> = [];
+  let needsUsdInr = false;
+
+  for (const item of items) {
+    const raw = (item.ticker || "").trim().toUpperCase();
+    const market: "IN" | "US" = item.market === "US" ? "US" : "IN";
+    const baseTicker = market === "IN" ? raw.replace(/\.(NS|BO)$/i, "") : raw;
+    if (!baseTicker) continue;
+    const key = `${market}:${baseTicker}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (market === "US") needsUsdInr = true;
+    uniqueItems.push({ baseTicker, market, exchangeHint: item.exchange_hint });
+  }
+
+  const quotes = await runWithConcurrency(uniqueItems, 5, async (entry): Promise<QuoteApiResultItem> => {
+    const fetchedAt = new Date().toISOString();
+    const currency = entry.market === "US" ? "USD" : "INR";
+
+    let price: number | null = null;
+    if (entry.market === "IN") {
+      const preferBse = (entry.exchangeHint || "").toUpperCase() === "BO" || (entry.exchangeHint || "").toUpperCase() === "BSE";
+      const suffixes = preferBse ? [".BO", ".NS"] : [".NS", ".BO"];
+      for (const suffix of suffixes) {
+        price = await fetchYahooChartPriceDirect(`${entry.baseTicker}${suffix}`);
+        if (price !== null) break;
+      }
+    } else {
+      price = await fetchYahooChartPriceDirect(entry.baseTicker);
+    }
+
+    if (price !== null) {
+      return {
+        symbol: entry.baseTicker,
+        market: entry.market,
+        currency,
+        price,
+        sector: null,
+        source: "yahoo_direct",
+        fetched_at: fetchedAt,
+        cached: false,
+      };
+    }
+
+    return {
+      symbol: entry.baseTicker,
+      market: entry.market,
+      currency,
+      price: null,
+      sector: null,
+      source: null,
+      fetched_at: fetchedAt,
+      cached: false,
+      error: `No live price resolved for ${entry.baseTicker} (${entry.market})`,
+    };
+  });
+
+  let usdInr: QuoteApiResultItem | null = null;
+  if (needsUsdInr) {
+    const fxPrice = await fetchYahooChartPriceDirect("USDINR=X");
+    const fetchedAt = new Date().toISOString();
+    usdInr = {
+      symbol: "USD/INR",
+      market: "FX",
+      currency: "INR",
+      price: fxPrice,
+      source: fxPrice !== null ? "yahoo_direct" : null,
+      fetched_at: fetchedAt,
+      cached: false,
+      error: fxPrice !== null ? undefined : "Could not resolve USD/INR FX rate",
+    };
+  }
+
+  return {
+    quotes,
+    usd_inr: usdInr,
+    cache_ttl_seconds: 0,
+    server_time: new Date().toISOString(),
+    via: "direct",
+  };
+}
+
+async function isBackendQuicklyReachable(timeoutMs = 1500): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(resolveApiUrl("/api/health"), {
+      method: "GET",
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchStrategyQuotesFromApi(
   items: Array<{ ticker: string; market: "IN" | "US"; exchange_hint?: string }>,
   force = false
 ): Promise<QuoteApiResponse> {
-  const res = await fetch(resolveApiUrl("/api/strategy-ledger/quotes"), {
-    method: "POST",
-    headers: getSyncHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ items, force }),
-  });
-  if (!res.ok) {
-    throw new Error(`Quote fetch failed (${res.status})`);
+  const backendUp = await isBackendQuicklyReachable(1500);
+  if (backendUp) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45_000);
+      try {
+        const res = await fetch(resolveApiUrl("/api/strategy-ledger/quotes"), {
+          method: "POST",
+          signal: controller.signal,
+          headers: getSyncHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ items, force }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as QuoteApiResponse;
+          return { ...data, via: "backend" };
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Fall through to direct device quote fetch
+    }
   }
-  return (await res.json()) as QuoteApiResponse;
+
+  // Laptop backend unreachable (e.g., away from home on mobile data): fetch directly from device
+  return fetchStrategyQuotesDirect(items);
 }

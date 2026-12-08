@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import {
   ArrowDown,
@@ -236,6 +237,8 @@ export function StrategyLedgerTool({
 
   // Action Sheet state (Hop 2)
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
+  const [actionSheetFromHome, setActionSheetFromHome] = useState(false);
+  const [tradeTargetStrategyId, setTradeTargetStrategyId] = useState<string>("");
   const [editingTrade, setEditingTrade] = useState<StrategyTradeRecord | null>(null);
   const [tradeAction, setTradeAction] = useState<StrategyTradeAction>("BUY");
   const [dividendMode, setDividendMode] = useState<DividendInputMode>("per_unit");
@@ -484,6 +487,18 @@ export function StrategyLedgerTool({
 
     if (autoOpenAction) {
       setTimeout(() => {
+        setEditingTrade(null);
+        setActionSheetFromHome(true);
+        setTradeAction("BUY");
+        setDividendMode("per_unit");
+        setTradeTicker("");
+        setTradeStockName("");
+        setTradeQty("");
+        setTradePrice("");
+        setTradeFxInr("");
+        setTradeDate(todayDateStr());
+        setTradeNote("");
+        setTradeTargetStrategyId("__manual__");
         setActionSheetOpen(true);
       }, 60);
     }
@@ -745,20 +760,24 @@ export function StrategyLedgerTool({
         }
       }
 
+      const viaSuffix = res.via === "direct" ? " (Direct)" : "";
       if (updatedCount > 0 && failedCount === 0) {
         showToast(
           cachedCount === updatedCount
             ? `Loaded ${updatedCount} cached CMP${updatedCount === 1 ? "" : "s"}`
-            : `Updated ${updatedCount} CMP${updatedCount === 1 ? "" : "s"}`,
+            : `Updated ${updatedCount} CMP${updatedCount === 1 ? "" : "s"}${viaSuffix}`,
           "emerald"
         );
       } else if (updatedCount > 0) {
-        showToast(`Updated ${updatedCount} · ${failedCount} unavailable (kept saved)`, "amber");
+        showToast(
+          `Updated ${updatedCount}${viaSuffix} · ${failedCount} unavailable (kept saved)`,
+          "amber"
+        );
       } else {
         showToast("Live quotes unavailable · edit CMP manually or check network", "amber");
       }
     } catch {
-      showToast("Backend unreachable · using saved CMPs offline", "amber");
+      showToast("Live quotes unreachable · using saved CMPs offline", "amber");
     } finally {
       setFetchingQuotes(false);
     }
@@ -773,9 +792,11 @@ export function StrategyLedgerTool({
   }) => {
     if (!activeStrategy) return;
     triggerHaptic(10);
+    setActionSheetFromHome(false);
     if (prefill?.tradeToEdit) {
       const tr = prefill.tradeToEdit;
       setEditingTrade(tr);
+      setTradeTargetStrategyId(tr.strategy_id);
       const act = (tr.action as StrategyTradeAction) || "BUY";
       setTradeAction(act);
       setDividendMode(act === "DIVIDEND" && tr.quantity === 1 ? "total_payout" : "per_unit");
@@ -788,6 +809,7 @@ export function StrategyLedgerTool({
       setTradeNote(tr.note || "");
     } else {
       setEditingTrade(null);
+      setTradeTargetStrategyId(activeStrategy.id);
       const nextAction = prefill?.action ?? "BUY";
       setTradeAction(nextAction);
       setTradeTicker(prefill?.ticker ?? "");
@@ -823,7 +845,39 @@ export function StrategyLedgerTool({
     triggerHaptic(10);
     setTradeAction(nextAction);
     const cleanedTicker = tradeTicker.trim().toUpperCase();
-    const matchedHolding = activeSummary?.holdings.find((h) => h.ticker === cleanedTicker);
+    const matchedEntries = cleanedTicker
+      ? allSummaries
+          .map((sum) => {
+            const h = sum.holdings.find((x) => x.ticker === cleanedTicker);
+            return h ? { strategy: sum.strategy, holding: h } : null;
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      : [];
+
+    let matchedHolding: StrategyHoldingSummary | undefined;
+    if (matchedEntries.length === 1) {
+      matchedHolding = matchedEntries[0].holding;
+      if (nextAction !== "BUY") {
+        setTradeTargetStrategyId(matchedEntries[0].strategy.id);
+      }
+    } else if (matchedEntries.length > 1) {
+      const existingChoice = matchedEntries.find((m) => m.strategy.id === tradeTargetStrategyId);
+      matchedHolding = existingChoice?.holding;
+      if (!existingChoice && nextAction !== "BUY") {
+        setTradeTargetStrategyId("");
+      }
+    } else {
+      matchedHolding = activeSummary?.holdings.find((h) => h.ticker === cleanedTicker);
+    }
+
+    if (nextAction === "BUY" && !tradeTargetStrategyId) {
+      const defaultId =
+        actionSheetFromHome || activeStrategy?.id === manualDefaultStrategy?.id
+          ? "__manual__"
+          : activeStrategy?.id || "__manual__";
+      setTradeTargetStrategyId(defaultId);
+    }
+
     if (nextAction === "FULL_EXIT" && matchedHolding) {
       setTradeQty(formatQty(matchedHolding.quantity));
     } else if (nextAction === "DIVIDEND") {
@@ -839,24 +893,45 @@ export function StrategyLedgerTool({
     triggerHaptic(10);
     setTradeTicker(holding.ticker);
     if (holding.stockName) setTradeStockName(holding.stockName);
-    if (tradeAction === "FULL_EXIT") {
-      setTradeQty(formatQty(holding.quantity));
-    } else if (tradeAction === "DIVIDEND") {
-      setTradeQty(dividendMode === "per_unit" ? formatQty(holding.quantity) : "1");
+
+    const matchedEntries = allSummaries
+      .map((sum) => {
+        const h = sum.holdings.find((x) => x.ticker === holding.ticker);
+        return h ? { strategy: sum.strategy, holding: h } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    let effectiveHolding = holding;
+    if (tradeAction !== "BUY") {
+      if (matchedEntries.length === 1) {
+        setTradeTargetStrategyId(matchedEntries[0].strategy.id);
+        effectiveHolding = matchedEntries[0].holding;
+      } else if (matchedEntries.length > 1) {
+        const currentMatch = matchedEntries.find((m) => m.strategy.id === tradeTargetStrategyId);
+        if (currentMatch) {
+          effectiveHolding = currentMatch.holding;
+        } else {
+          setTradeTargetStrategyId("");
+        }
+      }
     }
-    if (tradeAction !== "DIVIDEND" && !tradePrice.trim() && holding.cmp) {
-      setTradePrice(String(holding.cmp));
+
+    if (tradeAction === "FULL_EXIT") {
+      setTradeQty(formatQty(effectiveHolding.quantity));
+    } else if (tradeAction === "DIVIDEND") {
+      setTradeQty(dividendMode === "per_unit" ? formatQty(effectiveHolding.quantity) : "1");
+    }
+    if (tradeAction !== "DIVIDEND" && !tradePrice.trim() && effectiveHolding.cmp) {
+      setTradePrice(String(effectiveHolding.cmp));
     }
   };
 
   const handleSelectDividendMode = (mode: DividendInputMode) => {
     triggerHaptic(10);
     setDividendMode(mode);
-    const cleanedTicker = tradeTicker.trim().toUpperCase();
-    const matchedHolding = activeSummary?.holdings.find((h) => h.ticker === cleanedTicker);
     if (mode === "per_unit") {
-      if (matchedHolding) {
-        setTradeQty(formatQty(matchedHolding.quantity));
+      if (selectedHoldingForSheet) {
+        setTradeQty(formatQty(selectedHoldingForSheet.quantity));
       }
     } else {
       setTradeQty("1");
@@ -865,21 +940,52 @@ export function StrategyLedgerTool({
 
   const handleSaveTrade = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeStrategy) return;
     const cleanedTicker = tradeTicker.trim().toUpperCase();
     if (!cleanedTicker) return;
+    if (sheetStrategyState.needsUserPick) {
+      showToast("Select which strategy to log this action under", "amber");
+      return;
+    }
 
     const qtyVal = parsePositiveNum(tradeQty);
     const priceVal = parsePositiveNum(tradePrice);
     const effectiveQty = tradeAction === "DIVIDEND" && qtyVal <= 0 ? 1 : qtyVal;
     if (effectiveQty <= 0 || priceVal < 0) return;
 
-    const fxVal = activeStrategy.market === "US" ? parseOptionalPositive(tradeFxInr) : null;
     const ts = nowUtcIso();
+    let targetStrategy = sheetStrategyState.resolvedStrategy;
+
+    // If user selected Manual Bucket and no Manual strategy exists yet, auto-create it
+    if (!targetStrategy && (tradeTargetStrategyId === "__manual__" || tradeAction === "BUY")) {
+      const manualRec: InvestmentStrategyRecord = {
+        id: "strat-manual-in",
+        name: "Manual Hold - India",
+        source_group: "Manual",
+        broker: "Zerodha Kite",
+        market: "IN",
+        currency: "INR",
+        strategy_type: "Long Term",
+        target_budget: null,
+        per_stock_allocation: null,
+        review_end_date: null,
+        status: "active",
+        sort_order: strategies.length,
+        created_at: ts,
+        updated_at: ts,
+        is_deleted: 0,
+      };
+      await saveInvestmentStrategyLocal(manualRec);
+      targetStrategy = manualRec;
+    }
+
+    if (!targetStrategy) return;
+
+    const fxVal = targetStrategy.market === "US" ? parseOptionalPositive(tradeFxInr) : null;
 
     const record: StrategyTradeRecord = editingTrade
       ? {
           ...editingTrade,
+          strategy_id: targetStrategy.id,
           ticker: cleanedTicker,
           stock_name: tradeStockName.trim(),
           action: tradeAction,
@@ -893,7 +999,7 @@ export function StrategyLedgerTool({
         }
       : {
           id: `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-          strategy_id: activeStrategy.id,
+          strategy_id: targetStrategy.id,
           ticker: cleanedTicker,
           stock_name: tradeStockName.trim(),
           action: tradeAction,
@@ -909,13 +1015,16 @@ export function StrategyLedgerTool({
     await saveStrategyTradeLocal(record);
     triggerHaptic(10);
     setActionSheetOpen(false);
+    setActionSheetFromHome(false);
     setEditingTrade(null);
     dispatchLocalChange();
     await loadData();
     if (typeof navigator !== "undefined" && navigator.onLine) {
       syncWithServer(false).catch(() => {});
     }
-    showToast(`${editingTrade ? "Updated" : "Logged"} ${tradeAction.replace("_", " ")} ${cleanedTicker}`);
+    showToast(
+      `${editingTrade ? "Updated" : "Logged"} ${tradeAction.replace("_", " ")} ${cleanedTicker} → ${targetStrategy.name}`
+    );
   };
 
   const handleDeleteTrade = async (trade: StrategyTradeRecord) => {
@@ -1070,11 +1179,150 @@ export function StrategyLedgerTool({
     showToast(`Deleted "${deletedName}"`, "amber");
   };
 
+  const manualDefaultStrategy = useMemo(() => {
+    return (
+      strategies.find(
+        (s) => s.source_group.trim().toLowerCase() === "manual" && s.market === "IN"
+      ) ??
+      strategies.find((s) => s.source_group.trim().toLowerCase() === "manual") ??
+      null
+    );
+  }, [strategies]);
+
+  const sheetStrategyState = useMemo(() => {
+    const tk = tradeTicker.trim().toUpperCase();
+    const tickerMatches = tk
+      ? allSummaries
+          .map((sum) => {
+            const h = sum.holdings.find((x) => x.ticker === tk);
+            return h ? { strategy: sum.strategy, holding: h } : null;
+          })
+          .filter((x): x is { strategy: InvestmentStrategyRecord; holding: StrategyHoldingSummary } =>
+            Boolean(x)
+          )
+      : [];
+
+    if (editingTrade) {
+      const strat =
+        strategies.find((s) => s.id === editingTrade.strategy_id) ??
+        activeStrategy ??
+        manualDefaultStrategy;
+      return {
+        mode: "editing" as const,
+        tickerMatches,
+        resolvedStrategy: strat,
+        needsUserPick: false,
+      };
+    }
+
+    const isExistingHoldingAction =
+      tradeAction === "PARTIAL_EXIT" ||
+      tradeAction === "FULL_EXIT" ||
+      tradeAction === "DIVIDEND" ||
+      tradeAction === "TOP_UP";
+
+    if (isExistingHoldingAction && tk) {
+      if (tickerMatches.length === 1) {
+        return {
+          mode: "auto_single" as const,
+          tickerMatches,
+          resolvedStrategy: tickerMatches[0].strategy,
+          needsUserPick: false,
+        };
+      }
+      if (tickerMatches.length > 1) {
+        const picked = tickerMatches.find((m) => m.strategy.id === tradeTargetStrategyId);
+        return {
+          mode: "pick_matching" as const,
+          tickerMatches,
+          resolvedStrategy: picked ? picked.strategy : null,
+          needsUserPick: !picked,
+        };
+      }
+    }
+
+    // BUY action (or existing-holding action before ticker matches any holding):
+    // Explicit strategy picker with Manual bucket option
+    if (
+      tradeTargetStrategyId === "__manual__" ||
+      (tradeTargetStrategyId === "" && actionSheetFromHome)
+    ) {
+      return {
+        mode: tradeAction === "BUY" ? ("pick_buy" as const) : ("pick_any" as const),
+        tickerMatches,
+        resolvedStrategy: manualDefaultStrategy ?? activeStrategy,
+        needsUserPick: false,
+      };
+    }
+
+    const chosen =
+      (tradeTargetStrategyId
+        ? strategies.find((s) => s.id === tradeTargetStrategyId)
+        : undefined) ??
+      activeStrategy ??
+      manualDefaultStrategy;
+
+    return {
+      mode: tradeAction === "BUY" ? ("pick_buy" as const) : ("pick_any" as const),
+      tickerMatches,
+      resolvedStrategy: chosen,
+      needsUserPick: false,
+    };
+  }, [
+    tradeTicker,
+    allSummaries,
+    editingTrade,
+    strategies,
+    activeStrategy,
+    manualDefaultStrategy,
+    tradeAction,
+    tradeTargetStrategyId,
+    actionSheetFromHome,
+  ]);
+
+  const effectiveSheetStrategy = sheetStrategyState.resolvedStrategy ?? activeStrategy;
+
+  const quickPickHoldingsForSheet = useMemo(() => {
+    const showAll =
+      actionSheetFromHome ||
+      tradeAction === "PARTIAL_EXIT" ||
+      tradeAction === "FULL_EXIT" ||
+      tradeAction === "DIVIDEND";
+    if (!showAll && activeSummary) {
+      return activeSummary.holdings.map((h) => ({
+        holding: h,
+        totalQty: h.quantity,
+        strategyCount: 1,
+      }));
+    }
+    const byTicker = new Map<
+      string,
+      { holding: StrategyHoldingSummary; totalQty: number; strategyCount: number }
+    >();
+    for (const sum of allSummaries) {
+      for (const h of sum.holdings) {
+        const existing = byTicker.get(h.ticker);
+        if (existing) {
+          existing.totalQty += h.quantity;
+          existing.strategyCount += 1;
+        } else {
+          byTicker.set(h.ticker, {
+            holding: h,
+            totalQty: h.quantity,
+            strategyCount: 1,
+          });
+        }
+      }
+    }
+    return Array.from(byTicker.values());
+  }, [actionSheetFromHome, tradeAction, activeSummary, allSummaries]);
+
   const selectedHoldingForSheet = useMemo(() => {
     const tk = tradeTicker.trim().toUpperCase();
-    if (!tk || !activeSummary) return null;
-    return activeSummary.holdings.find((h) => h.ticker === tk) ?? null;
-  }, [tradeTicker, activeSummary]);
+    if (!tk || !effectiveSheetStrategy) return null;
+    const sum = summariesById.get(effectiveSheetStrategy.id);
+    return sum?.holdings.find((h) => h.ticker === tk) ?? null;
+  }, [tradeTicker, effectiveSheetStrategy, summariesById]);
 
   const draftOrderTotal = useMemo(() => {
     const q = parsePositiveNum(tradeQty);
@@ -3267,75 +3515,82 @@ export function StrategyLedgerTool({
         </div>
       )}
 
-      {/* HOP 2: FAST EOD ACTION SHEET (Pull-down dismissible at scrollTop <= 2) */}
-      <AnimatePresence>
-        {actionSheetOpen && activeStrategy && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setActionSheetOpen(false)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
-            <motion.div
-              initial={{ y: 48, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 48, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              onTouchStart={(e) => {
-                if (e.touches.length !== 1) return;
-                const t = e.touches[0];
-                actionSheetTouchRef.current = {
-                  startX: t.clientX,
-                  startY: t.clientY,
-                  startedAtTop: e.currentTarget.scrollTop <= 2,
-                };
-              }}
-              onTouchEnd={(e) => {
-                const st = actionSheetTouchRef.current;
-                if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
-                const t = e.changedTouches[0];
-                if (!t) return;
-                const deltaY = t.clientY - st.startY;
-                const deltaX = Math.abs(t.clientX - st.startX);
-                if (deltaY > 65 && deltaY > deltaX * 1.2) {
-                  triggerHaptic(10);
-                  setActionSheetOpen(false);
-                }
-              }}
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
-            >
+      {/* HOP 2: FAST EOD ACTION SHEET (Rendered via Portal to avoid transformed-parent clipping) */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {actionSheetOpen && effectiveSheetStrategy && (
               <motion.div
-                onPanEnd={(_, info) => {
-                  if (info.offset.y > 55 && Math.abs(info.offset.y) > Math.abs(info.offset.x)) {
-                    triggerHaptic(10);
-                    setActionSheetOpen(false);
-                  }
-                }}
-                className="touch-none space-y-2"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setActionSheetOpen(false)}
+                className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
               >
-                <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="text-[11px] font-semibold uppercase tracking-widest text-emerald-400">
-                      {editingTrade ? "Edit Action" : "Log EOD Action"}
-                    </span>
-                    <h3 className="text-base font-bold text-white truncate">
-                      {activeStrategy.name} ({activeStrategy.currency === "USD" ? "$" : "₹"})
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Close action sheet"
-                    onClick={() => setActionSheetOpen(false)}
-                    className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
+                <motion.div
+                  initial={{ y: 48, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: 48, opacity: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-lg max-h-[88dvh] flex flex-col overflow-hidden liquid-glass rounded-t-3xl sm:rounded-3xl"
+                >
+                  <motion.div
+                    onPanEnd={(_, info) => {
+                      if (info.offset.y > 55 && Math.abs(info.offset.y) > Math.abs(info.offset.x)) {
+                        triggerHaptic(10);
+                        setActionSheetOpen(false);
+                      }
+                    }}
+                    className="touch-none shrink-0 px-5 pt-4 pb-3 sm:px-6 sm:pt-5 border-b border-white/[0.08] space-y-2"
                   >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </motion.div>
+                    <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-semibold uppercase tracking-widest text-emerald-400">
+                          {editingTrade ? "Edit Action" : "Log EOD Action"}
+                        </span>
+                        <h3 className="text-base font-bold text-white truncate">
+                          {sheetStrategyState.needsUserPick
+                            ? "Select Target Strategy"
+                            : `${effectiveSheetStrategy.name} (${effectiveSheetStrategy.currency === "USD" ? "$" : "₹"})`}
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Close action sheet"
+                        onClick={() => setActionSheetOpen(false)}
+                        className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </motion.div>
 
-              <form onSubmit={handleSaveTrade} className="space-y-4">
+                  <form
+                    onSubmit={handleSaveTrade}
+                    onTouchStart={(e) => {
+                      if (e.touches.length !== 1) return;
+                      const t = e.touches[0];
+                      actionSheetTouchRef.current = {
+                        startX: t.clientX,
+                        startY: t.clientY,
+                        startedAtTop: e.currentTarget.scrollTop <= 2,
+                      };
+                    }}
+                    onTouchEnd={(e) => {
+                      const st = actionSheetTouchRef.current;
+                      if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
+                      const t = e.changedTouches[0];
+                      if (!t) return;
+                      const deltaY = t.clientY - st.startY;
+                      const deltaX = Math.abs(t.clientX - st.startX);
+                      if (deltaY > 65 && deltaY > deltaX * 1.2) {
+                        triggerHaptic(10);
+                        setActionSheetOpen(false);
+                      }
+                    }}
+                    className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 pb-6 space-y-4"
+                  >
                 {/* Action Type Pills */}
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-semibold text-zinc-400">Action</label>
@@ -3360,14 +3615,104 @@ export function StrategyLedgerTool({
                   </div>
                 </div>
 
+                {/* Smart Target Strategy Routing / Selector */}
+                {!editingTrade && (
+                  <div className="space-y-1.5">
+                    {sheetStrategyState.mode === "auto_single" && sheetStrategyState.resolvedStrategy ? (
+                      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                        <span className="text-zinc-300">Auto-routed Strategy</span>
+                        <span className="font-bold text-emerald-300 truncate">
+                          {sheetStrategyState.resolvedStrategy.name}
+                        </span>
+                      </div>
+                    ) : sheetStrategyState.mode === "pick_matching" ? (
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 space-y-2">
+                        <div className="text-[11px] font-semibold text-amber-300">
+                          {tradeTicker.trim().toUpperCase()} is held in {sheetStrategyState.tickerMatches.length} strategies — pick which strategy to log under:
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {sheetStrategyState.tickerMatches.map(({ strategy: st, holding: h }) => {
+                            const selected = tradeTargetStrategyId === st.id;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => {
+                                  triggerHaptic(10);
+                                  setTradeTargetStrategyId(st.id);
+                                  if (tradeAction === "FULL_EXIT") {
+                                    setTradeQty(formatQty(h.quantity));
+                                  } else if (tradeAction === "DIVIDEND" && dividendMode === "per_unit") {
+                                    setTradeQty(formatQty(h.quantity));
+                                  }
+                                }}
+                                className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+                                  selected
+                                    ? "bg-emerald-500 text-black border-emerald-400 font-bold"
+                                    : "bg-[#0D0D0F] border-white/10 text-zinc-200 hover:border-emerald-500/40"
+                                }`}
+                              >
+                                <span className="truncate max-w-[180px]">{st.name}</span>
+                                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                                  ({formatQty(h.quantity)})
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="trade-target-strategy"
+                          className="text-[11px] font-semibold text-zinc-400"
+                        >
+                          Target Strategy {tradeAction === "BUY" ? "(or Manual Bucket)" : ""}
+                        </label>
+                        <div className="relative">
+                          <select
+                            id="trade-target-strategy"
+                            value={
+                              tradeTargetStrategyId === manualDefaultStrategy?.id
+                                ? "__manual__"
+                                : tradeTargetStrategyId ||
+                                  (actionSheetFromHome ||
+                                  effectiveSheetStrategy.id === manualDefaultStrategy?.id
+                                    ? "__manual__"
+                                    : effectiveSheetStrategy.id)
+                            }
+                            onChange={(e) => {
+                              triggerHaptic(10);
+                              setTradeTargetStrategyId(e.target.value);
+                            }}
+                            className="appearance-none w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-9 py-2 text-xs text-white focus:outline-none focus:border-emerald-500/50"
+                          >
+                            <option value="__manual__">
+                              Manual Bucket — Not part of any strategy ({manualDefaultStrategy?.name || "Manual Hold - India"})
+                            </option>
+                            {strategies
+                              .filter((s) => s.id !== manualDefaultStrategy?.id)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} [{s.source_group} · {s.currency}]
+                                </option>
+                              ))}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Quick-Pick Chips for Existing Holdings */}
-                {activeSummary && activeSummary.holdings.length > 0 && (
+                {quickPickHoldingsForSheet.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-semibold text-zinc-400">
                       Quick-Pick Open Holdings
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {activeSummary.holdings.map((h) => {
+                      {quickPickHoldingsForSheet.map(({ holding: h, totalQty, strategyCount }) => {
                         const selected = tradeTicker.trim().toUpperCase() === h.ticker;
                         return (
                           <button
@@ -3382,7 +3727,7 @@ export function StrategyLedgerTool({
                           >
                             <span className="font-bold">{h.ticker}</span>
                             <span className="text-[10px] text-zinc-400 tabular-nums">
-                              ({formatQty(h.quantity)})
+                              ({formatQty(totalQty)}{strategyCount > 1 ? ` · ${strategyCount} strats` : ""})
                             </span>
                           </button>
                         );
@@ -3401,7 +3746,7 @@ export function StrategyLedgerTool({
                       required
                       value={tradeTicker}
                       onChange={(e) => setTradeTicker(e.target.value.toUpperCase())}
-                      placeholder={activeStrategy.market === "US" ? "e.g., AAPL" : "e.g., TCS"}
+                      placeholder={effectiveSheetStrategy.market === "US" ? "e.g., AAPL" : "e.g., TCS"}
                       className="w-full min-w-0 min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono uppercase text-white"
                     />
                   </div>
@@ -3422,7 +3767,7 @@ export function StrategyLedgerTool({
                   <div className="rounded-xl bg-[#0D0D0F] border border-emerald-500/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
                     <span className="text-zinc-300">
                       Held: <strong className="text-white">{formatQty(selectedHoldingForSheet.quantity)}</strong>{" "}
-                      @ {formatStrategyMoney(selectedHoldingForSheet.avgCost, activeStrategy.currency, true)}
+                      @ {formatStrategyMoney(selectedHoldingForSheet.avgCost, effectiveSheetStrategy.currency, true)}
                     </span>
                     {(tradeAction === "PARTIAL_EXIT" || tradeAction === "FULL_EXIT") && (
                       <button
@@ -3493,9 +3838,9 @@ export function StrategyLedgerTool({
                     <label className="text-[11px] font-semibold text-zinc-400 block truncate">
                       {tradeAction === "DIVIDEND"
                         ? dividendMode === "total_payout"
-                          ? `Total Payout (${activeStrategy.currency})`
-                          : `Div / Unit (${activeStrategy.currency})`
-                        : `Price (${activeStrategy.currency})`}
+                          ? `Total Payout (${effectiveSheetStrategy.currency})`
+                          : `Div / Unit (${effectiveSheetStrategy.currency})`
+                        : `Price (${effectiveSheetStrategy.currency})`}
                     </label>
                     <input
                       type="number"
@@ -3514,7 +3859,7 @@ export function StrategyLedgerTool({
                 {/* Date & Optional USD->INR FX */}
                 <div
                   className={`grid gap-3 ${
-                    activeStrategy.market === "US" ? "grid-cols-2" : "grid-cols-1"
+                    effectiveSheetStrategy.market === "US" ? "grid-cols-2" : "grid-cols-1"
                   }`}
                 >
                   <div className="space-y-1 min-w-0">
@@ -3527,7 +3872,7 @@ export function StrategyLedgerTool({
                       className="appearance-none w-full min-w-0 min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
                     />
                   </div>
-                  {activeStrategy.market === "US" && (
+                  {effectiveSheetStrategy.market === "US" && (
                     <div className="space-y-1 min-w-0">
                       <label className="text-[11px] font-semibold text-zinc-400 block truncate">
                         USD → INR FX
@@ -3562,9 +3907,9 @@ export function StrategyLedgerTool({
                   <span className="text-zinc-400">Estimated Total</span>
                   <div className="text-right font-mono tabular-nums">
                     <span className="font-bold text-white">
-                      {formatStrategyMoney(draftOrderTotal, activeStrategy.currency, true)}
+                      {formatStrategyMoney(draftOrderTotal, effectiveSheetStrategy.currency, true)}
                     </span>
-                    {activeStrategy.market === "US" &&
+                    {effectiveSheetStrategy.market === "US" &&
                       parseOptionalPositive(tradeFxInr) &&
                       draftOrderTotal > 0 && (
                         <div className="text-[10px] text-amber-300">
@@ -3584,27 +3929,36 @@ export function StrategyLedgerTool({
                   </button>
                   <button
                     type="submit"
-                    className="cursor-pointer min-h-[44px] flex-[2] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm"
+                    disabled={sheetStrategyState.needsUserPick}
+                    className="cursor-pointer min-h-[44px] flex-[2] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm disabled:opacity-50"
                   >
-                    {editingTrade ? "Update Action" : "Save Action"}
+                    {sheetStrategyState.needsUserPick
+                      ? "Select Strategy Above"
+                      : editingTrade
+                      ? "Update Action"
+                      : "Save Action"}
                   </button>
                 </div>
-              </form>
-            </motion.div>
-          </motion.div>
+                  </form>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
-      {/* ADD / EDIT STRATEGY MODAL (Pull-down dismissible at scrollTop <= 2) */}
-      <AnimatePresence>
-        {strategyModalOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setStrategyModalOpen(false)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
+      {/* ADD / EDIT STRATEGY MODAL (Rendered via Portal to avoid transformed-parent clipping) */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {strategyModalOpen && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setStrategyModalOpen(false)}
+                className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+              >
             <motion.div
               initial={{ y: 48, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
@@ -3900,7 +4254,9 @@ export function StrategyLedgerTool({
             </motion.div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 }

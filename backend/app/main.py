@@ -613,7 +613,7 @@ def ai_chat_proxy(body: AiChatRequest):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=45.0) as resp:
+        with urllib.request.urlopen(req, timeout=120.0) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             data = json.loads(raw)
     except urllib.error.HTTPError as exc:
@@ -636,7 +636,16 @@ def ai_chat_proxy(body: AiChatRequest):
     if choices and isinstance(choices[0], dict):
         msg_obj = choices[0].get("message") or {}
         if isinstance(msg_obj, dict):
-            reply = str(msg_obj.get("content") or "").strip()
+            raw_content = msg_obj.get("content")
+            if isinstance(raw_content, list):
+                reply = "\n".join(
+                    str(p.get("text") or p.get("content") or "") if isinstance(p, dict) else str(p)
+                    for p in raw_content
+                ).strip()
+            else:
+                reply = str(raw_content or "").strip()
+            if not reply:
+                reply = str(msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or "").strip()
     if not reply:
         raise HTTPException(status_code=502, detail="OpenRouter returned an empty completion.")
 
