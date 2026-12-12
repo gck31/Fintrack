@@ -1,4 +1,4 @@
-import { getSyncHeaders, resolveApiUrl } from "./api";
+import { apiJsonRequest, probeFinTrackHealth, resolveApiUrl } from "./api";
 import {
   db,
   type CardPaymentLogRecord,
@@ -100,6 +100,19 @@ async function mergeIncomingByTimestamp<T extends { id: string; updated_at: stri
 
 export async function syncWithServer(fullSync = false): Promise<SyncResult> {
   try {
+    const rawBaseUrl = resolveApiUrl("");
+    const displayUrl =
+      rawBaseUrl === "/" && typeof window !== "undefined"
+        ? window.location.origin
+        : rawBaseUrl.replace(/\/+$/, "");
+    const serverReachable = await probeFinTrackHealth(rawBaseUrl, 3000);
+    if (!serverReachable) {
+      return {
+        ok: false,
+        error: `Cannot reach FinTrack server at ${displayUrl || "current host"}. Verify Wi-Fi and laptop Docker server.`,
+      };
+    }
+
     const clientId = await getSyncClientId();
     const lastSyncedAt = fullSync ? null : await getLastSyncedAt();
 
@@ -143,10 +156,32 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       db.strategy_holdings_cmp.where("_dirty").equals(1).toArray(),
     ]);
 
-    const res = await fetch(resolveApiUrl("/api/sync"), {
+    const data = await apiJsonRequest<{
+      server_time: string;
+      stats: SyncResult["stats"];
+      changes: {
+        expenses: ExpenseRecord[];
+        monthly_records: MonthlyRecord[];
+        credit_cards: CreditCardRecord[];
+        payment_modes: PaymentModeRecord[];
+        notes_and_vouchers: NoteVoucherRecord[];
+        months_meta?: MonthMetaRecord[];
+        card_payment_logs?: CardPaymentLogRecord[];
+        tag_colors?: TagColorRecord[];
+        loan_profiles?: LoanProfileRecord[];
+        goal_profiles?: GoalProfileRecord[];
+        goals?: GoalRecord[];
+        wallet_history_logs?: WalletHistoryLogRecord[];
+        daily_ledgers?: DailyLedgerRecord[];
+        daily_ledger_pins?: DailyLedgerPinRecord[];
+        daily_ledger_entries?: DailyLedgerEntryRecord[];
+        investment_strategies?: InvestmentStrategyRecord[];
+        strategy_trades?: StrategyTradeRecord[];
+        strategy_holdings_cmp?: StrategyHoldingCmpRecord[];
+      };
+    }>("/api/sync", {
       method: "POST",
-      headers: getSyncHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
+      body: {
         client_id: clientId,
         last_synced_at: lastSyncedAt,
         full_sync: fullSync || !lastSyncedAt,
@@ -168,34 +203,9 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
         investment_strategies: stripDirty(dirtyStrategies),
         strategy_trades: stripDirty(dirtyStrategyTrades),
         strategy_holdings_cmp: stripDirty(dirtyStrategyCmps),
-      }),
+      },
     });
-
-    if (!res.ok) {
-      throw new Error(`Sync failed (${res.status})`);
-    }
-
-    const data = await res.json();
-    const changes: {
-      expenses: ExpenseRecord[];
-      monthly_records: MonthlyRecord[];
-      credit_cards: CreditCardRecord[];
-      payment_modes: PaymentModeRecord[];
-      notes_and_vouchers: NoteVoucherRecord[];
-      months_meta?: MonthMetaRecord[];
-      card_payment_logs?: CardPaymentLogRecord[];
-      tag_colors?: TagColorRecord[];
-      loan_profiles?: LoanProfileRecord[];
-      goal_profiles?: GoalProfileRecord[];
-      goals?: GoalRecord[];
-      wallet_history_logs?: WalletHistoryLogRecord[];
-      daily_ledgers?: DailyLedgerRecord[];
-      daily_ledger_pins?: DailyLedgerPinRecord[];
-      daily_ledger_entries?: DailyLedgerEntryRecord[];
-      investment_strategies?: InvestmentStrategyRecord[];
-      strategy_trades?: StrategyTradeRecord[];
-      strategy_holdings_cmp?: StrategyHoldingCmpRecord[];
-    } = data.changes;
+    const changes = data.changes;
 
     await db.transaction(
       "rw",
@@ -282,7 +292,10 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
 
     return { ok: true, server_time: data.server_time, stats: data.stats };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Network error",
+    };
   }
 }
 
@@ -337,14 +350,9 @@ const SYNCED_TABLE_DEFS = [
 
 export async function pullLaptopToPhone(): Promise<SyncResult> {
   try {
-    const res = await fetch(resolveApiUrl("/api/bootstrap"), {
+    const data = await apiJsonRequest<Record<string, unknown>>("/api/bootstrap", {
       method: "GET",
-      headers: getSyncHeaders(),
     });
-    if (!res.ok) {
-      throw new Error(`Bootstrap pull failed (${res.status})`);
-    }
-    const data = await res.json();
     let pulledTotal = 0;
 
     await db.transaction(
@@ -356,7 +364,10 @@ export async function pullLaptopToPhone(): Promise<SyncResult> {
             clear: () => Promise<void>;
             bulkPut: (items: Array<Record<string, unknown>>) => Promise<unknown>;
           };
-          const incoming = Array.isArray(data[def.key]) ? data[def.key] : [];
+          const rawRows = data[def.key];
+          const incoming = Array.isArray(rawRows)
+            ? (rawRows as Array<Record<string, unknown>>)
+            : [];
           await tbl.clear();
           if (incoming.length > 0) {
             await tbl.bulkPut(
@@ -377,7 +388,7 @@ export async function pullLaptopToPhone(): Promise<SyncResult> {
 
     return {
       ok: true,
-      server_time: data.server_time,
+      server_time: typeof data.server_time === "string" ? data.server_time : undefined,
       stats: {
         pushed_total: 0,
         inserted: 0,
@@ -387,7 +398,10 @@ export async function pullLaptopToPhone(): Promise<SyncResult> {
       },
     };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+    return {
+      ok: false,
+      error: err instanceof Error ? `Bootstrap failed: ${err.message}` : "Bootstrap failed: Network error",
+    };
   }
 }
 
@@ -419,15 +433,13 @@ export async function pushPhoneToLaptop(): Promise<SyncResult> {
       payloadBody[def.key] = stripDirty(localByTable[def.key] || []);
     }
 
-    const res = await fetch(resolveApiUrl("/api/sync"), {
+    const data = await apiJsonRequest<{
+      server_time?: string;
+      stats?: SyncResult["stats"];
+    }>("/api/sync", {
       method: "POST",
-      headers: getSyncHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(payloadBody),
+      body: payloadBody,
     });
-    if (!res.ok) {
-      throw new Error(`Override push failed (${res.status})`);
-    }
-    const data = await res.json();
 
     await db.transaction(
       "rw",
@@ -456,6 +468,9 @@ export async function pushPhoneToLaptop(): Promise<SyncResult> {
 
     return { ok: true, server_time: data.server_time, stats: data.stats };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+    return {
+      ok: false,
+      error: err instanceof Error ? `Override push failed: ${err.message}` : "Override push failed: Network error",
+    };
   }
 }

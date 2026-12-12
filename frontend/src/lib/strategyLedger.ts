@@ -1,5 +1,5 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
-import { getSyncHeaders, resolveApiUrl } from "./api";
+import { getSyncHeaders, nativeAwareFetch } from "./api";
 import type {
   InvestmentStrategyRecord,
   StrategyHoldingCmpRecord,
@@ -753,18 +753,14 @@ export async function fetchStrategyQuotesDirect(
 }
 
 async function isBackendQuicklyReachable(timeoutMs = 1500): Promise<boolean> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(resolveApiUrl("/api/health"), {
+    const res = await nativeAwareFetch("/api/health", {
       method: "GET",
-      signal: controller.signal,
+      timeoutMs,
     });
     return res.ok;
   } catch {
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -775,21 +771,15 @@ export async function fetchStrategyQuotesFromApi(
   const backendUp = await isBackendQuicklyReachable(1500);
   if (backendUp) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 45_000);
-      try {
-        const res = await fetch(resolveApiUrl("/api/strategy-ledger/quotes"), {
-          method: "POST",
-          signal: controller.signal,
-          headers: getSyncHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ items, force }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as QuoteApiResponse;
-          return { ...data, via: "backend" };
-        }
-      } finally {
-        clearTimeout(timer);
+      const res = await nativeAwareFetch("/api/strategy-ledger/quotes", {
+        method: "POST",
+        timeoutMs: 45_000,
+        headers: getSyncHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ items, force }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as QuoteApiResponse;
+        return { ...data, via: "backend" };
       }
     } catch {
       // Fall through to direct device quote fetch

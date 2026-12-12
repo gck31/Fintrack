@@ -48,10 +48,13 @@ import {
   type BackupPreCheckResult,
 } from "@/lib/backup";
 import {
+  apiJsonRequest,
+  discoverLanServerUrl,
   getEffectiveMobileServerUrl,
   getStoredMobileServerUrl,
   getStoredSyncKey,
   isValidLanHostInput,
+  nativeAwareFetch,
   normalizeServerUrl,
   resolveApiUrl,
   setStoredMobileServerUrl,
@@ -320,6 +323,16 @@ export function SyncExportView() {
   const [savedServerUrl, setSavedServerUrl] = useState("");
   const [serverUrlError, setServerUrlError] = useState<string | null>(null);
   const [serverSavedToast, setServerSavedToast] = useState(false);
+  const [scanningServer, setScanningServer] = useState(false);
+  const [scanStatusNotice, setScanStatusNotice] = useState<{
+    text: string;
+    tone: "emerald" | "amber";
+  } | null>(null);
+  const [testingServer, setTestingServer] = useState(false);
+  const [serverTestResult, setServerTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [syncAccessKey, setSyncAccessKey] = useState("");
   const [showSyncKey, setShowSyncKey] = useState(false);
   const [syncKeySavedToast, setSyncKeySavedToast] = useState(false);
@@ -395,21 +408,22 @@ export function SyncExportView() {
           ? window.location.hostname
           : "");
       const query = detectedHost ? `?host=${encodeURIComponent(detectedHost)}` : "";
-      const res = await fetch(resolveApiUrl(`/api/sync/qr${query}`));
-      if (res.ok) {
-        const json: QrPayload = await res.json();
-        setQrData(json);
-        if (json.persisted_override && typeof window !== "undefined") {
-          localStorage.setItem("fintrack_lan_host", json.persisted_override);
-          setHostOverride(json.persisted_override);
-        }
-        if (!getStoredMobileServerUrl()) {
-          setMobileServerUrl(
-            getDetectedApiUrl(json) || getEffectiveMobileServerUrl(json.lan_ip, json.backend_port)
-          );
-        }
-        return json;
+      const json = await apiJsonRequest<QrPayload>(`/api/sync/qr${query}`, {
+        method: "GET",
+        timeoutMs: 4000,
+        includeSyncHeaders: false,
+      });
+      setQrData(json);
+      if (json.persisted_override && typeof window !== "undefined") {
+        localStorage.setItem("fintrack_lan_host", json.persisted_override);
+        setHostOverride(json.persisted_override);
       }
+      if (!getStoredMobileServerUrl()) {
+        setMobileServerUrl(
+          getDetectedApiUrl(json) || getEffectiveMobileServerUrl(json.lan_ip, json.backend_port)
+        );
+      }
+      return json;
     } catch {
       // Offline
     }
@@ -418,11 +432,12 @@ export function SyncExportView() {
 
   const fetchAppVersion = useCallback(async () => {
     try {
-      const res = await fetch(resolveApiUrl("/api/app/version"));
-      if (res.ok) {
-        const json: AppVersionInfo = await res.json();
-        setAppVersion(json);
-      }
+      const json = await apiJsonRequest<AppVersionInfo>("/api/app/version", {
+        method: "GET",
+        timeoutMs: 4000,
+        includeSyncHeaders: false,
+      });
+      setAppVersion(json);
     } catch {
       // Offline
     }
@@ -570,12 +585,96 @@ export function SyncExportView() {
 
   const handleUseDetectedLanUrl = async () => {
     setServerUrlError(null);
+    setScanStatusNotice(null);
     const activeQr = qrData ?? (await fetchQr(hostOverride || undefined));
     const detected = getDetectedApiUrl(activeQr);
     if (detected) {
       setMobileServerUrl(detected);
     } else {
       setServerUrlError("Unable to reach /api/sync/qr to detect LAN URL.");
+    }
+  };
+
+  const handleScanWifiServer = async () => {
+    if (scanningServer) return;
+    triggerHaptic(10);
+    setScanningServer(true);
+    setServerUrlError(null);
+    setScanStatusNotice(null);
+    setServerTestResult(null);
+    try {
+      const seedUrl = mobileServerUrl.trim() || savedServerUrl || getEffectiveMobileServerUrl();
+      const foundUrl = await discoverLanServerUrl(seedUrl, 1200);
+      if (foundUrl) {
+        const saved = setStoredMobileServerUrl(foundUrl);
+        setSavedServerUrl(saved);
+        setMobileServerUrl(saved || foundUrl);
+        setScanStatusNotice({
+          text: `Connected to FinTrack server at ${foundUrl}`,
+          tone: "emerald",
+        });
+        await Promise.all([fetchQr(hostOverride || undefined), fetchAppVersion()]);
+      } else {
+        setScanStatusNotice({
+          text: "No FinTrack server found on .2–.254 (ports 8100 / 8000). Verify laptop is on the same Wi-Fi.",
+          tone: "amber",
+        });
+      }
+    } finally {
+      setScanningServer(false);
+    }
+  };
+
+  const handleTestServerHealth = async () => {
+    if (testingServer) return;
+    triggerHaptic(10);
+    const raw = mobileServerUrl.trim() || savedServerUrl || getEffectiveMobileServerUrl();
+    const targetUrl = normalizeServerUrl(raw);
+    if (!targetUrl) {
+      setServerTestResult({
+        ok: false,
+        message: "Enter a valid LAN HTTP URL (e.g. http://192.168.0.104:8100) before testing.",
+      });
+      return;
+    }
+    setTestingServer(true);
+    setServerUrlError(null);
+    setScanStatusNotice(null);
+    setServerTestResult(null);
+    try {
+      const res = await nativeAwareFetch(`${targetUrl}/api/health`, {
+        method: "GET",
+        timeoutMs: 4000,
+      });
+      const text = await res.text().catch(() => "");
+      let parsed: { status?: string; backend_port?: number | string } = {};
+      if (text.trim()) {
+        try {
+          parsed = JSON.parse(text) as { status?: string; backend_port?: number | string };
+        } catch {
+          parsed = {};
+        }
+      }
+      if (!res.ok) {
+        setServerTestResult({
+          ok: false,
+          message: `HTTP ${res.status}${text.trim() ? `: ${text.trim().slice(0, 140)}` : ""}`,
+        });
+        return;
+      }
+      const statusLabel = parsed.status || "ok";
+      const portLabel = parsed.backend_port ?? (new URL(targetUrl).port || "8000");
+      setServerTestResult({
+        ok: true,
+        message: `Health OK (${statusLabel}) · Backend :${portLabel} reachable`,
+      });
+    } catch (err) {
+      setServerTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingServer(false);
     }
   };
 
@@ -616,29 +715,26 @@ export function SyncExportView() {
       else localStorage.removeItem("fintrack_lan_host");
     }
     try {
-      const res = await fetch(resolveApiUrl("/api/settings/lan-ip"), {
+      const data = await apiJsonRequest<{ qr?: QrPayload }>("/api/settings/lan-ip", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lan_ip: cleaned }),
+        body: { lan_ip: cleaned },
+        includeSyncHeaders: false,
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.qr) {
-          setQrData(data.qr);
-          if (!getStoredMobileServerUrl()) {
-            setMobileServerUrl(
-              getDetectedApiUrl(data.qr) ||
-                getEffectiveMobileServerUrl(data.qr.lan_ip, data.qr.backend_port)
-            );
-          }
-          return;
+      if (data.qr) {
+        setQrData(data.qr);
+        if (!getStoredMobileServerUrl()) {
+          setMobileServerUrl(
+            getDetectedApiUrl(data.qr) ||
+              getEffectiveMobileServerUrl(data.qr.lan_ip, data.qr.backend_port)
+          );
         }
-      } else {
-        const errData = await res.json().catch(() => ({}));
-        setHostError(errData.detail || "Invalid LAN host override.");
         return;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("HTTP ")) {
+        setHostError(err.message.replace(/^HTTP \d+:\s*/, "") || "Invalid LAN host override.");
+        return;
+      }
       // Offline fallback to local fetch
     }
     fetchQr(cleaned);
@@ -991,24 +1087,66 @@ export function SyncExportView() {
                       placeholder={getDetectedApiUrl(qrData) || "http://192.168.0.105:8000"}
                       className="flex-1 min-w-0 rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500/50"
                     />
-                    <div className="flex gap-2 shrink-0">
+                    <div className="flex flex-wrap gap-2 shrink-0">
                       <button
                         type="submit"
-                        className="cursor-pointer flex-1 sm:flex-initial min-h-[38px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-3.5 py-2 text-xs font-semibold text-emerald-300"
+                        className="cursor-pointer flex-1 sm:flex-initial min-h-[40px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-3.5 py-2 text-xs font-semibold text-emerald-300"
                       >
                         Save URL
                       </button>
                       <button
                         type="button"
+                        onClick={() => void handleScanWifiServer()}
+                        disabled={scanningServer}
+                        className="cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 px-3 py-2 text-xs font-semibold text-amber-300 transition disabled:opacity-50"
+                      >
+                        <Wifi className={`h-3.5 w-3.5 ${scanningServer ? "animate-pulse" : ""}`} />
+                        <span>{scanningServer ? "Scanning..." : "Scan Wi-Fi Server"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleTestServerHealth()}
+                        disabled={testingServer}
+                        className="cursor-pointer min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-3 py-2 text-xs font-semibold text-zinc-100 transition disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${testingServer ? "animate-spin" : ""}`} />
+                        <span>{testingServer ? "Testing..." : "Test"}</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleOpenMobileServerUrl}
                         title="Reload app from this Server URL"
-                        className="cursor-pointer min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2 text-xs font-semibold text-zinc-200"
+                        className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2 text-xs font-semibold text-zinc-200"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         Open
                       </button>
                     </div>
                   </form>
+
+                  {serverTestResult && (
+                    <p
+                      className={`text-[11px] rounded-lg px-2.5 py-2 border font-mono break-all ${
+                        serverTestResult.ok
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                          : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                      }`}
+                    >
+                      {serverTestResult.message}
+                    </p>
+                  )}
+
+                  {scanStatusNotice && (
+                    <p
+                      className={`text-[11px] rounded-lg px-2.5 py-2 border ${
+                        scanStatusNotice.tone === "emerald"
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                          : "bg-amber-500/10 border-amber-500/25 text-amber-300"
+                      }`}
+                    >
+                      {scanStatusNotice.text}
+                    </p>
+                  )}
 
                   {portMismatchHint && (
                     <p className="text-[11px] text-amber-300/90 flex items-start gap-1.5 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2.5 py-2">

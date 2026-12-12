@@ -37,7 +37,7 @@ import {
   type CreditCardRecord,
   type NoteVoucherRecord,
 } from "@/lib/db";
-import { resolveApiUrl } from "@/lib/api";
+import { apiJsonRequest } from "@/lib/api";
 import { getStoredActiveMonth } from "@/lib/finance";
 import { formatINR, formatLakhs, nowUtcIso, ordinalDay } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
@@ -511,9 +511,10 @@ export function CardsVaultView() {
     if (refreshingIntel) return;
     setRefreshingIntel(true);
     try {
-      const res = await fetch(resolveApiUrl("/api/cards/refresh-intel"), { method: "POST" });
-      if (!res.ok) throw new Error("Failed to refresh intel");
-      const data = await res.json();
+      const data = await apiJsonRequest<{
+        refreshed_count: number;
+        online_fetched: number;
+      }>("/api/cards/refresh-intel", { method: "POST" });
       await syncWithServer(true);
       await loadVault();
       setIntelToast(

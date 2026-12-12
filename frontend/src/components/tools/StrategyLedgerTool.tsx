@@ -238,6 +238,8 @@ export function StrategyLedgerTool({
   // Action Sheet state (Hop 2)
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
   const [actionSheetFromHome, setActionSheetFromHome] = useState(false);
+  const [strategyPickerOpen, setStrategyPickerOpen] = useState(false);
+  const [showHoldingPicker, setShowHoldingPicker] = useState(false);
   const [tradeTargetStrategyId, setTradeTargetStrategyId] = useState<string>("");
   const [editingTrade, setEditingTrade] = useState<StrategyTradeRecord | null>(null);
   const [tradeAction, setTradeAction] = useState<StrategyTradeAction>("BUY");
@@ -402,6 +404,10 @@ export function StrategyLedgerTool({
   useEffect(() => {
     const unwindInner = (): boolean => {
       if (actionSheetOpen) {
+        if (strategyPickerOpen) {
+          setStrategyPickerOpen(false);
+          return true;
+        }
         setActionSheetOpen(false);
         return true;
       }
@@ -444,7 +450,7 @@ export function StrategyLedgerTool({
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("fintrack:android-back", onAndroidBack, true);
     };
-  }, [actionSheetOpen, strategyModalOpen, editingCmpTicker, viewMode]);
+  }, [actionSheetOpen, strategyPickerOpen, strategyModalOpen, editingCmpTicker, viewMode]);
 
   const sourceGroups = useMemo(() => {
     const base = new Set<string>(["All", "7 Bar", "InvestingPro"]);
@@ -499,6 +505,8 @@ export function StrategyLedgerTool({
         setTradeDate(todayDateStr());
         setTradeNote("");
         setTradeTargetStrategyId("__manual__");
+        setStrategyPickerOpen(false);
+        setShowHoldingPicker(false);
         setActionSheetOpen(true);
       }, 60);
     }
@@ -838,6 +846,8 @@ export function StrategyLedgerTool({
       setTradeDate(todayDateStr());
       setTradeNote("");
     }
+    setStrategyPickerOpen(false);
+    setShowHoldingPicker(false);
     setActionSheetOpen(true);
   };
 
@@ -924,6 +934,7 @@ export function StrategyLedgerTool({
     if (tradeAction !== "DIVIDEND" && !tradePrice.trim() && effectiveHolding.cmp) {
       setTradePrice(String(effectiveHolding.cmp));
     }
+    setShowHoldingPicker(false);
   };
 
   const handleSelectDividendMode = (mode: DividendInputMode) => {
@@ -1181,10 +1192,13 @@ export function StrategyLedgerTool({
 
   const manualDefaultStrategy = useMemo(() => {
     return (
+      strategies.find((s) => s.id === "strat-manual-in") ??
       strategies.find(
-        (s) => s.source_group.trim().toLowerCase() === "manual" && s.market === "IN"
+        (s) =>
+          s.source_group.trim().toLowerCase() === "manual" &&
+          s.market === "IN" &&
+          /manual/i.test(s.name)
       ) ??
-      strategies.find((s) => s.source_group.trim().toLowerCase() === "manual") ??
       null
     );
   }, [strategies]);
@@ -1250,7 +1264,7 @@ export function StrategyLedgerTool({
       return {
         mode: tradeAction === "BUY" ? ("pick_buy" as const) : ("pick_any" as const),
         tickerMatches,
-        resolvedStrategy: manualDefaultStrategy ?? activeStrategy,
+        resolvedStrategy: manualDefaultStrategy,
         needsUserPick: false,
       };
     }
@@ -1293,11 +1307,17 @@ export function StrategyLedgerTool({
         holding: h,
         totalQty: h.quantity,
         strategyCount: 1,
+        strategyBadge: activeSummary.strategy.name,
       }));
     }
     const byTicker = new Map<
       string,
-      { holding: StrategyHoldingSummary; totalQty: number; strategyCount: number }
+      {
+        holding: StrategyHoldingSummary;
+        totalQty: number;
+        strategyCount: number;
+        strategyBadge: string;
+      }
     >();
     for (const sum of allSummaries) {
       for (const h of sum.holdings) {
@@ -1305,17 +1325,38 @@ export function StrategyLedgerTool({
         if (existing) {
           existing.totalQty += h.quantity;
           existing.strategyCount += 1;
+          existing.strategyBadge = `${existing.strategyCount} strats`;
         } else {
           byTicker.set(h.ticker, {
             holding: h,
             totalQty: h.quantity,
             strategyCount: 1,
+            strategyBadge: sum.strategy.name,
           });
         }
       }
     }
     return Array.from(byTicker.values());
   }, [actionSheetFromHome, tradeAction, activeSummary, allSummaries]);
+
+  const matchedQuickPickHoldings = useMemo(() => {
+    const q = tradeTicker.trim().toUpperCase();
+    if (!q) {
+      return quickPickHoldingsForSheet.slice(0, 6);
+    }
+    const prefixMatches: typeof quickPickHoldingsForSheet = [];
+    const substringMatches: typeof quickPickHoldingsForSheet = [];
+    for (const item of quickPickHoldingsForSheet) {
+      const tk = item.holding.ticker.toUpperCase();
+      const nm = (item.holding.stockName || "").toUpperCase();
+      if (tk.startsWith(q)) {
+        prefixMatches.push(item);
+      } else if (tk.includes(q) || nm.includes(q)) {
+        substringMatches.push(item);
+      }
+    }
+    return [...prefixMatches, ...substringMatches].slice(0, 6);
+  }, [quickPickHoldingsForSheet, tradeTicker]);
 
   const selectedHoldingForSheet = useMemo(() => {
     const tk = tradeTicker.trim().toUpperCase();
@@ -3552,6 +3593,8 @@ export function StrategyLedgerTool({
                         <h3 className="text-base font-bold text-white truncate">
                           {sheetStrategyState.needsUserPick
                             ? "Select Target Strategy"
+                            : tradeTargetStrategyId === "__manual__"
+                            ? "Manual Hold — India (₹)"
                             : `${effectiveSheetStrategy.name} (${effectiveSheetStrategy.currency === "USD" ? "$" : "₹"})`}
                         </h3>
                       </div>
@@ -3589,7 +3632,7 @@ export function StrategyLedgerTool({
                         setActionSheetOpen(false);
                       }
                     }}
-                    className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 pb-6 space-y-4"
+                    className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
                   >
                 {/* Action Type Pills */}
                 <div className="space-y-1.5">
@@ -3661,82 +3704,152 @@ export function StrategyLedgerTool({
                           })}
                         </div>
                       </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="trade-target-strategy"
-                          className="text-[11px] font-semibold text-zinc-400"
-                        >
-                          Target Strategy {tradeAction === "BUY" ? "(or Manual Bucket)" : ""}
-                        </label>
-                        <div className="relative">
-                          <select
-                            id="trade-target-strategy"
-                            value={
-                              tradeTargetStrategyId === manualDefaultStrategy?.id
-                                ? "__manual__"
-                                : tradeTargetStrategyId ||
-                                  (actionSheetFromHome ||
-                                  effectiveSheetStrategy.id === manualDefaultStrategy?.id
-                                    ? "__manual__"
-                                    : effectiveSheetStrategy.id)
-                            }
-                            onChange={(e) => {
-                              triggerHaptic(10);
-                              setTradeTargetStrategyId(e.target.value);
-                            }}
-                            className="appearance-none w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-9 py-2 text-xs text-white focus:outline-none focus:border-emerald-500/50"
-                          >
-                            <option value="__manual__">
-                              Manual Bucket — Not part of any strategy ({manualDefaultStrategy?.name || "Manual Hold - India"})
-                            </option>
-                            {strategies
-                              .filter((s) => s.id !== manualDefaultStrategy?.id)
-                              .map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name} [{s.source_group} · {s.currency}]
-                                </option>
-                              ))}
-                          </select>
-                          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
+                    ) : (() => {
+                      const selectedStrategyValue =
+                        tradeTargetStrategyId === manualDefaultStrategy?.id
+                          ? "__manual__"
+                          : tradeTargetStrategyId ||
+                            (actionSheetFromHome ||
+                            effectiveSheetStrategy.id === manualDefaultStrategy?.id
+                              ? "__manual__"
+                              : effectiveSheetStrategy.id);
+                      const selectedStrategyObj =
+                        selectedStrategyValue === "__manual__"
+                          ? null
+                          : strategies.find((s) => s.id === selectedStrategyValue) ?? null;
+                      const triggerLabel =
+                        selectedStrategyValue === "__manual__"
+                          ? "Manual Hold — India"
+                          : selectedStrategyObj?.name || "Manual Hold — India";
+                      const triggerSource =
+                        selectedStrategyValue === "__manual__"
+                          ? "Manual"
+                          : selectedStrategyObj?.source_group || "Manual";
+                      const triggerCurrency =
+                        selectedStrategyValue === "__manual__"
+                          ? "INR"
+                          : selectedStrategyObj?.currency || "INR";
 
-                {/* Quick-Pick Chips for Existing Holdings */}
-                {quickPickHoldingsForSheet.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-zinc-400">
-                      Quick-Pick Open Holdings
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {quickPickHoldingsForSheet.map(({ holding: h, totalQty, strategyCount }) => {
-                        const selected = tradeTicker.trim().toUpperCase() === h.ticker;
-                        return (
+                      return (
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-semibold text-zinc-400 block">
+                            Target Strategy {tradeAction === "BUY" ? "(or Manual Bucket)" : ""}
+                          </span>
                           <button
-                            key={h.ticker}
+                            id="trade-target-strategy"
                             type="button"
-                            onClick={() => handlePickHoldingChip(h)}
-                            className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-mono border transition ${
-                              selected
-                                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                                : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:text-white"
+                            aria-expanded={strategyPickerOpen}
+                            onClick={() => {
+                              triggerHaptic(10);
+                              setStrategyPickerOpen((v) => !v);
+                            }}
+                            className={`cursor-pointer w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border px-3 py-2 flex items-center justify-between gap-2 text-left transition ${
+                              strategyPickerOpen
+                                ? "border-emerald-500/50 ring-1 ring-emerald-500/20"
+                                : "border-white/10 hover:border-white/20"
                             }`}
                           >
-                            <span className="font-bold">{h.ticker}</span>
-                            <span className="text-[10px] text-zinc-400 tabular-nums">
-                              ({formatQty(totalQty)}{strategyCount > 1 ? ` · ${strategyCount} strats` : ""})
-                            </span>
+                            <div className="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {triggerLabel}
+                              </span>
+                              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                                {triggerSource}
+                              </span>
+                              <span className="rounded-full bg-white/[0.06] border border-white/10 px-2 py-0.5 text-[10px] font-mono tabular-nums text-zinc-300 shrink-0">
+                                {triggerCurrency}
+                              </span>
+                            </div>
+                            <ChevronDown
+                              className={`h-4 w-4 text-zinc-400 shrink-0 transition-transform ${
+                                strategyPickerOpen ? "rotate-180 text-emerald-400" : ""
+                              }`}
+                            />
                           </button>
-                        );
-                      })}
-                    </div>
+
+                          <AnimatePresence initial={false}>
+                            {strategyPickerOpen && (
+                              <motion.div
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: "auto" }}
+                                exit={{ opacity: 0, height: 0 }}
+                                className="overflow-hidden"
+                              >
+                                <div
+                                  role="listbox"
+                                  aria-label="Choose target strategy"
+                                  className="max-h-56 overflow-y-auto overscroll-contain rounded-2xl bg-[#0D0D0F] border border-white/10 p-1.5 space-y-1"
+                                >
+                                  {[
+                                    {
+                                      id: "__manual__",
+                                      name: "Manual Hold — India",
+                                      sourceGroup: "Manual",
+                                      currency: "INR",
+                                    },
+                                    ...strategies
+                                      .filter((s) => s.id !== manualDefaultStrategy?.id)
+                                      .map((s) => ({
+                                        id: s.id,
+                                        name: s.name,
+                                        sourceGroup: s.source_group || "Custom",
+                                        currency: s.currency || (s.market === "US" ? "USD" : "INR"),
+                                      })),
+                                  ].map((opt) => {
+                                    const isSelected = selectedStrategyValue === opt.id;
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={isSelected}
+                                        onClick={() => {
+                                          triggerHaptic(10);
+                                          setTradeTargetStrategyId(opt.id);
+                                          setStrategyPickerOpen(false);
+                                        }}
+                                        className={`cursor-pointer w-full min-h-[42px] rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-left border transition ${
+                                          isSelected
+                                            ? "bg-emerald-500/15 border-emerald-500/40 text-white"
+                                            : "bg-transparent border-transparent text-zinc-300 hover:bg-white/[0.05] hover:text-white"
+                                        }`}
+                                      >
+                                        <div className="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+                                          <span className="text-xs font-semibold truncate max-w-full">
+                                            {opt.name}
+                                          </span>
+                                          <span
+                                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border shrink-0 ${
+                                              opt.sourceGroup === "Manual"
+                                                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                                : opt.sourceGroup === "InvestingPro"
+                                                ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                                                : "bg-white/[0.06] border-white/10 text-zinc-300"
+                                            }`}
+                                          >
+                                            {opt.sourceGroup}
+                                          </span>
+                                          <span className="rounded-full bg-white/[0.05] border border-white/10 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-zinc-400 shrink-0">
+                                            {opt.currency}
+                                          </span>
+                                        </div>
+                                        {isSelected && (
+                                          <Check className="h-4 w-4 text-emerald-400 shrink-0" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
-                {/* Ticker & Stock Name */}
+                {/* Ticker & Stock / Sector */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1 min-w-0">
                     <label className="text-[11px] font-semibold text-zinc-400">
@@ -3752,16 +3865,81 @@ export function StrategyLedgerTool({
                   </div>
                   <div className="space-y-1 min-w-0">
                     <label className="text-[11px] font-semibold text-zinc-400">
-                      Stock Name (optional)
+                      Stock / Sector (optional)
                     </label>
                     <input
                       value={tradeStockName}
                       onChange={(e) => setTradeStockName(e.target.value)}
-                      placeholder="Optional company name"
+                      placeholder="Optional company or sector"
                       className="w-full min-w-0 min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
                     />
                   </div>
                 </div>
+
+                {/* Compact Holding Picker Toggle & Up to 6 Matching Open Holdings */}
+                {quickPickHoldingsForSheet.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={showHoldingPicker}
+                        onClick={() => {
+                          triggerHaptic(10);
+                          setShowHoldingPicker((v) => !v);
+                        }}
+                        className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+                          showHoldingPicker
+                            ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                            : "bg-[#0D0D0F] border-white/10 text-zinc-300 hover:text-white"
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Pick Holding ({quickPickHoldingsForSheet.length})</span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform ${
+                            showHoldingPicker ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      {tradeTicker.trim().length > 0 && matchedQuickPickHoldings.length > 0 && (
+                        <span className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                          Top {matchedQuickPickHoldings.length} match{matchedQuickPickHoldings.length === 1 ? "" : "es"}
+                        </span>
+                      )}
+                    </div>
+
+                    {(showHoldingPicker || tradeTicker.trim().length > 0) &&
+                      matchedQuickPickHoldings.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {matchedQuickPickHoldings.map(
+                            ({ holding: h, totalQty, strategyBadge }) => {
+                              const selected = tradeTicker.trim().toUpperCase() === h.ticker;
+                              return (
+                                <button
+                                  key={h.ticker}
+                                  type="button"
+                                  onClick={() => handlePickHoldingChip(h)}
+                                  className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs border transition ${
+                                    selected
+                                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                                      : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:text-white"
+                                  }`}
+                                >
+                                  <span className="font-mono font-bold">{h.ticker}</span>
+                                  <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                                    ×{formatQty(totalQty)}
+                                  </span>
+                                  <span className="rounded-md bg-white/[0.06] border border-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300 truncate max-w-[96px]">
+                                    {strategyBadge}
+                                  </span>
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
+                      )}
+                  </div>
+                )}
 
                 {selectedHoldingForSheet && (
                   <div className="rounded-xl bg-[#0D0D0F] border border-emerald-500/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
