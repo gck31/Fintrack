@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!-- Allow cleartext HTTP across changing local Wi-Fi/LAN IPs without rebuilding the APK -->
+    <!-- capacitor:cleartext orig=true -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

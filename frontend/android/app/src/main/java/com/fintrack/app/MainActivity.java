@@ -14,6 +14,7 @@ import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
 
+import androidx.activity.EdgeToEdge;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
@@ -80,6 +81,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
 
         ContextCompat.registerReceiver(
             this,
