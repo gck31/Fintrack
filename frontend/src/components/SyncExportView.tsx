@@ -69,6 +69,7 @@ import {
   syncWithServer,
   type SyncResult,
 } from "@/lib/sync";
+import { isAndroidNativeIconSyncSupported, syncNativePersonaIcon } from "@/lib/arthaAppIcon";
 import { ARTHA_PERSONAS } from "@/lib/arthaMascotEngine";
 import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
 import { useArthaPersona } from "./ArthaMascot";
@@ -289,6 +290,9 @@ export function SyncExportView() {
   const [activeMode, setActiveMode] = useState<SyncMode>("sync");
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
   const { persona: arthaPersona, setPersona: setArthaPersona } = useArthaPersona();
+  const [isAndroidNative, setIsAndroidNative] = useState(false);
+  const [launcherIconToast, setLauncherIconToast] = useState<string | null>(null);
+  const launcherIconTimerRef = useRef<number | null>(null);
 
   // Per-mode Visual Steps toggles
   const [stepsOpenByMode, setStepsOpenByMode] = useState<Record<SyncMode, boolean>>({
@@ -447,6 +451,7 @@ export function SyncExportView() {
   }, []);
 
   useEffect(() => {
+    setIsAndroidNative(isAndroidNativeIconSyncSupported());
     if (typeof window !== "undefined") {
       const tabParam = new URLSearchParams(window.location.search).get("tab");
       if (tabParam === "ai" || tabParam === "sync" || tabParam === "app" || tabParam === "backups") {
@@ -470,6 +475,9 @@ export function SyncExportView() {
     return () => {
       window.removeEventListener("fintrack:synced", handler);
       window.removeEventListener("fintrack:local-change", handler);
+      if (launcherIconTimerRef.current !== null) {
+        window.clearTimeout(launcherIconTimerRef.current);
+      }
     };
   }, [fetchQr, fetchAppVersion, loadMeta]);
 
@@ -979,6 +987,21 @@ export function SyncExportView() {
                 onClick={() => {
                   triggerHaptic(10);
                   setArthaPersona(opt.id);
+                  void syncNativePersonaIcon(opt.id).then((res) => {
+                    if (res.ok) {
+                      if (launcherIconTimerRef.current !== null) {
+                        window.clearTimeout(launcherIconTimerRef.current);
+                      }
+                      setLauncherIconToast(
+                        res.changed
+                          ? `Home screen icon switching to ${opt.shortLabel} — Android may take 1–2s to refresh.`
+                          : `Home screen icon already set to ${opt.shortLabel}.`
+                      );
+                      launcherIconTimerRef.current = window.setTimeout(() => {
+                        setLauncherIconToast(null);
+                      }, 4000);
+                    }
+                  });
                 }}
                 className={`artha-persona-pill cursor-pointer min-h-[44px] rounded-lg px-3 py-2 text-xs transition flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                   active
@@ -991,6 +1014,16 @@ export function SyncExportView() {
             );
           })}
         </div>
+
+        {(isAndroidNative || launcherIconToast) && (
+          <p className="text-[11px] text-emerald-300/90 flex items-center gap-1.5">
+            <Smartphone className="h-3 w-3 shrink-0" />
+            <span>
+              {launcherIconToast ||
+                "App launcher icon syncs with your selected persona (Android may take 1–2s to refresh)."}
+            </span>
+          </p>
+        )}
       </div>
 
       {/* Focused Mode Switcher Bar */}

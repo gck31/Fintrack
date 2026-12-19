@@ -80,6 +80,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ArthaAppIconPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 

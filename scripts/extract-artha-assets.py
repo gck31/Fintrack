@@ -2,7 +2,8 @@
 
 Slices the 6 studio 4x2 sprite sheets in frontend/raw-assets/artha/ into 48
 transparent, edge-defringed 384x384 WebP poses under frontend/public/mascot/,
-and builds PWA, favicon, and Android mipmap icons from artha-icon.png.
+and builds multi-persona PWA, favicon, and Android mipmap icons from
+artha-icon-aru.png, artha-icon-tara.png, and artha-icon-couple.png.
 
 Dependencies: Pillow only (available in project .venv).
 """
@@ -373,18 +374,15 @@ def extract_mascot_sheets(only_prefix: str | None = None) -> list[tuple[str, int
     return outputs
 
 
-def clean_icon_watermark(icon: Image.Image) -> Image.Image:
-    """Remove the tiny Gemini sparkle watermark in the bottom-right corner of artha-icon.png."""
-    rgba = icon.convert("RGBA")
+def _sample_local_emerald_bg(rgba: Image.Image) -> tuple[int, int, int]:
+    """Sample median local emerald background just left of the bottom-right sparkle."""
     w, h = rgba.size
     px = rgba.load()
-
-    # Sample clean obsidian background from a small patch just left of the watermark
     samples_r: list[int] = []
     samples_g: list[int] = []
     samples_b: list[int] = []
-    for y in range(int(h * 0.90), int(h * 0.97)):
-        for x in range(int(w * 0.80), int(w * 0.86)):
+    for y in range(int(h * 0.92), int(h * 0.97)):
+        for x in range(int(w * 0.88), int(w * 0.91)):
             r, g, b, _ = px[x, y]
             samples_r.append(r)
             samples_g.append(g)
@@ -393,11 +391,89 @@ def clean_icon_watermark(icon: Image.Image) -> Image.Image:
     samples_g.sort()
     samples_b.sort()
     mid = len(samples_r) // 2
-    fill_rgb = (samples_r[mid], samples_g[mid], samples_b[mid], 255)
+    return (samples_r[mid], samples_g[mid], samples_b[mid])
 
-    # Clear the entire bottom-right watermark region cleanly (outside gold ring)
-    x0, y0 = int(w * 0.89), int(h * 0.89)
-    x1, y1 = int(w * 0.99), int(h * 0.99)
+
+def _extract_sparkle_alpha_map(
+    ref_images: list[Image.Image],
+) -> tuple[tuple[int, int, int, int], list[float]]:
+    """Derive exact alpha mask for the semi-transparent white corner sparkle.
+
+    Using clean flat-emerald reference icons (aru & tara) lets us reverse-unblend
+    the sparkle accurately even on artha-icon-couple.png where it overlaps fur,
+    peach shading, brown outline, and emerald background.
+    """
+    w, h = ref_images[0].size
+    x0, y0 = int(w * 0.915), int(h * 0.915)
+    x1, y1 = int(w * 0.978), int(h * 0.978)
+    bw, bh = x1 - x0, y1 - y0
+    acc = [0.0] * (bw * bh)
+
+    for im in ref_images:
+        rgba = im.convert("RGBA")
+        if rgba.size != (w, h):
+            rgba = rgba.resize((w, h), Image.Resampling.LANCZOS)
+        bg = _sample_local_emerald_bg(rgba)
+        px = rgba.load()
+        for dy in range(bh):
+            y = y0 + dy
+            row_off = dy * bw
+            for dx in range(bw):
+                x = x0 + dx
+                r, g, b, _ = px[x, y]
+                ar = (r - bg[0]) / max(1.0, 255.0 - bg[0])
+                ag = (g - bg[1]) / max(1.0, 255.0 - bg[1])
+                ab = (b - bg[2]) / max(1.0, 255.0 - bg[2])
+                a = (ar + ag + ab) / 3.0
+                if a < 0.03:
+                    a = 0.0
+                elif a > 0.95:
+                    a = 0.95
+                acc[row_off + dx] += a
+
+    inv_n = 1.0 / len(ref_images)
+    # Zero out isolated 1-LSB noise outside the star silhouette
+    alpha_map = [val * inv_n if val * inv_n >= 0.04 else 0.0 for val in acc]
+    return (x0, y0, x1, y1), alpha_map
+
+
+def clean_icon_watermark(
+    icon: Image.Image,
+    sparkle_box: tuple[int, int, int, int] | None = None,
+    sparkle_alpha: list[float] | None = None,
+) -> Image.Image:
+    """Remove the semi-transparent white Gemini sparkle in the bottom-right corner.
+
+    When sparkle_box + sparkle_alpha are supplied, performs exact inverse alpha
+    unblending so artwork directly underneath the sparkle (e.g. Tara's arm and
+    outline in artha-icon-couple.png) is restored cleanly without patching.
+    """
+    rgba = icon.convert("RGBA")
+    w, h = rgba.size
+
+    if sparkle_box is not None and sparkle_alpha is not None:
+        x0, y0, x1, y1 = sparkle_box
+        bw = x1 - x0
+        px = rgba.load()
+        for y in range(y0, y1):
+            row_off = (y - y0) * bw
+            for x in range(x0, x1):
+                a = sparkle_alpha[row_off + (x - x0)]
+                if a <= 0.0:
+                    continue
+                r, g, b, _ = px[x, y]
+                inv = 1.0 / (1.0 - a)
+                nr = int(max(0, min(255, round((r - 255.0 * a) * inv))))
+                ng = int(max(0, min(255, round((g - 255.0 * a) * inv))))
+                nb = int(max(0, min(255, round((b - 255.0 * a) * inv))))
+                px[x, y] = (nr, ng, nb, 255)
+        return rgba
+
+    # Fallback: sample local emerald corner background and patch bottom-right corner
+    bg_rgb = _sample_local_emerald_bg(rgba)
+    fill_rgb = (bg_rgb[0], bg_rgb[1], bg_rgb[2], 255)
+    x0, y0 = int(w * 0.915), int(h * 0.915)
+    x1, y1 = int(w * 0.98), int(h * 0.98)
     draw = ImageDraw.Draw(rgba)
     draw.rectangle((x0, y0, x1, y1), fill=fill_rgb)
     return rgba
@@ -416,62 +492,115 @@ def make_round_icon(square: Image.Image, size: int) -> Image.Image:
 
 
 def make_adaptive_foreground(square: Image.Image, size: int) -> Image.Image:
-    """Place the circular Artha emblem centered inside Android's adaptive safe zone."""
+    """Center full-bleed mascot artwork inside Android's 72dp adaptive viewport.
+
+    Uses ~67% scale (72/108dp) on a transparent canvas over the matching #0F6B4E
+    adaptive background so both Pixel circle masks and OEM squircle masks frame
+    the emerald backdrop, hair tuft, ears, and scarves cleanly without clipping.
+    """
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    # 72% keeps the gold ring + bunny ears completely clear of circular/squircle masks
-    emblem_size = int(round(size * 0.72))
-    emblem = make_round_icon(square, emblem_size)
-    offset = (size - emblem_size) // 2
-    canvas.paste(emblem, (offset, offset), emblem)
+    fg_scale = 0.67
+    art_size = int(round(size * fg_scale))
+    art = square.resize((art_size, art_size), Image.Resampling.LANCZOS)
+    offset = (size - art_size) // 2
+    canvas.paste(art, (offset, offset), art)
     return canvas
 
 
+ICON_VARIANTS: list[tuple[str, str, str]] = [
+    ("aru", "artha-icon-aru.png", ""),
+    ("tara", "artha-icon-tara.png", "_tara"),
+    ("couple", "artha-icon-couple.png", "_couple"),
+]
+
+
+def _write_adaptive_xml(anydpi_dir: pathlib.Path, xml_name: str, fg_name: str) -> pathlib.Path:
+    xml_path = anydpi_dir / xml_name
+    content = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <background android:drawable="@color/ic_launcher_background"/>\n'
+        f'    <foreground android:drawable="@mipmap/{fg_name}"/>\n'
+        '</adaptive-icon>\n'
+    )
+    xml_path.write_text(content, encoding="utf-8")
+    return xml_path
+
+
 def extract_icons() -> list[pathlib.Path]:
-    icon_src = RAW_DIR / "artha-icon.png"
-    if not icon_src.exists():
-        raise FileNotFoundError(f"Missing icon source: {icon_src}")
+    aru_src = RAW_DIR / "artha-icon-aru.png"
+    tara_src = RAW_DIR / "artha-icon-tara.png"
+    for p in (aru_src, tara_src, RAW_DIR / "artha-icon-couple.png"):
+        if not p.exists():
+            raise FileNotFoundError(f"Missing icon source: {p}")
 
+    # Extract shared sparkle alpha mask from clean flat-emerald corners (aru + tara)
+    with Image.open(aru_src) as im_a, Image.open(tara_src) as im_t:
+        sparkle_box, sparkle_alpha = _extract_sparkle_alpha_map([im_a, im_t])
+
+    anydpi_dir = ANDROID_RES / "mipmap-anydpi-v26"
+    anydpi_dir.mkdir(parents=True, exist_ok=True)
     written: list[pathlib.Path] = []
-    with Image.open(icon_src) as im:
-        cleaned = clean_icon_watermark(im)
 
-        # PWA icons
-        for fname, sz in [
-            ("icon-512.png", 512),
-            ("icon-192.png", 192),
-            ("apple-touch-icon.png", 180),
-        ]:
-            out = PUBLIC_OUT / fname
-            cleaned.resize((sz, sz), Image.Resampling.LANCZOS).save(out, format="PNG", optimize=True)
-            written.append(out)
+    for slug, filename, suffix in ICON_VARIANTS:
+        icon_src = RAW_DIR / filename
+        with Image.open(icon_src) as im:
+            cleaned = clean_icon_watermark(im, sparkle_box, sparkle_alpha)
 
-        # Multi-size favicon.ico
-        favicon_path = APP_OUT / "favicon.ico"
-        cleaned.resize((256, 256), Image.Resampling.LANCZOS).save(
-            favicon_path,
-            format="ICO",
-            sizes=[(16, 16), (32, 32), (48, 48)],
-        )
-        written.append(favicon_path)
-
-        # Android mipmaps
-        for folder, (launcher_sz, fg_sz) in ANDROID_MIPMAPS.items():
-            target_dir = ANDROID_RES / folder
-            target_dir.mkdir(parents=True, exist_ok=True)
-
-            launcher = target_dir / "ic_launcher.png"
-            cleaned.resize((launcher_sz, launcher_sz), Image.Resampling.LANCZOS).save(
-                launcher, format="PNG", optimize=True
+            # Per-persona 192x192 web icon
+            persona_out = PUBLIC_OUT / f"icon-{slug}-192.png"
+            cleaned.resize((192, 192), Image.Resampling.LANCZOS).save(
+                persona_out, format="PNG", optimize=True
             )
-            written.append(launcher)
+            written.append(persona_out)
 
-            rnd = target_dir / "ic_launcher_round.png"
-            make_round_icon(cleaned, launcher_sz).save(rnd, format="PNG", optimize=True)
-            written.append(rnd)
+            # Default PWA/Web icons and favicon from Aru
+            if slug == "aru":
+                for fname, sz in [
+                    ("icon-512.png", 512),
+                    ("icon-192.png", 192),
+                    ("apple-touch-icon.png", 180),
+                ]:
+                    out = PUBLIC_OUT / fname
+                    cleaned.resize((sz, sz), Image.Resampling.LANCZOS).save(
+                        out, format="PNG", optimize=True
+                    )
+                    written.append(out)
 
-            fg = target_dir / "ic_launcher_foreground.png"
-            make_adaptive_foreground(cleaned, fg_sz).save(fg, format="PNG", optimize=True)
-            written.append(fg)
+                favicon_path = APP_OUT / "favicon.ico"
+                cleaned.resize((256, 256), Image.Resampling.LANCZOS).save(
+                    favicon_path,
+                    format="ICO",
+                    sizes=[(16, 16), (32, 32), (48, 48)],
+                )
+                written.append(favicon_path)
+
+            # Android mipmaps
+            launcher_base = f"ic_launcher{suffix}"
+            round_base = f"ic_launcher{suffix}_round"
+            fg_base = f"ic_launcher{suffix}_foreground"
+
+            for folder, (launcher_sz, fg_sz) in ANDROID_MIPMAPS.items():
+                target_dir = ANDROID_RES / folder
+                target_dir.mkdir(parents=True, exist_ok=True)
+
+                launcher = target_dir / f"{launcher_base}.png"
+                cleaned.resize((launcher_sz, launcher_sz), Image.Resampling.LANCZOS).save(
+                    launcher, format="PNG", optimize=True
+                )
+                written.append(launcher)
+
+                rnd = target_dir / f"{round_base}.png"
+                make_round_icon(cleaned, launcher_sz).save(rnd, format="PNG", optimize=True)
+                written.append(rnd)
+
+                fg = target_dir / f"{fg_base}.png"
+                make_adaptive_foreground(cleaned, fg_sz).save(fg, format="PNG", optimize=True)
+                written.append(fg)
+
+            # Adaptive icon XMLs
+            written.append(_write_adaptive_xml(anydpi_dir, f"{launcher_base}.xml", fg_base))
+            written.append(_write_adaptive_xml(anydpi_dir, f"{round_base}.xml", fg_base))
 
     return written
 
@@ -496,22 +625,24 @@ def build_contact_sheet(
 
 
 def main() -> int:
+    icons_only = "--icons-only" in sys.argv
     only_prefix: str | None = None
     if "--only" in sys.argv:
         idx = sys.argv.index("--only")
         if idx + 1 < len(sys.argv):
             only_prefix = sys.argv[idx + 1]
 
-    mascot_files = extract_mascot_sheets(only_prefix=only_prefix)
-    total_bytes = sum(sz for _, sz in mascot_files)
-    print(f"[mascot] Wrote {len(mascot_files)} WebPs ({total_bytes / 1024:.1f} KB total, avg {total_bytes / len(mascot_files) / 1024:.1f} KB/pose)")
+    if not icons_only:
+        mascot_files = extract_mascot_sheets(only_prefix=only_prefix)
+        total_bytes = sum(sz for _, sz in mascot_files)
+        print(f"[mascot] Wrote {len(mascot_files)} WebPs ({total_bytes / 1024:.1f} KB total, avg {total_bytes / len(mascot_files) / 1024:.1f} KB/pose)")
 
     if not only_prefix:
         icon_files = extract_icons()
         print(f"[icons] Wrote {len(icon_files)} icon assets.")
 
     # Optional preview contact sheets when --preview <dir> is passed
-    if "--preview" in sys.argv:
+    if "--preview" in sys.argv and not icons_only:
         idx = sys.argv.index("--preview")
         if idx + 1 < len(sys.argv):
             pdir = pathlib.Path(sys.argv[idx + 1])

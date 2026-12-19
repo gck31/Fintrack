@@ -1,10 +1,13 @@
-const CACHE_NAME = "fintrack-pwa-v52";
+const CACHE_NAME = "fintrack-pwa-v53";
 const APP_ROUTES = ["/", "/cards", "/expenses", "/tools", "/sync"];
 const CORE_ASSETS = [
   ...APP_ROUTES,
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png",
+  "/icon-aru-192.png",
+  "/icon-tara-192.png",
+  "/icon-couple-192.png",
   "/apple-touch-icon.png",
 ];
 

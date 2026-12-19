@@ -21,6 +21,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { isNativeCapacitorApp } from "@/lib/api";
+import { getPersonaIconSrc } from "@/lib/arthaAppIcon";
 import { db } from "@/lib/db";
 import { computeBudgetStreak, getSortedMonthLabels, type BudgetStreakInfo } from "@/lib/finance";
 import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
@@ -32,6 +33,7 @@ import {
   syncThemeToServer,
   type FinTrackTheme,
 } from "@/lib/theme";
+import { useArthaPersona } from "./ArthaMascot";
 import { CelestialBackdrop } from "./CelestialBackdrop";
 import { GlassShatterOverlay, type GlassShatterBurst } from "./GlassShatterOverlay";
 import { PondRipple, triggerPondHaptic } from "./PondRipple";
@@ -55,6 +57,8 @@ const DESKTOP_NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { persona: arthaPersona } = useArthaPersona();
+  const arthaIconSrc = getPersonaIconSrc(arthaPersona);
   const bottomNavSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -238,9 +242,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
         <div className="flex items-center justify-between gap-2 px-5 py-6 border-b border-white/[0.06]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-amber-500/25 bg-[#0D0D0F] shadow-lg shadow-emerald-500/15">
+            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-emerald-500/25 bg-[#0F6B4E] shadow-lg shadow-emerald-500/15">
               <img
-                src="/icon-192.png"
+                src={arthaIconSrc}
                 alt="Artha"
                 className="h-full w-full object-cover"
               />
@@ -361,9 +365,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="md:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
           <div className="h-14 flex items-center justify-between px-4">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-8 w-8 shrink-0 overflow-hidden rounded-xl border border-amber-500/25 bg-[#0D0D0F] shadow-md shadow-emerald-500/15">
+              <div className="h-8 w-8 shrink-0 overflow-hidden rounded-xl border border-emerald-500/25 bg-[#0F6B4E] shadow-md shadow-emerald-500/15">
                 <img
-                  src="/icon-192.png"
+                  src={arthaIconSrc}
                   alt="Artha"
                   className="h-full w-full object-cover"
                 />
