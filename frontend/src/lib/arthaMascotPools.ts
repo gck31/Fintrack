@@ -31,6 +31,7 @@ export interface ArthaPoseContext {
   highVoucherBalance?: boolean;
   isLanSyncing?: boolean;
   hasSpendSpike?: boolean;
+  roamAmbient?: boolean;
 }
 
 type MoodPoolMap = Record<ArthaMood, WeightedPose[]>;
@@ -137,6 +138,24 @@ export function getEffectiveWeightedPool(
 
   for (const entry of base) {
     merged.set(entry.slug, (merged.get(entry.slug) ?? 0) + entry.weight);
+  }
+
+  // Calm roam expansion: add friendly non-alarming poses during ambient patrol,
+  // and keep the sleep-blanket night-owl pose strictly in Dark mode.
+  if (ctx.roamAmbient && mood === "calm") {
+    if (!ctx.isDarkMode) {
+      merged.delete("night-owl");
+    }
+    const ambientExtras: WeightedPose[] = [
+      { slug: "zen-breath", weight: 4 },
+      { slug: "golden-sapling", weight: 4 },
+      { slug: "piggy-bank", weight: 4 },
+    ];
+    for (const extra of ambientExtras) {
+      if (!merged.has(extra.slug)) {
+        merged.set(extra.slug, extra.weight);
+      }
+    }
   }
 
   // Scoped contextual boosts: only boost when the target slug belongs to the active mood's pool

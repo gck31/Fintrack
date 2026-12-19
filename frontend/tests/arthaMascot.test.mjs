@@ -445,3 +445,81 @@ test("contextual boosts are strictly scoped to the active mood's pool", () => {
   assert.equal(getWeight(crossCalm, "long-receipt"), 0);
   assert.equal(crossCalm.length, 2);
 });
+
+test("roamAmbient expands calm variety safely and respects isDarkMode for night-owl", () => {
+  const rng = makeDeterministicRng(2026);
+  const expectedLightCalm = ["golden-sapling", "piggy-bank", "tea-ledger", "zen-breath"];
+  const expectedDarkCalm = ["golden-sapling", "night-owl", "piggy-bank", "tea-ledger", "zen-breath"];
+
+  for (const persona of ALL_PERSONAS) {
+    const lightPool = getEffectiveWeightedPool("calm", persona, {
+      roamAmbient: true,
+      isDarkMode: false,
+    });
+    assert.deepEqual(
+      lightPool.map((p) => p.slug).sort(),
+      expectedLightCalm,
+      `${persona} calm roam in Light mode must exclude night-owl`
+    );
+
+    const darkPool = getEffectiveWeightedPool("calm", persona, {
+      roamAmbient: true,
+      isDarkMode: true,
+    });
+    assert.deepEqual(
+      darkPool.map((p) => p.slug).sort(),
+      expectedDarkCalm,
+      `${persona} calm roam in Dark mode must include night-owl`
+    );
+
+    // Zero back-to-back repeats and zero night-owl in Light mode during patrol
+    let lastLight = null;
+    let lastDark = null;
+    for (let i = 0; i < 40; i++) {
+      const pLight = pickArthaPose(
+        "calm",
+        persona,
+        { roamAmbient: true, isDarkMode: false },
+        lastLight,
+        rng
+      );
+      assert.notEqual(pLight.slug, lastLight);
+      assert.notEqual(pLight.slug, "night-owl");
+      assert.ok(expectedLightCalm.includes(pLight.slug));
+      lastLight = pLight.slug;
+
+      const pDark = pickArthaPose(
+        "calm",
+        persona,
+        { roamAmbient: true, isDarkMode: true },
+        lastDark,
+        rng
+      );
+      assert.notEqual(pDark.slug, lastDark);
+      assert.ok(expectedDarkCalm.includes(pDark.slug));
+      lastDark = pDark.slug;
+    }
+  }
+});
+
+test("roamAmbient never leaks foreign poses into urgent, alert, cautious, dip, or thinking", () => {
+  const lockedMoods = ["urgent", "alert", "cautious", "dip", "thinking", "bullish", "proud"];
+  for (const persona of ALL_PERSONAS) {
+    for (const mood of lockedMoods) {
+      for (const isDarkMode of [false, true]) {
+        const pool = getEffectiveWeightedPool(mood, persona, {
+          roamAmbient: true,
+          isDarkMode,
+          highVoucherBalance: true,
+          isLanSyncing: true,
+          hasSpendSpike: true,
+        });
+        assert.equal(pool.length, 2, `${persona}/${mood} (dark=${isDarkMode}) must stay locked to 2 poses`);
+        assert.deepEqual(
+          pool.map((p) => p.slug).sort(),
+          [...EXPECTED_LOCKED_SLUGS_BY_MOOD[mood]].sort()
+        );
+      }
+    }
+  }
+});

@@ -269,10 +269,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`group relative overflow-hidden flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors ${
+                className={`group relative overflow-hidden flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors border ${
                   active
-                    ? "text-white bg-emerald-500/15 border border-emerald-500/30 liquid-glass-pill"
-                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent"
+                    ? "text-white artha-sidebar-pill-active liquid-glass-pill"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border-transparent"
                 }`}
               >
                 <Icon
@@ -461,7 +461,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {active && (
                   <motion.div
                     layoutId="mobile-tab-pill"
-                    className="absolute inset-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30 liquid-glass-pill"
+                    className="absolute inset-0 rounded-xl border artha-sidebar-pill-active liquid-glass-pill"
                     transition={{ type: "spring", stiffness: 420, damping: 32 }}
                   />
                 )}

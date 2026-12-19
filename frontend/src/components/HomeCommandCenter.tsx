@@ -169,6 +169,22 @@ const PATROL_WAYPOINTS: Array<{ nx: number; ny: number }> = [
   { nx: 0.7, ny: -0.22 },
 ];
 
+const SANCTUARY_MOTES: Array<{
+  left: string;
+  top: string;
+  size: number;
+  tone: "gold" | "emerald";
+  delay: string;
+  duration: string;
+}> = [
+  { left: "14%", top: "24%", size: 4, tone: "gold", delay: "0s", duration: "8.2s" },
+  { left: "28%", top: "62%", size: 3, tone: "emerald", delay: "1.4s", duration: "9.4s" },
+  { left: "44%", top: "18%", size: 3.5, tone: "gold", delay: "2.6s", duration: "7.8s" },
+  { left: "66%", top: "30%", size: 4, tone: "emerald", delay: "0.8s", duration: "10.1s" },
+  { left: "78%", top: "58%", size: 3, tone: "gold", delay: "3.1s", duration: "8.9s" },
+  { left: "88%", top: "22%", size: 3.5, tone: "gold", delay: "1.9s", duration: "9.2s" },
+];
+
 export function HomeCommandCenter() {
   const router = useRouter();
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -1106,6 +1122,48 @@ export function HomeCommandCenter() {
     [isDarkMode, arthaResolved.highVoucherBalance, syncing, arthaResolved.hasSpendSpike]
   );
 
+  const roamPoseContext = useMemo(
+    () => ({
+      ...arthaPoseContext,
+      roamAmbient: true,
+    }),
+    [arthaPoseContext]
+  );
+
+  const sanctuaryGlowStyle = useMemo(() => {
+    if (arthaPersona === "solo_her") {
+      return isDarkMode
+        ? {
+            background:
+              "radial-gradient(circle at 46% 52%, rgba(235, 184, 152, 0.24) 0%, rgba(229, 184, 91, 0.16) 44%, transparent 74%)",
+          }
+        : {
+            background:
+              "radial-gradient(circle at 46% 52%, rgba(244, 198, 174, 0.34) 0%, rgba(229, 190, 120, 0.22) 48%, transparent 76%)",
+          };
+    }
+    if (arthaPersona === "couple") {
+      return isDarkMode
+        ? {
+            background:
+              "radial-gradient(circle at 36% 54%, rgba(16, 185, 129, 0.22) 0%, transparent 56%), radial-gradient(circle at 64% 52%, rgba(235, 184, 148, 0.22) 0%, rgba(229, 184, 91, 0.14) 44%, transparent 74%)",
+          }
+        : {
+            background:
+              "radial-gradient(circle at 36% 54%, rgba(134, 189, 160, 0.28) 0%, transparent 56%), radial-gradient(circle at 64% 52%, rgba(242, 198, 168, 0.3) 0%, rgba(229, 190, 120, 0.18) 46%, transparent 76%)",
+          };
+    }
+    return isDarkMode
+      ? {
+          background:
+            "radial-gradient(circle at 48% 52%, rgba(16, 185, 129, 0.22) 0%, rgba(229, 184, 91, 0.15) 45%, transparent 74%)",
+        }
+      : {
+          background:
+            "radial-gradient(circle at 48% 52%, rgba(16, 185, 129, 0.18) 0%, rgba(229, 190, 120, 0.22) 48%, transparent 76%)",
+        };
+  }, [arthaPersona, isDarkMode]);
+
   const isMoodWarm = arthaMood === "thinking" || arthaMood === "urgent" || arthaMood === "alert" || arthaMood === "cautious";
   const isMoodRose = arthaMood === "urgent" || arthaMood === "dip";
 
@@ -1214,7 +1272,7 @@ export function HomeCommandCenter() {
           </div>
         </div>
 
-        {/* Spatial Interactive Mini-Bot Stage */}
+        {/* Artha Sanctuary Interactive Stage */}
         <div
           ref={stageRef}
           onPointerMove={handleStagePointerMove}
@@ -1225,22 +1283,35 @@ export function HomeCommandCenter() {
               : `perspective(1050px) rotateX(${stageTilt.rx}deg) rotateY(${stageTilt.ry}deg)`,
             transition: "transform 220ms ease-out",
           }}
-          className="relative z-10 flex-1 flex flex-col justify-center rounded-2xl bg-[#0D0D0F]/70 border border-white/[0.08] p-3 sm:p-5 overflow-hidden"
+          className="artha-sanctuary-stage relative z-10 flex-1 flex flex-col justify-center rounded-2xl p-3 sm:p-5 overflow-hidden"
         >
-          {/* 3D Perspective Floor Grid, Concentric Sonar Rings & Volumetric Reflection */}
+          {/* Subtle Gold-to-Emerald Top Hairline */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-44 sm:h-52 overflow-hidden"
+            className="artha-sanctuary-hairline pointer-events-none absolute inset-x-6 top-0 h-[1.5px] rounded-full opacity-90"
+          />
+
+          {/* Soft Ambient Sunlit / Hearth Glow + Organic Horizon Curve + Bokeh Motes */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
           >
-            <div className="stage-3d-floor absolute -inset-x-10 -bottom-8 top-2 opacity-80" />
-            <div
-              style={{ transform: "perspective(520px) rotateX(68deg)" }}
-              className="stage-3d-sonar-ring absolute left-1/2 bottom-4 -translate-x-1/2 h-40 w-[300px] sm:w-[440px] rounded-full"
+            {/* Persona-Aware Radial Hearth Glow Following Artha */}
+            <motion.div
+              animate={{
+                x: stageMode === "roam" ? botTargetX : 0,
+                y: stageMode === "roam" ? botTargetY * 0.45 : 0,
+              }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: "spring", stiffness: 52, damping: 18 }
+              }
+              style={sanctuaryGlowStyle}
+              className="absolute left-1/2 bottom-10 -translate-x-1/2 h-48 w-[280px] sm:w-[400px] rounded-full blur-2xl"
             />
-            <div
-              style={{ transform: "perspective(520px) rotateX(68deg)" }}
-              className="stage-3d-sonar-ring absolute left-1/2 bottom-7 -translate-x-1/2 h-24 w-[180px] sm:w-[270px] rounded-full opacity-75"
-            />
+
+            {/* Subtle Mood Halo Cushion */}
             <motion.div
               animate={{
                 x: stageMode === "roam" ? botTargetX : 0,
@@ -1251,16 +1322,57 @@ export function HomeCommandCenter() {
                   ? { duration: 0 }
                   : { type: "spring", stiffness: 58, damping: 16 }
               }
-              className={`absolute left-1/2 bottom-6 -translate-x-1/2 h-10 w-32 rounded-full blur-xl transition-colors duration-300 ${
+              className={`absolute left-1/2 bottom-8 -translate-x-1/2 h-16 w-40 rounded-full blur-xl transition-colors duration-300 ${
                 isMoodRose
-                  ? "bg-rose-400/25"
+                  ? "bg-rose-400/20"
                   : isMoodWarm
-                  ? "bg-amber-400/25"
+                  ? "bg-amber-400/20"
                   : aiSpeaking
-                  ? "bg-emerald-400/35"
-                  : "bg-emerald-500/20"
+                  ? "bg-emerald-400/25"
+                  : "bg-amber-300/10"
               }`}
             />
+
+            {/* Slow-Drifting Gold & Emerald Bokeh Motes (disabled under reduced motion) */}
+            {!prefersReducedMotion &&
+              SANCTUARY_MOTES.map((mote, idx) => (
+                <span
+                  key={idx}
+                  className="artha-sanctuary-mote absolute rounded-full blur-[0.5px]"
+                  style={{
+                    left: mote.left,
+                    top: mote.top,
+                    width: `${mote.size}px`,
+                    height: `${mote.size}px`,
+                    backgroundColor:
+                      mote.tone === "gold"
+                        ? isDarkMode
+                          ? "rgba(229, 184, 91, 0.58)"
+                          : "rgba(202, 155, 72, 0.42)"
+                        : isDarkMode
+                        ? "rgba(16, 185, 129, 0.52)"
+                        : "rgba(16, 185, 129, 0.34)",
+                    animationDelay: mote.delay,
+                    animationDuration: mote.duration,
+                  }}
+                />
+              ))}
+
+            {/* Gentle Curved Organic Horizon Hill / Arch */}
+            <svg
+              viewBox="0 0 1000 180"
+              preserveAspectRatio="none"
+              className="absolute inset-x-0 bottom-0 h-28 sm:h-36 w-full"
+            >
+              <path
+                d="M0,118 Q260,52 520,96 T1000,76 L1000,180 L0,180 Z"
+                className="artha-sanctuary-hill-back"
+              />
+              <path
+                d="M0,136 Q320,88 640,124 T1000,110 L1000,180 L0,180 Z"
+                className="artha-sanctuary-hill-front"
+              />
+            </svg>
           </div>
 
           <AnimatePresence mode="wait">
@@ -1286,7 +1398,8 @@ export function HomeCommandCenter() {
                       mode="roam"
                       mood={arthaMood}
                       persona={arthaPersona}
-                      poseContext={arthaPoseContext}
+                      poseContext={roamPoseContext}
+                      patrolTick={patrolIdx}
                       lookX={activeWaypoint.nx}
                       lookY={activeWaypoint.ny}
                       onTap={handleBotTap}
@@ -1301,7 +1414,7 @@ export function HomeCommandCenter() {
                 {/* Calm Stage Hint & Direct 1-Tap Triggers */}
                 <div className="relative z-10 w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
                   <span className="text-[11px] text-zinc-400">
-                    Tap bot to jump or ask AI
+                    Tap Artha to jump or ask AI
                   </span>
                   <div className="flex items-center gap-2">
                     <button

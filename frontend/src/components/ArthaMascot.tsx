@@ -37,6 +37,7 @@ interface ArthaMascotProps {
   mood: ArthaMood;
   persona?: ArthaPersona;
   poseContext?: ArthaPoseContext;
+  patrolTick?: number;
   lookX?: number;
   lookY?: number;
   onTap: () => void;
@@ -258,6 +259,7 @@ interface SpriteProps {
   mood: ArthaMood;
   persona: ArthaPersona;
   poseContext: ArthaPoseContext;
+  patrolTick?: number;
   reducedMotion: boolean;
   failedUrls: ReadonlySet<string>;
   onImageError: (src: string) => void;
@@ -269,6 +271,7 @@ function ArthaMascotSprite({
   mood,
   persona,
   poseContext,
+  patrolTick,
   reducedMotion,
   failedUrls,
   onImageError,
@@ -278,6 +281,7 @@ function ArthaMascotSprite({
   const [pose, setPose] = useState<{ slug: ArthaPoseSlug; src: string }>(() =>
     pickArthaPose(mood, persona, poseContext, lastSlugRef.current)
   );
+  const prevPatrolTickRef = useRef<number | undefined>(patrolTick);
 
   const cyclePose = useCallback(() => {
     setPose((prev) => pickArthaPose(mood, persona, poseContext, prev.slug));
@@ -290,6 +294,16 @@ function ArthaMascotSprite({
   useEffect(() => {
     lastSlugRef.current = pose.slug;
   }, [pose.slug, lastSlugRef]);
+
+  useEffect(() => {
+    if (patrolTick === undefined) {
+      prevPatrolTickRef.current = undefined;
+      return;
+    }
+    if (prevPatrolTickRef.current === patrolTick) return;
+    prevPatrolTickRef.current = patrolTick;
+    cyclePose();
+  }, [patrolTick, cyclePose]);
 
   const imgFailed = failedUrls.has(pose.src);
 
@@ -316,7 +330,7 @@ function ArthaMascotSprite({
             alt={`Artha (${persona}) feeling ${mood} — ${formatSlugLabel(pose.slug)}`}
             draggable={false}
             onError={() => onImageError(pose.src)}
-            className="w-full h-full object-contain drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)] select-none pointer-events-none"
+            className="w-full h-full object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.26)] select-none pointer-events-none"
           />
         )}
       </motion.div>
@@ -329,6 +343,7 @@ export function ArthaMascot({
   mood,
   persona: personaProp,
   poseContext = {},
+  patrolTick,
   lookX = 0,
   lookY = 0,
   onTap,
@@ -348,6 +363,25 @@ export function ArthaMascot({
   const squishControls = useAnimationControls();
   const lastSlugRef = useRef<ArthaPoseSlug | null>(null);
   const cycleRef = useRef<() => void>(() => {});
+  const prevPatrolTickRef = useRef<number | undefined>(patrolTick);
+
+  useEffect(() => {
+    if (patrolTick === undefined) {
+      prevPatrolTickRef.current = undefined;
+      return;
+    }
+    if (prevPatrolTickRef.current === patrolTick) return;
+    prevPatrolTickRef.current = patrolTick;
+    if (reducedMotion || mode !== "roam") return;
+    const dir = patrolTick % 2 === 0 ? -1 : 1;
+    void squishControls.start({
+      y: [0, -7, 0],
+      rotateZ: [0, dir * 3.5, 0],
+      scaleX: [1, 0.96, 1.04, 1],
+      scaleY: [1, 1.05, 0.95, 1],
+      transition: { duration: 0.46, ease: "easeOut" },
+    });
+  }, [patrolTick, reducedMotion, mode, squishControls]);
 
   const handleImageError = useCallback((src: string) => {
     setFailedUrls((prev) => {
@@ -452,7 +486,7 @@ export function ArthaMascot({
           </div>
           <div
             aria-hidden="true"
-            className={`-mt-1 h-2.5 w-2.5 rotate-45 border-r border-b border-white/15 bg-[#16161A] ${
+            className={`artha-bubble-tail -mt-1 h-2.5 w-2.5 rotate-45 border-r border-b ${
               bubbleAlign === "left"
                 ? "ml-8"
                 : bubbleAlign === "right"
@@ -532,6 +566,7 @@ export function ArthaMascot({
             mood={mood}
             persona={persona}
             poseContext={poseContext}
+            patrolTick={patrolTick}
             reducedMotion={reducedMotion}
             failedUrls={failedUrls}
             onImageError={handleImageError}
@@ -540,20 +575,20 @@ export function ArthaMascot({
           />
         </motion.div>
 
-        {/* Ground Shadow Ellipse */}
+        {/* Soft Contact Ground Shadow */}
         <motion.div
           aria-hidden="true"
           animate={
             reducedMotion
               ? undefined
-              : { scaleX: [0.95, 0.8, 0.95], opacity: [0.45, 0.28, 0.45] }
+              : { scaleX: [0.94, 0.82, 0.94], opacity: [0.75, 0.45, 0.75] }
           }
           transition={{
             duration: isThinking ? 1.3 : 2.9,
             repeat: Infinity,
             ease: "easeInOut",
           }}
-          className="h-2.5 w-16 rounded-full bg-black/55 blur-[3px] -mt-1"
+          className="artha-ground-shadow h-2.5 w-16 rounded-full blur-[2px] -mt-1"
         />
       </motion.button>
 
