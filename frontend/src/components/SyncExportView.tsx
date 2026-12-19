@@ -69,7 +69,9 @@ import {
   syncWithServer,
   type SyncResult,
 } from "@/lib/sync";
+import { ARTHA_PERSONAS } from "@/lib/arthaMascotEngine";
 import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
+import { useArthaPersona } from "./ArthaMascot";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
 type SyncMode = "sync" | "ai" | "app" | "backups";
@@ -96,7 +98,7 @@ const VISUAL_STEPS_BY_MODE: Record<
     {
       step: 1,
       title: "Join Same Wi-Fi",
-      desc: "Keep your phone and laptop on the same home Wi-Fi with FinTrack Docker running.",
+      desc: "Keep your phone and laptop on the same home Wi-Fi with Artha Docker running.",
     },
     {
       step: 2,
@@ -123,7 +125,7 @@ const VISUAL_STEPS_BY_MODE: Record<
     {
       step: 3,
       title: "Ask Bot on Home",
-      desc: "Tap the roaming Home Mini-Bot -> Ask FinTrack AI for executive briefings over mobile data or Wi-Fi.",
+      desc: "Tap the roaming Home Artha companion -> Ask Artha AI for executive briefings over mobile data or Wi-Fi.",
     },
   ],
   app: [
@@ -286,6 +288,7 @@ function VisualStepsDrawer({
 export function SyncExportView() {
   const [activeMode, setActiveMode] = useState<SyncMode>("sync");
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
+  const { persona: arthaPersona, setPersona: setArthaPersona } = useArthaPersona();
 
   // Per-mode Visual Steps toggles
   const [stepsOpenByMode, setStepsOpenByMode] = useState<Record<SyncMode, boolean>>({
@@ -610,13 +613,13 @@ export function SyncExportView() {
         setSavedServerUrl(saved);
         setMobileServerUrl(saved || foundUrl);
         setScanStatusNotice({
-          text: `Connected to FinTrack server at ${foundUrl}`,
+          text: `Connected to Artha server at ${foundUrl}`,
           tone: "emerald",
         });
         await Promise.all([fetchQr(hostOverride || undefined), fetchAppVersion()]);
       } else {
         setScanStatusNotice({
-          text: "No FinTrack server found on .2–.254 (ports 8100 / 8000). Verify laptop is on the same Wi-Fi.",
+          text: "No Artha server found on .2–.254 (ports 8100 / 8000). Verify laptop is on the same Wi-Fi.",
           tone: "amber",
         });
       }
@@ -942,6 +945,53 @@ export function SyncExportView() {
           },
         ]}
       />
+
+      {/* Artha Companion Persona Selector */}
+      <div className="obsidian-card rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+              <span>Artha Companion Persona</span>
+            </div>
+            <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+              {ARTHA_PERSONAS.find((p) => p.id === arthaPersona)?.tagline}
+            </p>
+          </div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+            Instant switch
+          </span>
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-label="Artha Companion Persona"
+          className="artha-persona-group grid grid-cols-1 sm:grid-cols-3 gap-1.5 rounded-xl p-1"
+        >
+          {ARTHA_PERSONAS.map((opt) => {
+            const active = arthaPersona === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => {
+                  triggerHaptic(10);
+                  setArthaPersona(opt.id);
+                }}
+                className={`artha-persona-pill cursor-pointer min-h-[44px] rounded-lg px-3 py-2 text-xs transition flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  active
+                    ? "artha-persona-pill-active font-bold"
+                    : "font-semibold"
+                }`}
+              >
+                <span className="truncate">{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Focused Mode Switcher Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1423,7 +1473,7 @@ export function SyncExportView() {
                         <span className="text-sm font-semibold text-white flex items-center gap-2">
                           <QrCode className="h-4 w-4 text-emerald-400" />
                           Pair Mobile PWA
-                          <HelpTip text="Scan with your phone on the same Wi-Fi network and add to Home Screen to run FinTrack completely offline." />
+                          <HelpTip text="Scan with your phone on the same Wi-Fi network and add to Home Screen to run Artha completely offline." />
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
                           <Wifi className="h-3 w-3" /> Same Wi-Fi
@@ -1434,7 +1484,7 @@ export function SyncExportView() {
                         {qrData?.qr_data_url ? (
                           <img
                             src={qrData.qr_data_url}
-                            alt="FinTrack LAN Pairing QR"
+                            alt="Artha LAN Pairing QR"
                             className="h-[190px] w-[190px] rounded-lg mx-auto"
                           />
                         ) : (

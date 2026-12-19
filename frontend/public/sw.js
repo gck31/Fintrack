@@ -1,4 +1,4 @@
-const CACHE_NAME = "fintrack-pwa-v47";
+const CACHE_NAME = "fintrack-pwa-v50";
 const APP_ROUTES = ["/", "/cards", "/expenses", "/tools", "/sync"];
 const CORE_ASSETS = [...APP_ROUTES, "/manifest.json", "/icon-192.png", "/icon-512.png"];
 
@@ -115,6 +115,7 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/_next/static/") ||
     CORE_ASSETS.includes(url.pathname) ||
     url.pathname.endsWith(".png") ||
+    url.pathname.endsWith(".webp") ||
     url.pathname.endsWith(".json")
   ) {
     event.respondWith(networkFirstWithFallback(request, [url.pathname]));

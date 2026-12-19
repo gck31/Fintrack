@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   askFinTrackAi,
+  trimConversationHistoryForContext,
   useAiConfig,
   useAiHistory,
   type AiChatMessageInput,
@@ -42,6 +43,7 @@ import {
   buildFinTrackAiContext,
   buildFinTrackSystemPrompt,
   wrapUserPromptWithStructure,
+  type AiContextDomain,
 } from "@/lib/aiContextBuilder";
 import {
   db,
@@ -77,13 +79,18 @@ import {
   formatStrategyMoney,
 } from "@/lib/strategyLedger";
 import { getPendingDirtyCount, syncWithServer } from "@/lib/sync";
+import {
+  computeArthaMood,
+  resolveArthaTelemetry,
+  type ArthaTelemetryInput,
+} from "@/lib/arthaMascotEngine";
 import { AiBriefingRenderer } from "./AiBriefingRenderer";
 import {
-  MiniBotAvatar,
-  type BotStageMode,
-  type BotStatus,
-  type BotThoughtBubble,
-} from "./MiniBotAvatar";
+  ArthaMascot,
+  useArthaPersona,
+  type ArthaStageMode,
+  type ArthaThoughtBubble,
+} from "./ArthaMascot";
 import { PondRipple } from "./PondRipple";
 
 function triggerHaptic(ms = 10) {
@@ -190,8 +197,11 @@ export function HomeCommandCenter() {
   const [goalProfiles, setGoalProfiles] = useState<GoalProfileRecord[]>([]);
   const [loanProfiles, setLoanProfiles] = useState<LoanProfileRecord[]>([]);
 
-  // Spatial Mini-Bot World & AI Presenter state
-  const [stageMode, setStageMode] = useState<BotStageMode>("roam");
+  const { persona: arthaPersona } = useArthaPersona();
+  const [isDarkMode, setIsDarkMode] = useState(true);
+
+  // Spatial Artha Companion World & AI Presenter state
+  const [stageMode, setStageMode] = useState<ArthaStageMode>("roam");
   const [patrolIdx, setPatrolIdx] = useState(0);
   const [thoughtIdx, setThoughtIdx] = useState(0);
   const [stageBounds, setStageBounds] = useState({ width: 340, height: 220 });
@@ -204,6 +214,8 @@ export function HomeCommandCenter() {
   const [aiSpeaking, setAiSpeaking] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+  const [activeContextDomains, setActiveContextDomains] = useState<AiContextDomain[]>([]);
+  const [activeDeepDomains, setActiveDeepDomains] = useState<AiContextDomain[]>([]);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [copiedBriefing, setCopiedBriefing] = useState(false);
   const aiInputRef = useRef<HTMLInputElement | null>(null);
@@ -269,6 +281,20 @@ export function HomeCommandCenter() {
     setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     void loadSnapshot();
 
+    const syncThemeFlag = () => {
+      if (typeof document === "undefined") return;
+      setIsDarkMode(!document.documentElement.classList.contains("light"));
+    };
+    syncThemeFlag();
+    let themeObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+      themeObserver = new MutationObserver(syncThemeFlag);
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+    }
+
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
     const onChanged = () => void loadSnapshot();
@@ -280,6 +306,7 @@ export function HomeCommandCenter() {
     window.addEventListener("fintrack:local-change", onChanged);
     window.addEventListener("fintrack:month-changed", onMonth);
     return () => {
+      themeObserver?.disconnect();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("fintrack:synced", onChanged);
@@ -525,11 +552,11 @@ export function HomeCommandCenter() {
   ]);
 
   // Real-time Dexie thought bubbles for roaming mode
-  const thoughtBubbles = useMemo<BotThoughtBubble[]>(() => {
+  const thoughtBubbles = useMemo<ArthaThoughtBubble[]>(() => {
     if (loading) {
-      return [{ text: "Reading your local FinTrack vault...", tone: "emerald" }];
+      return [{ text: "Reading your local Artha vault...", tone: "emerald" }];
     }
-    const list: BotThoughtBubble[] = [];
+    const list: ArthaThoughtBubble[] = [];
     if (telemetry.topStrategy) {
       const sign = telemetry.topStrategy.returnPct >= 0 ? "+" : "";
       list.push({
@@ -594,7 +621,7 @@ export function HomeCommandCenter() {
 
     if (list.length === 0) {
       list.push({
-        text: "Tap me to jump to Favorites or ask FinTrack AI!",
+        text: "Tap me to jump to Favorites or ask Artha AI!",
         tone: "emerald",
       });
     }
@@ -824,16 +851,25 @@ export function HomeCommandCenter() {
 
     try {
       let contextText: string | null = null;
+      let contextDomains: AiContextDomain[] = [];
+      let contextDeepDomains: AiContextDomain[] = [];
       if (aiConfig.includeFinancialContext) {
-        const built = await buildFinTrackAiContext();
+        const built = await buildFinTrackAiContext({
+          question,
+          persona: aiConfig.systemPersona,
+        });
         contextText = built.summaryText;
+        contextDomains = built.includedDomains;
+        contextDeepDomains = built.deepDomains;
+        setActiveContextDomains(contextDomains);
+        setActiveDeepDomains(contextDeepDomains);
+      } else {
+        setActiveContextDomains([]);
+        setActiveDeepDomains([]);
       }
 
       const systemPrompt = buildFinTrackSystemPrompt(aiConfig.systemPersona, contextText);
-      const recentTurns = aiHistory.slice(-6).map<AiChatMessageInput>((t) => ({
-        role: t.role,
-        content: t.content,
-      }));
+      const recentTurns = trimConversationHistoryForContext(aiHistory);
       const messages: AiChatMessageInput[] = [
         { role: "system", content: systemPrompt },
         ...recentTurns,
@@ -852,6 +888,8 @@ export function HomeCommandCenter() {
         content: question,
         timestamp: nowIso,
         contextIncluded: aiConfig.includeFinancialContext,
+        contextDomains: aiConfig.includeFinancialContext ? contextDomains : undefined,
+        contextDeepDomains: aiConfig.includeFinancialContext ? contextDeepDomains : undefined,
       };
       const assistantTurn: AiChatTurn = {
         id: `a-${Date.now() + 1}`,
@@ -861,6 +899,8 @@ export function HomeCommandCenter() {
         model: result.model,
         timestamp: nowIso,
         contextIncluded: aiConfig.includeFinancialContext,
+        contextDomains: aiConfig.includeFinancialContext ? contextDomains : undefined,
+        contextDeepDomains: aiConfig.includeFinancialContext ? contextDeepDomains : undefined,
       };
       appendTurns([userTurn, assistantTurn]);
       setAiSpeaking(true);
@@ -896,6 +936,67 @@ export function HomeCommandCenter() {
     }
     return null;
   }, [aiHistory]);
+
+  const availableLocalDomains = useMemo<AiContextDomain[]>(() => {
+    const domains: AiContextDomain[] = [];
+    if (strategies.length > 0) domains.push("Portfolio");
+    if (cards.length > 0) domains.push("Cards");
+    if (telemetry.monthItems.length > 0) domains.push("Expenses");
+    if (notesVouchers.length > 0) domains.push("Vouchers");
+    if (dailyEntries.length > 0) domains.push("Daily Ledger");
+    if (loanProfiles.length > 0) domains.push("Loans");
+    if (goals.length > 0) domains.push("Goals");
+    return domains;
+  }, [
+    strategies.length,
+    cards.length,
+    telemetry.monthItems.length,
+    notesVouchers.length,
+    dailyEntries.length,
+    loanProfiles.length,
+    goals.length,
+  ]);
+
+  const briefingContextStatus = useMemo(() => {
+    if (aiLoading) {
+      const domains =
+        activeContextDomains.length > 0
+          ? activeContextDomains
+          : aiConfig.includeFinancialContext
+          ? availableLocalDomains
+          : [];
+      return {
+        isActive: aiConfig.includeFinancialContext,
+        domains,
+        deepDomains: activeDeepDomains,
+      };
+    }
+    if (latestAssistantTurn) {
+      const included = latestAssistantTurn.contextIncluded !== false;
+      const domains = included
+        ? latestAssistantTurn.contextDomains?.length
+          ? latestAssistantTurn.contextDomains
+          : availableLocalDomains
+        : [];
+      return {
+        isActive: included,
+        domains,
+        deepDomains: latestAssistantTurn.contextDeepDomains || [],
+      };
+    }
+    return {
+      isActive: aiConfig.includeFinancialContext,
+      domains: aiConfig.includeFinancialContext ? availableLocalDomains : [],
+      deepDomains: [] as string[],
+    };
+  }, [
+    aiLoading,
+    activeContextDomains,
+    activeDeepDomains,
+    aiConfig.includeFinancialContext,
+    availableLocalDomains,
+    latestAssistantTurn,
+  ]);
 
   const handleCopyBriefing = async () => {
     if (!latestAssistantTurn?.content) return;
@@ -939,13 +1040,74 @@ export function HomeCommandCenter() {
     setStageTilt({ rx: 0, ry: 0 });
   };
 
-  const botStatus: BotStatus = aiLoading
-    ? "thinking"
-    : aiSpeaking
-    ? "speaking"
-    : !online
-    ? "offline"
-    : "idle";
+  const arthaTelemetryInput = useMemo<ArthaTelemetryInput>(
+    () => ({
+      monthly_records: monthlyRecords,
+      credit_cards: cards,
+      strategy_trades: trades,
+      strategy_holdings_cmp: cmps,
+      daily_ledger_entries: dailyEntries,
+      notes_and_vouchers: notesVouchers,
+      activeMonth,
+      unpaidCount: telemetry.unpaidCount,
+      unpaidAmount: telemetry.unpaidAmount,
+      paidCount: telemetry.paidCount,
+      totalCardDue: telemetry.totalCardDue,
+      totalCreditLimit: telemetry.totalCreditLimit,
+      inNetPnl: telemetry.inNetPnl,
+      usNetPnl: telemetry.usNetPnl,
+      topStrategyReturnPct: telemetry.topStrategy?.returnPct ?? null,
+      totalVoucherBalance: telemetry.totalVoucherBalance,
+      todayDailySpend: telemetry.todayDailySpend,
+      monthDailySpend: telemetry.monthDailySpend,
+      streakMonths: telemetry.streak.streakMonths,
+      isWithinBudget: telemetry.streak.isWithinBudget,
+      pendingSyncCount: pendingCount,
+      isOnline: online,
+      isSyncing: syncing,
+    }),
+    [
+      monthlyRecords,
+      cards,
+      trades,
+      cmps,
+      dailyEntries,
+      notesVouchers,
+      activeMonth,
+      telemetry,
+      pendingCount,
+      online,
+      syncing,
+    ]
+  );
+
+  const arthaResolved = useMemo(
+    () => resolveArthaTelemetry(arthaTelemetryInput),
+    [arthaTelemetryInput]
+  );
+
+  const arthaMood = useMemo(
+    () =>
+      computeArthaMood(arthaTelemetryInput, {
+        isLoading: aiLoading,
+        isSpeaking: aiSpeaking,
+        error: aiError,
+      }),
+    [arthaTelemetryInput, aiLoading, aiSpeaking, aiError]
+  );
+
+  const arthaPoseContext = useMemo(
+    () => ({
+      isDarkMode,
+      highVoucherBalance: arthaResolved.highVoucherBalance,
+      isLanSyncing: syncing,
+      hasSpendSpike: arthaResolved.hasSpendSpike,
+    }),
+    [isDarkMode, arthaResolved.highVoucherBalance, syncing, arthaResolved.hasSpendSpike]
+  );
+
+  const isMoodWarm = arthaMood === "thinking" || arthaMood === "urgent" || arthaMood === "alert" || arthaMood === "cautious";
+  const isMoodRose = arthaMood === "urgent" || arthaMood === "dip";
 
   const orbitalNodes = useMemo(() => {
     const ringItems = favoriteItems.slice(0, 6);
@@ -1017,7 +1179,7 @@ export function HomeCommandCenter() {
                 }`}
               />
               <span className="text-[11px] font-semibold uppercase tracking-widest text-emerald-400 truncate">
-                FinTrack Companion
+                Artha Companion
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate mt-0.5">
@@ -1090,9 +1252,11 @@ export function HomeCommandCenter() {
                   : { type: "spring", stiffness: 58, damping: 16 }
               }
               className={`absolute left-1/2 bottom-6 -translate-x-1/2 h-10 w-32 rounded-full blur-xl transition-colors duration-300 ${
-                botStatus === "thinking" || botStatus === "offline"
+                isMoodRose
+                  ? "bg-rose-400/25"
+                  : isMoodWarm
                   ? "bg-amber-400/25"
-                  : botStatus === "speaking"
+                  : aiSpeaking
                   ? "bg-emerald-400/35"
                   : "bg-emerald-500/20"
               }`}
@@ -1118,9 +1282,11 @@ export function HomeCommandCenter() {
                         : { type: "spring", stiffness: 58, damping: 16 }
                     }
                   >
-                    <MiniBotAvatar
+                    <ArthaMascot
                       mode="roam"
-                      status={botStatus}
+                      mood={arthaMood}
+                      persona={arthaPersona}
+                      poseContext={arthaPoseContext}
                       lookX={activeWaypoint.nx}
                       lookY={activeWaypoint.ny}
                       onTap={handleBotTap}
@@ -1155,7 +1321,7 @@ export function HomeCommandCenter() {
                       className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 px-3 py-1.5 text-xs font-bold text-emerald-300 transition active:scale-95"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      <span>Ask FinTrack AI</span>
+                      <span>Ask Artha AI</span>
                     </button>
                   </div>
                 </div>
@@ -1204,9 +1370,11 @@ export function HomeCommandCenter() {
 
                 {favoriteItems.length === 0 ? (
                   <div className="flex flex-col items-center text-center gap-3 py-2">
-                    <MiniBotAvatar
+                    <ArthaMascot
                       mode="menu"
-                      status={botStatus}
+                      mood={arthaMood}
+                      persona={arthaPersona}
+                      poseContext={arthaPoseContext}
                       onTap={handleBotTap}
                       reducedMotion={prefersReducedMotion}
                       size="md"
@@ -1297,9 +1465,11 @@ export function HomeCommandCenter() {
 
                       {/* Center Bot Core */}
                       <div className="absolute left-1/2 top-[48%] -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center text-center gap-2 w-[210px] md:w-[240px]">
-                        <MiniBotAvatar
+                        <ArthaMascot
                           mode="menu"
-                          status={botStatus}
+                          mood={arthaMood}
+                          persona={arthaPersona}
+                          poseContext={arthaPoseContext}
                           onTap={handleBotTap}
                           reducedMotion={prefersReducedMotion}
                           size="md"
@@ -1420,9 +1590,11 @@ export function HomeCommandCenter() {
                       </div>
 
                       <div className="relative z-10 flex flex-col items-center text-center gap-1.5 py-0.5">
-                        <MiniBotAvatar
+                        <ArthaMascot
                           mode="menu"
-                          status={botStatus}
+                          mood={arthaMood}
+                          persona={arthaPersona}
+                          poseContext={arthaPoseContext}
                           onTap={handleBotTap}
                           reducedMotion={prefersReducedMotion}
                           size="md"
@@ -1468,7 +1640,7 @@ export function HomeCommandCenter() {
                   </>
                 )}
 
-                {/* Primary Bottom-Center Orbital Dock CTA: Ask FinTrack AI */}
+                {/* Primary Bottom-Center Orbital Dock CTA: Ask Artha AI */}
                 <div className="flex justify-center pt-1">
                   <button
                     type="button"
@@ -1476,7 +1648,7 @@ export function HomeCommandCenter() {
                     className="cursor-pointer w-full sm:w-auto sm:min-w-[300px] min-h-[46px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black font-bold text-xs sm:text-sm px-6 flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition active:scale-[0.99]"
                   >
                     <Bot className="h-4 w-4" />
-                    <span>Ask FinTrack AI (Stage Presenter)</span>
+                    <span>Ask Artha AI (Stage Presenter)</span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
@@ -1549,13 +1721,15 @@ export function HomeCommandCenter() {
 
                 {/* Stage Presenter Bot Header */}
                 <div className="flex flex-col items-center text-center gap-1">
-                  <MiniBotAvatar
+                  <ArthaMascot
                     mode="presenter"
-                    status={botStatus}
+                    mood={arthaMood}
+                    persona={arthaPersona}
+                    poseContext={arthaPoseContext}
                     onTap={handleBotTap}
                     reducedMotion={prefersReducedMotion}
                     size="md"
-                    ariaLabel="Tap FinTrack Bot avatar to toggle conversation transcript"
+                    ariaLabel="Tap Artha avatar to toggle conversation transcript"
                   />
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <span
@@ -1650,7 +1824,7 @@ export function HomeCommandCenter() {
                             >
                               <div className="flex items-center justify-between gap-2 mb-1">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                                  {turn.role === "user" ? "You" : "FinTrack AI"}
+                                  {turn.role === "user" ? "You" : "Artha AI"}
                                 </span>
                                 <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
                                   {new Date(turn.timestamp).toLocaleTimeString([], {
@@ -1678,45 +1852,87 @@ export function HomeCommandCenter() {
                       exit={{ opacity: 0, y: 8 }}
                       className="liquid-glass rounded-2xl p-4 sm:p-5 space-y-3"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                            AI Briefing
-                          </span>
-                          <span className="text-[11px] font-mono text-zinc-400 truncate">
-                            {latestAssistantTurn?.model || aiConfig.model}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] text-zinc-400 mr-1">
-                            {aiConfig.includeFinancialContext ? "Local Context ON" : "Context OFF"}
-                          </span>
-                          {latestAssistantTurn && !aiLoading && (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyBriefing()}
-                              aria-label="Copy latest AI briefing"
-                              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-300"
+                      <div className="space-y-1.5 border-b border-white/[0.08] pb-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                              AI Briefing
+                            </span>
+                            <span className="text-[11px] font-mono text-zinc-400 truncate">
+                              {latestAssistantTurn?.model || aiConfig.model}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
+                                briefingContextStatus.isActive
+                                  ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300"
+                                  : "bg-white/[0.04] border-white/[0.08] text-zinc-400"
+                              }`}
                             >
-                              {copiedBriefing ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                              <span>{copiedBriefing ? "Copied" : "Copy"}</span>
-                            </button>
-                          )}
-                          {latestUserTurn && !aiLoading && (
-                            <button
-                              type="button"
-                              onClick={() => void handleAskAi(latestUserTurn.content)}
-                              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-300"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              <span>Retry</span>
-                            </button>
-                          )}
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  briefingContextStatus.isActive ? "bg-emerald-400" : "bg-zinc-500"
+                                }`}
+                              />
+                              {briefingContextStatus.isActive ? "Local Context" : "Local Context OFF"}
+                            </span>
+                            {latestAssistantTurn && !aiLoading && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyBriefing()}
+                                aria-label="Copy latest AI briefing"
+                                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-300"
+                              >
+                                {copiedBriefing ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                <span>{copiedBriefing ? "Copied" : "Copy"}</span>
+                              </button>
+                            )}
+                            {latestUserTurn && !aiLoading && (
+                              <button
+                                type="button"
+                                onClick={() => void handleAskAi(latestUserTurn.content)}
+                                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-semibold text-zinc-300"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>Retry</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
+
+                        {briefingContextStatus.isActive && briefingContextStatus.domains.length > 0 && (
+                          <div
+                            aria-label="Local financial context domains included"
+                            className="flex flex-wrap items-center gap-1 text-[10px] text-zinc-400"
+                          >
+                            {briefingContextStatus.domains.map((dom, dIdx) => {
+                              const isDeep = briefingContextStatus.deepDomains.includes(dom);
+                              return (
+                                <React.Fragment key={dom}>
+                                  {dIdx > 0 && (
+                                    <span aria-hidden="true" className="text-zinc-600">
+                                      ·
+                                    </span>
+                                  )}
+                                  <span
+                                    className={
+                                      isDeep
+                                        ? "font-semibold text-emerald-300"
+                                        : "text-zinc-400"
+                                    }
+                                  >
+                                    {dom}
+                                  </span>
+                                </React.Fragment>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       {aiError && (
@@ -1846,13 +2062,13 @@ export function HomeCommandCenter() {
                     value={aiQuery}
                     onChange={(e) => setAiQuery(e.target.value)}
                     placeholder="Ask anything about your portfolio, bills, or cards..."
-                    aria-label="Ask FinTrack AI Financial Advisor"
+                    aria-label="Ask Artha AI Financial Advisor"
                     className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#16161A] border border-white/15 px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-500/50"
                   />
                   <button
                     type="submit"
                     disabled={aiLoading || !aiQuery.trim()}
-                    aria-label="Send question to FinTrack AI"
+                    aria-label="Send question to Artha AI"
                     className="cursor-pointer shrink-0 min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 transition disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" />

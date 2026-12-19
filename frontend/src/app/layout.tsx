@@ -16,13 +16,13 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "FinTrack — Local-First Finance",
-  description: "CRED-inspired personal finance ledger, credit cards vault, cashback optimizer & Wi-Fi PWA sync.",
+  title: "Artha — Wealth, with purpose.",
+  description: "Artha — Wealth, with purpose. Local-first personal finance ledger, credit cards vault, cashback optimizer & Wi-Fi PWA sync.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "FinTrack",
+    title: "Artha",
   },
   icons: {
     icon: "/icon-192.png",

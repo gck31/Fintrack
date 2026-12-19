@@ -242,8 +242,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Wallet className="h-5 w-5 text-white" />
             </div>
             <div className="min-w-0">
-              <span className="text-lg font-bold tracking-tight text-white block truncate">FinTrack</span>
-              <p className="text-xs text-zinc-500 truncate">Local-First Ledger</p>
+              <span className="text-lg font-bold tracking-tight text-white block truncate">Artha</span>
+              <p className="text-xs text-zinc-500 truncate">Wealth, with purpose.</p>
             </div>
           </div>
           <button
@@ -360,7 +360,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-md shadow-emerald-500/20">
                 <Wallet className="h-4 w-4 text-white" />
               </div>
-              <span className="text-lg font-bold tracking-tight text-white truncate">FinTrack</span>
+              <span className="text-lg font-bold tracking-tight text-white truncate">Artha</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button

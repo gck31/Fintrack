@@ -1,7 +1,7 @@
 {
-  "name": "FinTrack — Personal Finance",
-  "short_name": "FinTrack",
-  "description": "Local-first personal finance, credit cards vault, and cashback optimizer with Wi-Fi sync.",
+  "name": "Artha — Wealth, with purpose.",
+  "short_name": "Artha",
+  "description": "Wealth, with purpose. Local-first personal finance, credit cards vault, and cashback optimizer with Wi-Fi sync.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0D0D0F",

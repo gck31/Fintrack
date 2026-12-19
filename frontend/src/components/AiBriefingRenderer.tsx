@@ -69,6 +69,12 @@ function parseMarkdownBlocks(raw: string): Block[] {
       continue;
     }
 
+    // Ignore stray markdown code-fence lines so multi-section replies never leak raw ```
+    if (/^```[a-z0-9_-]*$/i.test(trimmed)) {
+      i += 1;
+      continue;
+    }
+
     // Heading (# .. ####)
     const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (headingMatch) {
@@ -181,6 +187,7 @@ function parseMarkdownBlocks(raw: string): Block[] {
       const nextTrim = next.trim();
       if (
         !nextTrim ||
+        /^```/.test(nextTrim) ||
         /^(?:#{1,4}\s|>|\s*(?:[-*•]|\d+\.)\s|-{3,}|\*{3,}|_{3,})/.test(next) ||
         (nextTrim.includes("|") &&
           i + 1 < lines.length &&
@@ -267,7 +274,7 @@ export function AiBriefingRenderer({
   const cleanedThinking = (thinking || "").trim();
 
   return (
-    <div className={`space-y-2.5 leading-relaxed text-zinc-200 tabular-nums ${textSize}`}>
+    <div className={`min-w-0 max-w-full space-y-2.5 leading-relaxed text-zinc-200 tabular-nums ${textSize}`}>
       {cleanedThinking && (
         <div className="space-y-1.5">
           <button
@@ -348,7 +355,7 @@ export function AiBriefingRenderer({
               <div
                 key={idx}
                 data-scroll-x="true"
-                className="ai-briefing-table overflow-x-auto rounded-xl border border-white/10 bg-[#16161A]"
+                className="ai-briefing-table w-full max-w-full overflow-x-auto rounded-xl border border-white/10 bg-[#16161A]"
               >
                 <table className="w-full border-collapse text-[11px] sm:text-xs tabular-nums">
                   <thead>

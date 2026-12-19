@@ -33,6 +33,8 @@ export interface AiChatTurn {
   model?: string;
   timestamp: string;
   contextIncluded?: boolean;
+  contextDomains?: string[];
+  contextDeepDomains?: string[];
 }
 
 export const AI_CONFIG_STORAGE_KEY = "fintrack_openrouter_config_v1";
@@ -451,6 +453,31 @@ export function clearAiHistory(): void {
   }
 }
 
+export function trimConversationHistoryForContext(
+  turns: AiChatTurn[],
+  maxTurns = 6,
+  maxTotalChars = 4200
+): AiChatMessageInput[] {
+  const recent = turns.slice(-maxTurns);
+  const selected: AiChatMessageInput[] = [];
+  let usedChars = 0;
+
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const turn = recent[i];
+    const content = turn.content.trim();
+    if (!content) continue;
+    if (usedChars + content.length > maxTotalChars && selected.length > 0) {
+      break;
+    }
+    const clipped =
+      content.length > maxTotalChars ? `${content.slice(0, maxTotalChars - 1)}…` : content;
+    selected.unshift({ role: turn.role, content: clipped });
+    usedChars += clipped.length;
+  }
+
+  return selected;
+}
+
 export function useAiHistory() {
   const [history, setHistory] = useState<AiChatTurn[]>([]);
 
@@ -573,8 +600,14 @@ export function splitThoughtsAndAnswer(
     }
   }
 
+  let finalReply = replyCandidate.trim();
+  const fencedMd = finalReply.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i);
+  if (fencedMd) {
+    finalReply = fencedMd[1].trim();
+  }
+
   return {
-    reply: replyCandidate.trim(),
+    reply: finalReply,
     thinking: dedupedThoughts.join("\n\n"),
     isIncompleteMonologue,
   };
@@ -675,7 +708,7 @@ export async function askFinTrackAi(params: {
   const apiKey = cfg.apiKey.trim();
   const temperature = params.temperature ?? (cfg.systemPersona === "deep_analyst" ? 0.3 : 0.45);
   const baseMaxTokens =
-    params.maxTokens ?? (cfg.systemPersona === "deep_analyst" ? 2000 : 1300);
+    params.maxTokens ?? (cfg.systemPersona === "deep_analyst" ? 2400 : 1600);
   const timeoutMs = params.timeoutMs ?? CHAT_TIMEOUT_MS;
 
   const canFailover =
@@ -724,7 +757,7 @@ export async function askFinTrackAi(params: {
               Authorization: `Bearer ${apiKey}`,
               "Content-Type": "application/json",
               "HTTP-Referer": referer,
-              "X-Title": "FinTrack AI Advisor",
+              "X-Title": "Artha AI Advisor",
             },
             body: requestBody,
           });
@@ -753,7 +786,7 @@ export async function askFinTrackAi(params: {
                 Authorization: `Bearer ${apiKey}`,
                 "Content-Type": "application/json",
                 "HTTP-Referer": referer,
-                "X-Title": "FinTrack AI Advisor",
+                "X-Title": "Artha AI Advisor",
               },
               body: {
                 model: targetModel,
