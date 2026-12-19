@@ -399,7 +399,14 @@ export function ArthaMascot({
       ? "rgba(245, 158, 11, 0.48)"
       : "rgba(16, 185, 129, 0.42)";
 
-  const dims = size === "lg" ? "w-24 h-28 sm:w-28 sm:h-32" : "w-20 h-24";
+  const isCouple = persona === "couple";
+  const dims = isCouple
+    ? size === "lg"
+      ? "w-28 h-28 sm:w-32 sm:h-32"
+      : "w-24 h-24 sm:w-28 sm:h-28"
+    : size === "lg"
+    ? "w-24 h-28 sm:w-28 sm:h-32"
+    : "w-20 h-24";
 
   const bubbleAlignClass =
     bubbleAlign === "left"

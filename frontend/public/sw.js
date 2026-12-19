@@ -1,6 +1,12 @@
-const CACHE_NAME = "fintrack-pwa-v50";
+const CACHE_NAME = "fintrack-pwa-v51";
 const APP_ROUTES = ["/", "/cards", "/expenses", "/tools", "/sync"];
-const CORE_ASSETS = [...APP_ROUTES, "/manifest.json", "/icon-192.png", "/icon-512.png"];
+const CORE_ASSETS = [
+  ...APP_ROUTES,
+  "/manifest.json",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/apple-touch-icon.png",
+];
 
 function extractNextStaticUrls(htmlText) {
   const matches = new Set();

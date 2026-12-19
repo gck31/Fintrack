@@ -238,8 +238,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
         <div className="flex items-center justify-between gap-2 px-5 py-6 border-b border-white/[0.06]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-lg shadow-emerald-500/20">
-              <Wallet className="h-5 w-5 text-white" />
+            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-amber-500/25 bg-[#0D0D0F] shadow-lg shadow-emerald-500/15">
+              <img
+                src="/icon-192.png"
+                alt="Artha"
+                className="h-full w-full object-cover"
+              />
             </div>
             <div className="min-w-0">
               <span className="text-lg font-bold tracking-tight text-white block truncate">Artha</span>
@@ -357,8 +361,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="md:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
           <div className="h-14 flex items-center justify-between px-4">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 shadow-md shadow-emerald-500/20">
-                <Wallet className="h-4 w-4 text-white" />
+              <div className="h-8 w-8 shrink-0 overflow-hidden rounded-xl border border-amber-500/25 bg-[#0D0D0F] shadow-md shadow-emerald-500/15">
+                <img
+                  src="/icon-192.png"
+                  alt="Artha"
+                  className="h-full w-full object-cover"
+                />
               </div>
               <span className="text-lg font-bold tracking-tight text-white truncate">Artha</span>
             </div>

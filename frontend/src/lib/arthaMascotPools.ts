@@ -139,21 +139,24 @@ export function getEffectiveWeightedPool(
     merged.set(entry.slug, (merged.get(entry.slug) ?? 0) + entry.weight);
   }
 
-  const boost = (slug: ArthaPoseSlug, amount: number) => {
-    merged.set(slug, (merged.get(slug) ?? 0) + amount);
+  // Scoped contextual boosts: only boost when the target slug belongs to the active mood's pool
+  const boostIfInPool = (slug: ArthaPoseSlug, amount: number) => {
+    if (merged.has(slug)) {
+      merged.set(slug, (merged.get(slug) ?? 0) + amount);
+    }
   };
 
   if (ctx.isDarkMode) {
-    boost("night-owl", 4);
+    boostIfInPool("night-owl", 4);
   }
   if (ctx.highVoucherBalance) {
-    boost("voucher-hunter", 5);
+    boostIfInPool("voucher-hunter", 5);
   }
   if (ctx.isLanSyncing) {
-    boost("wifi-sync", 6);
+    boostIfInPool("wifi-sync", 6);
   }
   if (ctx.hasSpendSpike) {
-    boost("long-receipt", 6);
+    boostIfInPool("long-receipt", 6);
   }
 
   return Array.from(merged.entries()).map(([slug, weight]) => ({ slug, weight }));

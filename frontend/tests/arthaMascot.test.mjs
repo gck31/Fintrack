@@ -402,19 +402,46 @@ test("pickArthaPose guarantees zero back-to-back repeats across all moods and pe
   }
 });
 
-test("contextual boosts raise target pose weights cleanly", () => {
+test("contextual boosts are strictly scoped to the active mood's pool", () => {
   const getWeight = (pool, slug) => pool.find((p) => p.slug === slug)?.weight ?? 0;
 
+  // In-pool boosts raise weights cleanly
   const baseCalm = getEffectiveWeightedPool("calm", "solo_him", {});
   const darkCalm = getEffectiveWeightedPool("calm", "solo_him", { isDarkMode: true });
   assert.ok(getWeight(darkCalm, "night-owl") > getWeight(baseCalm, "night-owl"));
 
-  const voucherCalm = getEffectiveWeightedPool("calm", "solo_her", { highVoucherBalance: true });
-  assert.ok(getWeight(voucherCalm, "voucher-hunter") > getWeight(baseCalm, "voucher-hunter"));
+  const baseProud = getEffectiveWeightedPool("proud", "solo_her", {});
+  const voucherProud = getEffectiveWeightedPool("proud", "solo_her", { highVoucherBalance: true });
+  assert.ok(getWeight(voucherProud, "voucher-hunter") > getWeight(baseProud, "voucher-hunter"));
 
-  const syncCalm = getEffectiveWeightedPool("calm", "couple", { isLanSyncing: true });
-  assert.ok(getWeight(syncCalm, "wifi-sync") > getWeight(baseCalm, "wifi-sync"));
+  const baseThinking = getEffectiveWeightedPool("thinking", "couple", {});
+  const syncThinking = getEffectiveWeightedPool("thinking", "couple", { isLanSyncing: true });
+  assert.ok(getWeight(syncThinking, "wifi-sync") > getWeight(baseThinking, "wifi-sync"));
 
-  const spikeCalm = getEffectiveWeightedPool("calm", "solo_him", { hasSpendSpike: true });
-  assert.ok(getWeight(spikeCalm, "long-receipt") > getWeight(baseCalm, "long-receipt"));
+  const baseCautious = getEffectiveWeightedPool("cautious", "solo_him", {});
+  const spikeCautious = getEffectiveWeightedPool("cautious", "solo_him", { hasSpendSpike: true });
+  assert.ok(getWeight(spikeCautious, "long-receipt") > getWeight(baseCautious, "long-receipt"));
+
+  // Out-of-pool boosts must NOT leak foreign poses into unrelated moods
+  const darkUrgent = getEffectiveWeightedPool("urgent", "solo_him", {
+    isDarkMode: true,
+    highVoucherBalance: true,
+    isLanSyncing: true,
+    hasSpendSpike: true,
+  });
+  assert.equal(getWeight(darkUrgent, "night-owl"), 0);
+  assert.equal(getWeight(darkUrgent, "voucher-hunter"), 0);
+  assert.equal(getWeight(darkUrgent, "wifi-sync"), 0);
+  assert.equal(getWeight(darkUrgent, "long-receipt"), 0);
+  assert.equal(darkUrgent.length, 2);
+
+  const crossCalm = getEffectiveWeightedPool("calm", "couple", {
+    highVoucherBalance: true,
+    isLanSyncing: true,
+    hasSpendSpike: true,
+  });
+  assert.equal(getWeight(crossCalm, "voucher-hunter"), 0);
+  assert.equal(getWeight(crossCalm, "wifi-sync"), 0);
+  assert.equal(getWeight(crossCalm, "long-receipt"), 0);
+  assert.equal(crossCalm.length, 2);
 });
