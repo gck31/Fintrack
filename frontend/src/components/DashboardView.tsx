@@ -140,7 +140,43 @@ export function DashboardView() {
   const [rolloverDrafts, setRolloverDrafts] = useState<Record<string, RolloverItemOverride>>({});
   const lastProgressTapRef = useRef(0);
   const expenseLedgerRef = useRef<HTMLDivElement | null>(null);
+  const viewHydratedRef = useRef(false);
   const guide = useSectionGuide("dashboard");
+
+  // Hydration-safe session persistence for mobileViewMode & dialerCategory (F26)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.sessionStorage.getItem("fintrack_expenses_view_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          mobileViewMode?: unknown;
+          dialerCategory?: unknown;
+        };
+        if (parsed.mobileViewMode === "dialer" || parsed.mobileViewMode === "list") {
+          setMobileViewMode(parsed.mobileViewMode);
+        }
+        if (typeof parsed.dialerCategory === "string" && parsed.dialerCategory.trim()) {
+          setDialerCategory(parsed.dialerCategory);
+        }
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    viewHydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!viewHydratedRef.current || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(
+        "fintrack_expenses_view_v1",
+        JSON.stringify({ mobileViewMode, dialerCategory })
+      );
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, [mobileViewMode, dialerCategory]);
 
   const { scrollYProgress: expenseScrollProgress } = useScroll({
     target: expenseLedgerRef,
@@ -531,10 +567,11 @@ export function DashboardView() {
   }, [dialerBaseItems, dialerCategory]);
 
   useEffect(() => {
+    if (loading) return;
     if (!dialerSlots.some((s) => s.id === dialerCategory)) {
       setDialerCategory("All");
     }
-  }, [dialerSlots, dialerCategory]);
+  }, [loading, dialerSlots, dialerCategory]);
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -832,7 +869,7 @@ export function DashboardView() {
                       if (e.key === "Enter") handleCommitAmount(resolved);
                       if (e.key === "Escape") setEditingAmountId(null);
                     }}
-                    className="w-24 rounded-lg bg-[#0D0D0F] border border-emerald-500/60 px-2 py-1 text-right text-sm font-bold font-mono text-white focus:outline-none"
+                    className="w-24 rounded-lg bg-[#0D0D0F] border border-emerald-500/60 px-2 py-1 text-right text-sm font-bold font-mono tabular-nums text-white focus:outline-none"
                   />
                 </div>
               ) : (
@@ -848,7 +885,7 @@ export function DashboardView() {
                   </span>
                 </button>
               )}
-              <div className="text-[10px] text-zinc-500 font-mono">
+              <div className="text-[10px] text-zinc-500 font-mono tabular-nums">
                 {isOverridden
                   ? `Custom ${selectedMonth} (base ${formatINR(item.amount)})`
                   : item.charges > 0
@@ -894,9 +931,17 @@ export function DashboardView() {
 
         {/* Mobile Touch-Optimized Card (uncluttered hierarchy, tap card for edit/archive/delete) */}
         <motion.div
+          role="button"
+          tabIndex={0}
           whileTap={{ scale: 0.99 }}
           onClick={() => openActionSheet(resolved)}
-          className="lg:hidden cursor-pointer rounded-2xl bg-[#0D0D0F]/90 border border-white/[0.07] hover:border-white/15 p-3.5 relative overflow-hidden"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openActionSheet(resolved);
+            }
+          }}
+          className="lg:hidden cursor-pointer rounded-2xl bg-[#0D0D0F]/90 border border-white/[0.07] hover:border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 p-3.5 relative overflow-hidden"
         >
           <div
             className="absolute left-0 top-0 bottom-0 w-1"
@@ -980,7 +1025,8 @@ export function DashboardView() {
       <div className="flex items-center justify-between gap-3 min-w-0">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-            Monthly Expense Tool
+            <span className="sm:hidden">Expenses</span>
+            <span className="hidden sm:inline">Monthly Expense Tool</span>
           </h1>
           <p className="hidden lg:block text-xs text-zinc-400 mt-0.5">
             Track recurring bills, investments, and monthly settlements offline.
@@ -1037,7 +1083,7 @@ export function DashboardView() {
                       selectMonth(group.months[0]);
                     }
                   }}
-                  className={`shrink-0 min-h-[40px] rounded-xl px-3 py-1 text-xs font-mono font-bold border transition ${
+                  className={`shrink-0 min-h-[40px] rounded-xl px-3 py-1 text-xs font-mono tabular-nums font-bold border transition ${
                     activeYear
                       ? "bg-white/15 border-white/25 text-white"
                       : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
@@ -1082,7 +1128,7 @@ export function DashboardView() {
                 key={m}
                 type="button"
                 onClick={() => selectMonth(m)}
-                className={`shrink-0 min-h-[40px] rounded-xl px-3 py-1 text-xs font-mono font-semibold transition inline-flex items-center gap-1 ${
+                className={`shrink-0 min-h-[40px] rounded-xl px-3 py-1 text-xs font-mono tabular-nums font-semibold transition inline-flex items-center gap-1 ${
                   active
                     ? "bg-emerald-500 text-black font-bold shadow-md shadow-emerald-500/25"
                     : isSettled
@@ -1635,11 +1681,11 @@ export function DashboardView() {
                                 ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
                                 : pillStyle
                             }
-                            className="rounded-lg px-2.5 py-1.5 text-[11px] font-mono border transition flex items-center gap-1.5 hover:brightness-110"
+                            className="max-w-full min-w-0 rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums border transition flex items-center gap-1.5 hover:brightness-110"
                           >
-                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
-                            <span className="font-sans font-semibold">{m.name}</span>
-                            <span className={`tabular-nums ${pct > 80 ? "text-rose-400" : "text-zinc-200"}`}>
+                            <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: hex }} />
+                            <span className="font-sans font-semibold truncate">{m.name}</span>
+                            <span className={`tabular-nums shrink-0 ${pct > 80 ? "text-rose-400" : "text-zinc-200"}`}>
                               {formatINR(m.amount_used)}/{formatINR(m.monthly_limit)}
                             </span>
                           </button>
@@ -1913,7 +1959,7 @@ export function DashboardView() {
                   <div className="text-xs font-bold uppercase tracking-wider text-zinc-300">
                     Review &amp; Adjust Items for {nextMonthCandidate}
                   </div>
-                  <span className="text-[11px] text-zinc-500 font-mono">
+                  <span className="text-[11px] text-zinc-500 font-mono tabular-nums">
                     {rolloverReviewItems.length} active
                   </span>
                 </div>
@@ -1960,7 +2006,7 @@ export function DashboardView() {
                                   },
                                 }));
                               }}
-                              className="w-20 bg-transparent text-xs font-mono font-bold text-white text-right focus:outline-none"
+                              className="w-20 bg-transparent text-xs font-mono tabular-nums font-bold text-white text-right focus:outline-none"
                             />
                           </div>
 
@@ -2122,51 +2168,60 @@ export function DashboardView() {
                       placeholder="0.00"
                       value={newAmount}
                       onChange={(e) => setNewAmount(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white font-mono"
+                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white font-mono tabular-nums"
                     />
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Category</label>
-                    <select
-                      value={newCategory}
-                      onChange={(e) => setNewCategory(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
-                    >
-                      {categoryOptions.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative mt-1">
+                      <select
+                        value={newCategory}
+                        onChange={(e) => setNewCategory(e.target.value)}
+                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
+                      >
+                        {categoryOptions.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    </div>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-zinc-400">Payment Mode</label>
-                    <select
-                      value={newMode}
-                      onChange={(e) => setNewMode(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
-                    >
-                      {paymentModes.map((pm) => (
-                        <option key={pm.id} value={pm.name}>
-                          {pm.name}
-                        </option>
-                      ))}
-                      <option value="">(Unassigned)</option>
-                    </select>
+                    <div className="relative mt-1">
+                      <select
+                        value={newMode}
+                        onChange={(e) => setNewMode(e.target.value)}
+                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
+                      >
+                        {paymentModes.map((pm) => (
+                          <option key={pm.id} value={pm.name}>
+                            {pm.name}
+                          </option>
+                        ))}
+                        <option value="">(Unassigned)</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    </div>
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Tier</label>
-                    <select
-                      value={newActive}
-                      onChange={(e) => setNewActive(Number(e.target.value))}
-                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
-                    >
-                      <option value={1}>Core Active (1)</option>
-                      <option value={2}>Periodic / Invest (2)</option>
-                      <option value={0}>Paused (0)</option>
-                    </select>
+                    <div className="relative mt-1">
+                      <select
+                        value={newActive}
+                        onChange={(e) => setNewActive(Number(e.target.value))}
+                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
+                      >
+                        <option value={1}>Core Active (1)</option>
+                        <option value={2}>Periodic / Invest (2)</option>
+                        <option value={0}>Paused (0)</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    </div>
                   </div>
                 </div>
                 <div>

@@ -452,8 +452,8 @@ export function RotaryCategoryDialer({
         </div>
       )}
 
-      {/* Naturally Expanding Category Expense Stage (pb-64 clears sticky bottom dialer + nav) */}
-      <div className="min-h-[120px] px-3 pt-3 pb-64">
+      {/* Naturally Expanding Category Expense Stage (dynamic clearance above sticky dialer + nav) */}
+      <div className={`min-h-[120px] px-3 pt-3 ${items.length <= 2 ? "pb-24" : "pb-64"}`}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={activeSlot?.id || "empty"}

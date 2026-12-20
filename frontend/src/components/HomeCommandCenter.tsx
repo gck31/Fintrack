@@ -223,7 +223,6 @@ export function HomeCommandCenter() {
   const [patrolIdx, setPatrolIdx] = useState(0);
   const [thoughtIdx, setThoughtIdx] = useState(0);
   const [stageBounds, setStageBounds] = useState({ width: 340, height: 220 });
-  const [stageTilt, setStageTilt] = useState({ rx: 0, ry: 0 });
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   const [aiQuery, setAiQuery] = useState("");
@@ -1044,18 +1043,23 @@ export function HomeCommandCenter() {
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (prefersReducedMotion || e.pointerType === "touch") return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
     const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-    setStageTilt({
-      rx: Math.max(-3.5, Math.min(3.5, -ny * 3.5)),
-      ry: Math.max(-4.5, Math.min(4.5, nx * 4.5)),
-    });
+    const rx = Math.max(-3.5, Math.min(3.5, -ny * 3.5));
+    const ry = Math.max(-4.5, Math.min(4.5, nx * 4.5));
+    el.style.transform = `perspective(1050px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
   };
 
   const handleStagePointerLeave = () => {
-    setStageTilt({ rx: 0, ry: 0 });
+    if (stageRef.current) {
+      stageRef.current.style.transform = prefersReducedMotion
+        ? ""
+        : "perspective(1050px) rotateX(0deg) rotateY(0deg)";
+    }
   };
 
   const arthaTelemetryInput = useMemo<ArthaTelemetryInput>(
@@ -1282,7 +1286,7 @@ export function HomeCommandCenter() {
           style={{
             transform: prefersReducedMotion
               ? undefined
-              : `perspective(1050px) rotateX(${stageTilt.rx}deg) rotateY(${stageTilt.ry}deg)`,
+              : "perspective(1050px) rotateX(0deg) rotateY(0deg)",
             transition: "transform 220ms ease-out",
           }}
           className="artha-sanctuary-stage relative z-10 flex-1 flex flex-col justify-center rounded-2xl p-3 sm:p-5 overflow-hidden"
@@ -1561,8 +1565,9 @@ export function HomeCommandCenter() {
                           ry="34"
                           fill="none"
                           stroke="rgba(16,185,129,0.16)"
-                          strokeWidth="0.35"
-                          strokeDasharray="1.5 1.5"
+                          strokeWidth="1"
+                          vectorEffect="non-scaling-stroke"
+                          strokeDasharray="4 4"
                         />
                         {orbitalNodes.map(({ item, xPct, yPct }) => (
                           <line
@@ -1572,8 +1577,9 @@ export function HomeCommandCenter() {
                             x2={xPct}
                             y2={yPct}
                             stroke="rgba(16,185,129,0.28)"
-                            strokeWidth="0.4"
-                            strokeDasharray="1.4 1.2"
+                            strokeWidth="1.25"
+                            vectorEffect="non-scaling-stroke"
+                            strokeDasharray="4 3"
                           />
                         ))}
                       </svg>
@@ -1669,10 +1675,54 @@ export function HomeCommandCenter() {
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-0 w-full h-full opacity-75"
                       >
-                        <line x1="50" y1="50" x2="25" y2="18" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
-                        <line x1="50" y1="50" x2="75" y2="18" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
-                        <line x1="50" y1="50" x2="25" y2="82" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
-                        <line x1="50" y1="50" x2="75" y2="82" stroke="rgba(16,185,129,0.28)" strokeWidth="0.5" strokeDasharray="1.5 1.5" />
+                        {favoriteItems[0] && (
+                          <line
+                            x1="50"
+                            y1="50"
+                            x2="25"
+                            y2="18"
+                            stroke="rgba(16,185,129,0.28)"
+                            strokeWidth="1.25"
+                            vectorEffect="non-scaling-stroke"
+                            strokeDasharray="4 3"
+                          />
+                        )}
+                        {favoriteItems[1] && (
+                          <line
+                            x1="50"
+                            y1="50"
+                            x2="75"
+                            y2="18"
+                            stroke="rgba(16,185,129,0.28)"
+                            strokeWidth="1.25"
+                            vectorEffect="non-scaling-stroke"
+                            strokeDasharray="4 3"
+                          />
+                        )}
+                        {favoriteItems[2] && (
+                          <line
+                            x1="50"
+                            y1="50"
+                            x2="25"
+                            y2="82"
+                            stroke="rgba(16,185,129,0.28)"
+                            strokeWidth="1.25"
+                            vectorEffect="non-scaling-stroke"
+                            strokeDasharray="4 3"
+                          />
+                        )}
+                        {favoriteItems[3] && (
+                          <line
+                            x1="50"
+                            y1="50"
+                            x2="75"
+                            y2="82"
+                            stroke="rgba(16,185,129,0.28)"
+                            strokeWidth="1.25"
+                            vectorEffect="non-scaling-stroke"
+                            strokeDasharray="4 3"
+                          />
+                        )}
                       </svg>
 
                       <div className="relative z-10 grid grid-cols-2 gap-2">
@@ -2196,7 +2246,7 @@ export function HomeCommandCenter() {
         </div>
 
         {/* Live Local-Data Status Strip (1-hop jump to core views) */}
-        <div className="relative z-10 grid grid-cols-3 gap-2.5">
+        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <Link
             href="/tools?tool=strategy-ledger"
             className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-emerald-500/35 p-3 min-w-0 transition"

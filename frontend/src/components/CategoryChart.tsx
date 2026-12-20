@@ -95,7 +95,7 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
             <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium truncate max-w-[96px]">
               {activeSlice ? activeSlice.category : "Filtered"}
             </span>
-            <span className="text-sm font-bold font-mono text-white mt-0.5">
+            <span className="text-sm font-bold font-mono tabular-nums text-white mt-0.5">
               {formatINR(activeSlice ? activeSlice.total : grandTotal)}
             </span>
             {activeSlice && grandTotal > 0 && (
@@ -132,7 +132,7 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
             <h3 className="text-sm font-semibold text-zinc-200">Dynamic Category Totals</h3>
             <p className="text-xs text-zinc-500">Tap any category bar to filter the expense ledger</p>
           </div>
-          <span className="shrink-0 text-xs font-mono text-zinc-400">{slices.length} categories</span>
+          <span className="shrink-0 text-xs font-mono tabular-nums text-zinc-400">{slices.length} categories</span>
         </div>
 
         <div className="space-y-3 max-h-[260px] overflow-y-auto overflow-x-hidden pr-1">
@@ -153,7 +153,7 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
                     <span className="font-medium text-zinc-200 truncate">{seg.category}</span>
                     <span className="text-[11px] text-zinc-500 shrink-0">({seg.count})</span>
                   </div>
-                  <div className="flex items-center gap-2 font-mono">
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
                     <span className="text-zinc-200 font-semibold">{formatINR(seg.total)}</span>
                     <span className="text-[11px] text-zinc-500 w-10 text-right">
                       {(seg.pct * 100).toFixed(0)}%

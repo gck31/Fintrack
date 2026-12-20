@@ -8,7 +8,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   CreditCard,
@@ -281,6 +280,8 @@ export function CardsVaultView() {
 
   // Stage 3 / Detail Sheet inline cashback rule draft
   const [newCardRuleText, setNewCardRuleText] = useState("");
+  const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
+  const confirmDeleteRuleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [reorderingCardId, setReorderingCardId] = useState<string | null>(null);
 
   const focusedDueIdRef = useRef<string | null>(null);
@@ -602,11 +603,29 @@ export function CardsVaultView() {
   };
 
   const handleDeleteCardRule = async (rule: NoteVoucherRecord) => {
+    if (confirmDeleteRuleId !== rule.id) {
+      triggerHaptic(10);
+      setConfirmDeleteRuleId(rule.id);
+      if (confirmDeleteRuleTimerRef.current) clearTimeout(confirmDeleteRuleTimerRef.current);
+      confirmDeleteRuleTimerRef.current = setTimeout(() => {
+        setConfirmDeleteRuleId((prev) => (prev === rule.id ? null : prev));
+      }, 4000);
+      return;
+    }
+    if (confirmDeleteRuleTimerRef.current) clearTimeout(confirmDeleteRuleTimerRef.current);
+    setConfirmDeleteRuleId(null);
+    triggerHaptic(10);
     await saveNoteVoucherLocal({ ...rule, is_deleted: 1 });
     await loadVault();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
     if (navigator.onLine) syncWithServer(false).catch(() => {});
   };
+
+  useEffect(() => {
+    return () => {
+      if (confirmDeleteRuleTimerRef.current) clearTimeout(confirmDeleteRuleTimerRef.current);
+    };
+  }, []);
 
   const openEnvelope = () => {
     if (isUnsealing || mobileStage !== 0) return;
@@ -1193,27 +1212,24 @@ export function CardsVaultView() {
                   <span>Stack</span>
                 </button>
 
-                <span className="text-xs font-mono font-semibold tabular-nums text-zinc-400">
-                  {safeStackIndex + 1} / {cards.length}
-                </span>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => cycleFocusedCard(-1)}
-                    aria-label="Previous card"
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] border border-white/[0.09] text-zinc-300 active:scale-95"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => cycleFocusedCard(1)}
-                    aria-label="Next card"
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.05] border border-white/[0.09] text-zinc-300 active:scale-95"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
+                <div className="flex items-center gap-2.5">
+                  {cards.length > 1 && (
+                    <div className="flex items-center gap-1" aria-hidden="true">
+                      {cards.map((c, idx) => (
+                        <span
+                          key={c.id}
+                          className={`h-1.5 rounded-full transition-all ${
+                            idx === safeStackIndex
+                              ? "w-4 bg-emerald-400"
+                              : "w-1.5 bg-white/20"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <span className="text-xs font-mono font-semibold tabular-nums text-zinc-400">
+                    {safeStackIndex + 1} / {cards.length}
+                  </span>
                 </div>
               </div>
 
@@ -1286,7 +1302,7 @@ export function CardsVaultView() {
 
                     {/* Bottom Row: Statement / Due Dates + 1-Tap Mark Paid */}
                     <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.1]">
-                      <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-300">
+                      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-300">
                         <span>Stmt {ordinalDay(activeCard.statement_gen)}</span>
                         <span className="text-zinc-600">·</span>
                         <span>Due {ordinalDay(activeCard.bill_due)}</span>
@@ -1744,7 +1760,7 @@ export function CardsVaultView() {
                   </h2>
                 </div>
 
-                <div className="mt-5 flex items-center justify-between text-xs font-mono text-zinc-300">
+                <div className="mt-5 flex items-center justify-between text-xs font-mono tabular-nums text-zinc-300">
                   <span className="tabular-nums">
                     Limit:{" "}
                     <strong className="text-white">
@@ -1946,27 +1962,35 @@ export function CardsVaultView() {
 
                 {activeDetailRules.length > 0 ? (
                   <ul className="space-y-2">
-                    {activeDetailRules.map((rule) => (
-                      <li
-                        key={rule.id}
-                        className="rounded-xl bg-[#0D0D0F] border border-emerald-500/20 px-3.5 py-2.5 text-xs text-zinc-200 flex items-start justify-between gap-2.5"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
-                            {rule.title}
-                          </span>
-                          <p className="mt-0.5 leading-relaxed">{rule.content}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCardRule(rule)}
-                          aria-label="Delete routing rule"
-                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-rose-400 shrink-0"
+                    {activeDetailRules.map((rule) => {
+                      const confirming = confirmDeleteRuleId === rule.id;
+                      return (
+                        <li
+                          key={rule.id}
+                          className="rounded-xl bg-[#0D0D0F] border border-emerald-500/20 px-3.5 py-2.5 text-xs text-zinc-200 flex items-start justify-between gap-2.5"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    ))}
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
+                              {rule.title}
+                            </span>
+                            <p className="mt-0.5 leading-relaxed">{rule.content}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCardRule(rule)}
+                            aria-label={confirming ? "Tap again to confirm delete routing rule" : "Delete routing rule"}
+                            className={`min-h-[40px] shrink-0 rounded-lg px-2 flex items-center justify-center gap-1 transition ${
+                              confirming
+                                ? "bg-rose-500/20 border border-rose-500/40 text-rose-300 font-semibold text-[11px]"
+                                : "min-w-[40px] text-zinc-500 hover:text-rose-400"
+                            }`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            {confirming && <span>Confirm</span>}
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <p className="text-xs text-zinc-500">
@@ -2034,7 +2058,7 @@ export function CardsVaultView() {
               )}
 
               {activeDetailCard.last_fetched_at && (
-                <p className="text-[11px] text-zinc-500 text-right font-mono">
+                <p className="text-[11px] text-zinc-500 text-right font-mono tabular-nums">
                   Intel updated: {new Date(activeDetailCard.last_fetched_at).toLocaleString()}
                 </p>
               )}
@@ -2078,17 +2102,20 @@ export function CardsVaultView() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-zinc-400">Network</label>
-                    <select
-                      value={newCardNetwork}
-                      onChange={(e) => setNewCardNetwork(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
-                    >
-                      <option value="VISA">VISA</option>
-                      <option value="Mastercard">Mastercard</option>
-                      <option value="Amex">Amex</option>
-                      <option value="RuPay">RuPay</option>
-                      <option value="Diners">Diners</option>
-                    </select>
+                    <div className="relative mt-1">
+                      <select
+                        value={newCardNetwork}
+                        onChange={(e) => setNewCardNetwork(e.target.value)}
+                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
+                      >
+                        <option value="VISA">VISA</option>
+                        <option value="Mastercard">Mastercard</option>
+                        <option value="Amex">Amex</option>
+                        <option value="RuPay">RuPay</option>
+                        <option value="Diners">Diners</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    </div>
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Category / Type</label>
@@ -2165,17 +2192,20 @@ export function CardsVaultView() {
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Metallic Finish</label>
-                    <select
-                      value={newCardTheme}
-                      onChange={(e) => setNewCardTheme(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm text-white"
-                    >
-                      {CARD_THEME_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative mt-1">
+                      <select
+                        value={newCardTheme}
+                        onChange={(e) => setNewCardTheme(e.target.value)}
+                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
+                      >
+                        {CARD_THEME_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    </div>
                   </div>
                 </div>
 

@@ -108,6 +108,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
   const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
   const [editBalanceInput, setEditBalanceInput] = useState("");
   const [editBalanceNote, setEditBalanceNote] = useState("");
+  const [selectedChartIdx, setSelectedChartIdx] = useState<number | null>(null);
   const guide = useSectionGuide("rewards");
 
   const loadAll = useCallback(async () => {
@@ -221,31 +222,38 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
           ];
 
     const width = 480;
-    const height = 150;
-    const padX = 14;
-    const padY = 14;
+    const height = 176;
+    const padX = 24;
+    const padTop = 26;
+    const padBottom = 30;
     const innerW = width - padX * 2;
-    const innerH = height - padY * 2;
+    const innerH = height - padTop - padBottom;
     const maxVal = Math.max(1, ...series.map((s) => s.balance));
     const denom = Math.max(1, series.length - 1);
 
     const coords = series.map((pt, idx) => ({
       ...pt,
       x: padX + (idx / denom) * innerW,
-      y: padY + innerH - (pt.balance / maxVal) * innerH,
+      y: padTop + innerH - (pt.balance / maxVal) * innerH,
     }));
 
     const linePath = coords
       .map((c, idx) => `${idx === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
       .join(" ");
 
-    return { width, height, coords, linePath, maxVal };
+    let peakIdx = 0;
+    for (let i = 1; i < coords.length; i += 1) {
+      if (coords[i].balance > coords[peakIdx].balance) peakIdx = i;
+    }
+
+    return { width, height, padX, padBottom, coords, linePath, maxVal, peakIdx };
   }, [selectedWallet, selectedWalletLogs]);
 
   const openWalletModal = (wallet: NoteVoucherRecord) => {
     setSelectedWalletId(wallet.id);
     setEditBalanceInput(String(wallet.remaining_amount));
     setEditBalanceNote("");
+    setSelectedChartIdx(null);
   };
 
   const handleCreateWallet = async (e: React.FormEvent) => {
@@ -474,7 +482,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
 
                     <div className="text-right">
                       <div className="text-[10px] text-zinc-500">Updated</div>
-                      <div className="text-[11px] font-mono text-zinc-400">
+                      <div className="text-[11px] font-mono tabular-nums text-zinc-400">
                         {new Date(lastTimestamp).toLocaleDateString()}
                       </div>
                     </div>
@@ -725,52 +733,215 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
                 </div>
               </form>
 
-              {/* Balance Over Time SVG Chart (Light/Dark theme-aware) */}
-              {walletChart && (
-                <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-200">Balance Over Time</span>
-                    <span className="font-mono tabular-nums text-[11px] text-zinc-400">
-                      Peak {formatINR(walletChart.maxVal)}
-                    </span>
-                  </div>
-                  <svg
-                    viewBox={`0 0 ${walletChart.width} ${walletChart.height}`}
-                    className="w-full h-36 overflow-visible"
-                    role="img"
-                    aria-label="Wallet balance history chart"
-                  >
-                    <line
-                      x1="14"
-                      y1={walletChart.height - 14}
-                      x2={walletChart.width - 14}
-                      y2={walletChart.height - 14}
-                      stroke="currentColor"
-                      className="text-zinc-500/25"
-                      strokeWidth="1"
-                    />
-                    <path
-                      d={walletChart.linePath}
-                      fill="none"
-                      stroke="#10B981"
-                      strokeWidth="2.5"
-                    />
-                    {walletChart.coords.map((pt, idx) => (
-                      <circle
-                        key={`${pt.label}-${idx}`}
-                        cx={pt.x}
-                        cy={pt.y}
-                        r="4"
-                        fill="#10B981"
-                        className="stroke-[#0D0D0F]"
-                        strokeWidth="1.5"
+              {/* Balance Over Time SVG Chart (Light/Dark theme-aware, tap-to-scrub) */}
+              {walletChart && (() => {
+                const activeIdx =
+                  selectedChartIdx !== null && selectedChartIdx < walletChart.coords.length
+                    ? selectedChartIdx
+                    : null;
+                const activePt = activeIdx !== null ? walletChart.coords[activeIdx] : null;
+                const firstPt = walletChart.coords[0];
+                const lastPt = walletChart.coords[walletChart.coords.length - 1];
+                const peakPt = walletChart.coords[walletChart.peakIdx];
+                const axisY = walletChart.height - walletChart.padBottom;
+                const showPeakLabel =
+                  peakPt &&
+                  walletChart.peakIdx !== 0 &&
+                  walletChart.peakIdx !== walletChart.coords.length - 1;
+
+                const pickNearestPoint = (clientX: number, el: SVGSVGElement) => {
+                  const rect = el.getBoundingClientRect();
+                  if (!rect.width) return;
+                  const svgX = ((clientX - rect.left) / rect.width) * walletChart.width;
+                  let bestIdx = 0;
+                  let bestDist = Infinity;
+                  for (let i = 0; i < walletChart.coords.length; i += 1) {
+                    const dist = Math.abs(walletChart.coords[i].x - svgX);
+                    if (dist < bestDist) {
+                      bestDist = dist;
+                      bestIdx = i;
+                    }
+                  }
+                  if (bestIdx !== selectedChartIdx) {
+                    triggerHaptic(8);
+                    setSelectedChartIdx(bestIdx);
+                  }
+                };
+
+                return (
+                  <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-zinc-200">Balance Over Time</span>
+                      <span className="font-mono tabular-nums text-[11px] text-zinc-400">
+                        Peak {formatINR(walletChart.maxVal)}
+                      </span>
+                    </div>
+
+                    <div className="relative">
+                      {activePt && (
+                        <div className="pointer-events-none mb-1.5 inline-flex items-center gap-2 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-[11px] font-mono tabular-nums text-emerald-300">
+                          <span className="font-semibold">{activePt.label}</span>
+                          <span className="opacity-60">·</span>
+                          <span className="font-bold">{formatINR(activePt.balance)}</span>
+                        </div>
+                      )}
+
+                      <svg
+                        viewBox={`0 0 ${walletChart.width} ${walletChart.height}`}
+                        className="w-full h-44 overflow-visible touch-pan-y select-none cursor-crosshair"
+                        role="img"
+                        aria-label="Wallet balance history chart. Tap or drag to inspect values."
+                        onPointerDown={(e) => pickNearestPoint(e.clientX, e.currentTarget)}
+                        onPointerMove={(e) => {
+                          if (e.buttons > 0 || e.pointerType === "touch") {
+                            pickNearestPoint(e.clientX, e.currentTarget);
+                          }
+                        }}
                       >
-                        <title>{`${pt.label}: ${formatINR(pt.balance)}`}</title>
-                      </circle>
-                    ))}
-                  </svg>
-                </div>
-              )}
+                        {/* Baseline axis with >= 0.4 contrast */}
+                        <line
+                          x1={walletChart.padX}
+                          y1={axisY}
+                          x2={walletChart.width - walletChart.padX}
+                          y2={axisY}
+                          stroke="currentColor"
+                          strokeOpacity={0.45}
+                          className="text-zinc-500"
+                          strokeWidth="1"
+                        />
+                        <path
+                          d={walletChart.linePath}
+                          fill="none"
+                          stroke="#10B981"
+                          strokeWidth="2.5"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+
+                        {/* Active scrub crosshair */}
+                        {activePt && (
+                          <line
+                            x1={activePt.x}
+                            y1={14}
+                            x2={activePt.x}
+                            y2={axisY}
+                            stroke="#10B981"
+                            strokeOpacity={0.55}
+                            strokeWidth="1"
+                            strokeDasharray="3 3"
+                          />
+                        )}
+
+                        {walletChart.coords.map((pt, idx) => {
+                          const isSelected = activeIdx === idx;
+                          return (
+                            <circle
+                              key={`${pt.label}-${idx}`}
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={isSelected ? 6 : 4}
+                              fill={isSelected ? "#34D399" : "#10B981"}
+                              className="stroke-[#0D0D0F] transition-all"
+                              strokeWidth={isSelected ? 2.5 : 1.5}
+                            />
+                          );
+                        })}
+
+                        {/* Visible peak label when distinct from endpoints */}
+                        {showPeakLabel && (
+                          <text
+                            x={peakPt.x}
+                            y={Math.max(12, peakPt.y - 9)}
+                            textAnchor="middle"
+                            fill="currentColor"
+                            fillOpacity={0.8}
+                            className="text-zinc-300 font-mono tabular-nums text-[10px]"
+                          >
+                            Peak {formatINR(peakPt.balance)}
+                          </text>
+                        )}
+
+                        {/* Start point value & label */}
+                        {firstPt && (
+                          <>
+                            {!showPeakLabel && walletChart.peakIdx === 0 && (
+                              <text
+                                x={firstPt.x}
+                                y={Math.max(12, firstPt.y - 9)}
+                                textAnchor="start"
+                                fill="currentColor"
+                                fillOpacity={0.8}
+                                className="text-zinc-300 font-mono tabular-nums text-[10px]"
+                              >
+                                {formatINR(firstPt.balance)}
+                              </text>
+                            )}
+                            <text
+                              x={firstPt.x}
+                              y={axisY + 14}
+                              textAnchor="start"
+                              fill="currentColor"
+                              fillOpacity={0.65}
+                              className="text-zinc-400 font-mono tabular-nums text-[10px]"
+                            >
+                              {firstPt.label}
+                            </text>
+                            <text
+                              x={firstPt.x}
+                              y={axisY + 25}
+                              textAnchor="start"
+                              fill="currentColor"
+                              fillOpacity={0.5}
+                              className="text-zinc-400 font-mono tabular-nums text-[9px]"
+                            >
+                              {formatINR(firstPt.balance)}
+                            </text>
+                          </>
+                        )}
+
+                        {/* End point value & label */}
+                        {lastPt && walletChart.coords.length > 1 && (
+                          <>
+                            {!showPeakLabel &&
+                              walletChart.peakIdx === walletChart.coords.length - 1 && (
+                                <text
+                                  x={lastPt.x}
+                                  y={Math.max(12, lastPt.y - 9)}
+                                  textAnchor="end"
+                                  fill="currentColor"
+                                  fillOpacity={0.8}
+                                  className="text-zinc-300 font-mono tabular-nums text-[10px]"
+                                >
+                                  {formatINR(lastPt.balance)}
+                                </text>
+                              )}
+                            <text
+                              x={lastPt.x}
+                              y={axisY + 14}
+                              textAnchor="end"
+                              fill="currentColor"
+                              fillOpacity={0.65}
+                              className="text-zinc-400 font-mono tabular-nums text-[10px]"
+                            >
+                              {lastPt.label}
+                            </text>
+                            <text
+                              x={lastPt.x}
+                              y={axisY + 25}
+                              textAnchor="end"
+                              fill="currentColor"
+                              fillOpacity={0.5}
+                              className="text-zinc-400 font-mono tabular-nums text-[9px]"
+                            >
+                              {formatINR(lastPt.balance)}
+                            </text>
+                          </>
+                        )}
+                      </svg>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Change Log History */}
               <div className="space-y-2">
@@ -793,7 +964,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
                           <div className="font-medium text-zinc-200 truncate">
                             {log.note || "Balance updated"}
                           </div>
-                          <div className="text-[11px] text-zinc-500 font-mono">
+                          <div className="text-[11px] text-zinc-500 font-mono tabular-nums">
                             {log.month_label ? `${log.month_label} · ` : ""}
                             {new Date(log.changed_at).toLocaleString()}
                           </div>

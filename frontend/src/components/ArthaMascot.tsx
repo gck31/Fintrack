@@ -19,11 +19,16 @@ import {
   type ArthaMood,
   type ArthaPersona,
 } from "@/lib/arthaMascotEngine";
+import { isNativeCapacitorApp } from "@/lib/api";
 import {
+  getPersonaPoseCatalog,
   pickArthaPose,
   type ArthaPoseContext,
   type ArthaPoseSlug,
 } from "@/lib/arthaMascotPools";
+
+const RUNTIME_CACHE_NAME = "fintrack-pwa-v59-runtime";
+const warmedPersonas = new Set<ArthaPersona>();
 
 export type ArthaStageMode = "roam" | "menu" | "presenter";
 
@@ -358,12 +363,68 @@ export function ArthaMascot({
   const personaMeta = ARTHA_PERSONAS.find((p) => p.id === persona) ?? ARTHA_PERSONAS[0];
   const moodMeta = ARTHA_MOOD_META[mood];
 
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const tiltWrapperRef = useRef<HTMLDivElement | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<string>>(() => new Set());
   const squishControls = useAnimationControls();
   const lastSlugRef = useRef<ArthaPoseSlug | null>(null);
   const cycleRef = useRef<() => void>(() => {});
   const prevPatrolTickRef = useRef<number | undefined>(patrolTick);
+
+  // Idle-warm active persona's remaining mascot poses for offline web/PWA sessions (F17)
+  useEffect(() => {
+    if (typeof window === "undefined" || isNativeCapacitorApp()) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    if (warmedPersonas.has(persona)) return;
+
+    let cancelled = false;
+    const warm = async () => {
+      if (cancelled || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+      warmedPersonas.add(persona);
+      const urls = getPersonaPoseCatalog(persona);
+      if ("caches" in window) {
+        try {
+          const cache = await window.caches.open(RUNTIME_CACHE_NAME);
+          await Promise.allSettled(
+            urls.map(async (url) => {
+              if (cancelled) return;
+              const existing = await cache.match(url);
+              if (existing) return;
+              const res = await fetch(url, { priority: "low" } as RequestInit);
+              if (res && res.ok) {
+                await cache.put(url, res);
+              }
+            })
+          );
+          return;
+        } catch {
+          // Fall through to Image() prefetch below
+        }
+      }
+      for (const url of urls) {
+        if (cancelled) break;
+        const img = new window.Image();
+        img.decoding = "async";
+        img.src = url;
+      }
+    };
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(() => void warm(), { timeout: 4000 });
+      return () => {
+        cancelled = true;
+        w.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(() => void warm(), 1800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [persona]);
 
   useEffect(() => {
     if (patrolTick === undefined) {
@@ -394,18 +455,23 @@ export function ArthaMascot({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (reducedMotion || e.pointerType === "touch") return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const el = tiltWrapperRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
     const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-    setTilt({
-      rx: Math.max(-10, Math.min(10, -ny * 10)),
-      ry: Math.max(-12, Math.min(12, nx * 12)),
-    });
+    const rx = Math.max(-10, Math.min(10, -ny * 10));
+    const ry = Math.max(-12, Math.min(12, nx * 12));
+    el.style.transform = `perspective(600px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
   };
 
   const handlePointerLeave = () => {
-    setTilt({ rx: 0, ry: 0 });
+    if (tiltWrapperRef.current) {
+      tiltWrapperRef.current.style.transform = reducedMotion
+        ? ""
+        : "perspective(600px) rotateX(0deg) rotateY(0deg)";
+    }
   };
 
   const handleClick = () => {
@@ -459,52 +525,57 @@ export function ArthaMascot({
   return (
     <div className="relative inline-flex flex-col items-center select-none">
       {/* Floating Thought Bubble (Roam mode) */}
-      {thoughtBubble && mode === "roam" && (
-        <motion.div
-          key={thoughtBubble.text}
-          initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.94 }}
-          animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
-          transition={{ duration: 0.24, ease: "easeOut" }}
-          className={`pointer-events-none absolute bottom-full mb-2.5 z-20 ${bubbleAlignClass} w-max max-w-[220px] sm:max-w-[270px]`}
-        >
-          <div className="liquid-glass rounded-2xl px-3 py-2 shadow-xl">
-            <div className="flex items-start gap-2">
-              <span
-                className={`mt-1 h-2 w-2 rounded-full shrink-0 ${
-                  thoughtBubble.tone === "amber"
-                    ? "bg-amber-400"
-                    : thoughtBubble.tone === "rose"
-                    ? "bg-rose-400"
-                    : "bg-emerald-400"
-                }`}
-              />
-              <span className="text-[11px] sm:text-xs font-medium leading-snug text-zinc-100 tabular-nums">
-                {thoughtBubble.text}
-              </span>
+      <AnimatePresence mode="wait">
+        {thoughtBubble && mode === "roam" && (
+          <motion.div
+            key={thoughtBubble.text}
+            role="status"
+            aria-live="polite"
+            initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.94 }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
+            transition={{ duration: 0.24, ease: "easeOut" }}
+            className={`pointer-events-none absolute bottom-full mb-2.5 z-20 ${bubbleAlignClass} w-max max-w-[220px] sm:max-w-[270px]`}
+          >
+            <div className="liquid-glass rounded-2xl px-3 py-2 shadow-xl">
+              <div className="flex items-start gap-2">
+                <span
+                  className={`mt-1 h-2 w-2 rounded-full shrink-0 ${
+                    thoughtBubble.tone === "amber"
+                      ? "bg-amber-400"
+                      : thoughtBubble.tone === "rose"
+                      ? "bg-rose-400"
+                      : "bg-emerald-400"
+                  }`}
+                />
+                <span className="text-[11px] sm:text-xs font-medium leading-snug text-zinc-100 tabular-nums">
+                  {thoughtBubble.text}
+                </span>
+              </div>
             </div>
-          </div>
-          <div
-            aria-hidden="true"
-            className={`artha-bubble-tail -mt-1 h-2.5 w-2.5 rotate-45 border-r border-b ${
-              bubbleAlign === "left"
-                ? "ml-8"
-                : bubbleAlign === "right"
-                ? "ml-auto mr-8"
-                : "mx-auto"
-            }`}
-          />
-        </motion.div>
-      )}
+            <div
+              aria-hidden="true"
+              className={`artha-bubble-tail -mt-1 h-2.5 w-2.5 rotate-45 border-r border-b ${
+                bubbleAlign === "left"
+                  ? "ml-8"
+                  : bubbleAlign === "right"
+                  ? "ml-auto mr-8"
+                  : "mx-auto"
+              }`}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Outer 3D-Tilt Wrapper (isolated from Framer squish/whileTap transforms) */}
       <div
+        ref={tiltWrapperRef}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         style={{
           transform: reducedMotion
             ? undefined
-            : `perspective(600px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+            : "perspective(600px) rotateX(0deg) rotateY(0deg)",
           transition: "transform 160ms ease-out",
         }}
         className="inline-flex"
