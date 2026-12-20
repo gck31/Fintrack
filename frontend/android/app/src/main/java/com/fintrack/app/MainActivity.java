@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
@@ -21,6 +22,9 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
     private long activeApkDownloadId = -1L;
@@ -94,9 +98,16 @@ public class MainActivity extends BridgeActivity {
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
+            webView.addJavascriptInterface(new BackupJsBridge(), "FinTrackBackup");
             webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                String lowerUrl = url != null ? url.toLowerCase(Locale.ROOT) : "";
+                if (url == null || !(lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))) {
+                    Toast.makeText(this, "This file can't be downloaded directly", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+
                 boolean isApk =
-                    (url != null && (url.contains("/api/app/apk") || url.toLowerCase().endsWith(".apk"))) ||
+                    url.contains("/api/app/apk") || lowerUrl.endsWith(".apk") ||
                     (mimeType != null && mimeType.contains("android.package-archive"));
 
                 String guessedName = URLUtil.guessFileName(
@@ -104,11 +115,17 @@ public class MainActivity extends BridgeActivity {
                     contentDisposition,
                     isApk ? "application/vnd.android.package-archive" : mimeType
                 );
-                if (isApk && !guessedName.toLowerCase().endsWith(".apk")) {
+                if (isApk && !guessedName.toLowerCase(Locale.ROOT).endsWith(".apk")) {
                     guessedName = "FinTrack-update.apk";
                 }
 
-                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                DownloadManager.Request request;
+                try {
+                    request = new DownloadManager.Request(Uri.parse(url));
+                } catch (IllegalArgumentException e) {
+                    Toast.makeText(this, "Unsupported download URL", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 request.setMimeType(isApk ? "application/vnd.android.package-archive" : mimeType);
                 String cookies = CookieManager.getInstance().getCookie(url);
                 if (cookies != null) {
@@ -131,6 +148,57 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
             });
+        }
+    }
+
+    private final class BackupJsBridge {
+        @JavascriptInterface
+        public boolean saveAndShareJson(String filename, String jsonContent) {
+            if (jsonContent == null) {
+                return false;
+            }
+            String safeName = filename != null ? filename.replaceAll("[^A-Za-z0-9._-]", "_") : "fintrack_snapshot.json";
+            while (safeName.contains("..")) {
+                safeName = safeName.replace("..", "_");
+            }
+            if (safeName.isEmpty() || safeName.startsWith(".")) {
+                safeName = "fintrack_snapshot.json";
+            }
+            if (!safeName.toLowerCase(Locale.ROOT).endsWith(".json")) {
+                safeName = safeName + ".json";
+            }
+
+            try {
+                File outFile = new File(getCacheDir(), safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                    fos.write(jsonContent.getBytes(StandardCharsets.UTF_8));
+                }
+
+                final String shareName = safeName;
+                runOnUiThread(() -> {
+                    try {
+                        Uri contentUri = FileProvider.getUriForFile(
+                            MainActivity.this,
+                            getPackageName() + ".fileprovider",
+                            outFile
+                        );
+                        Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                        shareIntent.setType("application/json");
+                        shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                        shareIntent.putExtra(Intent.EXTRA_SUBJECT, shareName);
+                        shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(shareIntent, "Export FinTrack JSON Snapshot"));
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "Unable to open share sheet for backup", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                runOnUiThread(() ->
+                    Toast.makeText(MainActivity.this, "Failed to save JSON backup", Toast.LENGTH_SHORT).show()
+                );
+                return false;
+            }
         }
     }
 

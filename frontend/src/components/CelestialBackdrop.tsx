@@ -128,7 +128,7 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden select-none"
       >
         {/* Atmospheric Sunrise -> Midday -> Sunset Cove Sky (scroll-reactive) */}
         <div
@@ -206,7 +206,7 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden select-none"
     >
       {/* Nocturnal Obsidian-to-Midnight Sky + Subtle Aurora Glow */}
       <div

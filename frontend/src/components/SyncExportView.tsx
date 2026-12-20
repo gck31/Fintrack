@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -784,22 +785,68 @@ export function SyncExportView() {
     try {
       const snapshot = await buildJsonBackupSnapshot();
       const jsonText = JSON.stringify(snapshot, null, 2);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = `fintrack_snapshot_v${snapshot.schema_version}_${dateStr}.json`;
+      const totalRows = Object.values(snapshot.counts).reduce((acc, n) => acc + n, 0);
+
+      if (Capacitor.isNativePlatform()) {
+        const win = window as Window & {
+          FinTrackBackup?: { saveAndShareJson?: (name: string, content: string) => boolean };
+        };
+        if (typeof win.FinTrackBackup?.saveAndShareJson === "function") {
+          const ok = win.FinTrackBackup.saveAndShareJson(filename, jsonText);
+          if (!ok) {
+            throw new Error("Unable to save JSON snapshot on device.");
+          }
+          setBackupNotice({
+            text: `Prepared JSON snapshot (${totalRows} records) — pick a destination in the share sheet.`,
+            tone: "emerald",
+          });
+          return;
+        }
+
+        if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+          const file = new File([jsonText], filename, { type: "application/json" });
+          if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+            await navigator.share({ title: filename, files: [file] });
+            setBackupNotice({
+              text: `Shared JSON snapshot (schema v${snapshot.schema_version}, ${totalRows} records).`,
+              tone: "emerald",
+            });
+            return;
+          }
+        }
+
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(jsonText);
+          setBackupNotice({
+            text: `Copied JSON snapshot (schema v${snapshot.schema_version}, ${totalRows} records) to clipboard.`,
+            tone: "emerald",
+          });
+          return;
+        }
+
+        throw new Error("Native share bridge unavailable on this device.");
+      }
+
       const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
-      const dateStr = new Date().toISOString().slice(0, 10);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `fintrack_snapshot_v${snapshot.schema_version}_${dateStr}.json`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      const totalRows = Object.values(snapshot.counts).reduce((acc, n) => acc + n, 0);
       setBackupNotice({
         text: `Exported JSON snapshot (schema v${snapshot.schema_version}, ${totalRows} records).`,
         tone: "emerald",
       });
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setBackupNotice(null);
+        return;
+      }
       setBackupNotice({
         text: err instanceof Error ? err.message : "Failed to export JSON snapshot.",
         tone: "rose",

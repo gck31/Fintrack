@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { motion } from "framer-motion";
+import { MotionConfig, motion } from "framer-motion";
 import {
   Calculator,
   Flame,
@@ -107,6 +107,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [refreshMeta, syncing]
   );
 
+  const triggerSyncRef = useRef(triggerSync);
+  useEffect(() => {
+    triggerSyncRef.current = triggerSync;
+  }, [triggerSync]);
+
+  useEffect(() => {
+    return () => {
+      if (shatterTimerRef.current !== null) {
+        window.clearTimeout(shatterTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     const localTheme = getStoredTheme();
@@ -131,7 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     const handleOnline = () => {
       setOnline(true);
-      triggerSync(true);
+      void triggerSyncRef.current(true);
     };
     const handleOffline = () => setOnline(false);
     const handleDataChanged = () => refreshMeta();
@@ -141,6 +154,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("fintrack:synced", handleDataChanged);
     window.addEventListener("fintrack:local-change", handleDataChanged);
 
+    let disposed = false;
     let backListenerHandle: { remove: () => Promise<void> } | null = null;
     if (Capacitor.isNativePlatform()) {
       void CapacitorApp.addListener("backButton", ({ canGoBack }) => {
@@ -155,11 +169,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           void CapacitorApp.exitApp();
         }
       }).then((handle) => {
-        backListenerHandle = handle;
+        if (disposed) {
+          void handle.remove();
+        } else {
+          backListenerHandle = handle;
+        }
       });
     }
 
     return () => {
+      disposed = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("fintrack:synced", handleDataChanged);
@@ -167,11 +186,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (backListenerHandle) {
         void backListenerHandle.remove();
       }
-      if (shatterTimerRef.current !== null) {
-        window.clearTimeout(shatterTimerRef.current);
-      }
     };
-  }, [refreshMeta, triggerSync]);
+  }, [refreshMeta]);
 
   const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     const next: FinTrackTheme = theme === "dark" ? "light" : "dark";
@@ -234,9 +250,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="fintrack-shell relative flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
-      <CelestialBackdrop theme={theme} />
-      <GlassShatterOverlay burst={shatterBurst} />
+    <MotionConfig reducedMotion="user">
+      <div className="fintrack-shell relative isolate flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
+        <CelestialBackdrop theme={theme} />
+        <GlassShatterOverlay burst={shatterBurst} />
 
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
@@ -360,7 +377,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="relative z-10 flex-1 min-w-0 max-w-full md:pl-64 flex flex-col min-h-screen">
+      <div className="relative flex-1 min-w-0 max-w-full md:pl-64 flex flex-col min-h-screen">
         {/* Mobile Top Bar */}
         <header className="md:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
           <div className="h-14 flex items-center justify-between px-4">
@@ -490,6 +507,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {toast}
         </div>
       )}
-    </div>
+      </div>
+    </MotionConfig>
   );
 }
