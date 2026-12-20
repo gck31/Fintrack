@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -25,6 +25,7 @@ import { getStoredActiveMonth } from "@/lib/finance";
 import { formatINR } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
 import { GuideToggleButton, SectionGuide, useSectionGuide } from "./HelpUI";
+import { BottomSheet } from "./BottomSheet";
 
 const WALLET_PRESETS = [
   "Amazon Pay",
@@ -97,7 +98,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
   // Add Wallet modal state
   const [showAddWallet, setShowAddWallet] = useState(false);
   const [newWalletName, setNewWalletName] = useState("");
-  const [newWalletBalance, setNewWalletBalance] = useState("5000");
+  const [newWalletBalance, setNewWalletBalance] = useState("");
 
   // Inline 1-tap Update Balance state on vault card
   const [quickEditWalletId, setQuickEditWalletId] = useState<string | null>(null);
@@ -107,7 +108,6 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
   const [selectedWalletId, setSelectedWalletId] = useState<string | null>(null);
   const [editBalanceInput, setEditBalanceInput] = useState("");
   const [editBalanceNote, setEditBalanceNote] = useState("");
-  const modalTouchRef = useRef({ startX: 0, startY: 0, startedAtTop: false });
   const guide = useSectionGuide("rewards");
 
   const loadAll = useCallback(async () => {
@@ -256,7 +256,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
     const initialBal = Math.max(0, Number(newWalletBalance) || 0);
     await createWalletVoucherLocal(name, initialBal, notesVouchers.length, getStoredActiveMonth());
     setNewWalletName("");
-    setNewWalletBalance("5000");
+    setNewWalletBalance("");
     setShowAddWallet(false);
     await loadAll();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
@@ -560,23 +560,14 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
       )}
 
       {/* ==================== ADD WALLET MODAL ==================== */}
-      <AnimatePresence>
-        {showAddWallet && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setShowAddWallet(false)}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
-            <motion.form
-              initial={{ y: 36, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 36, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={handleCreateWallet}
-              className="w-full max-w-md obsidian-card rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
-            >
+      <BottomSheet
+        open={showAddWallet}
+        onClose={() => setShowAddWallet(false)}
+        onSubmit={handleCreateWallet}
+        maxWidthClass="max-w-md"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
+        ariaLabel="Add platform wallet or voucher"
+      >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <Tag className="h-4 w-4 text-emerald-400" />
@@ -634,7 +625,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
                     step="0.01"
                     value={newWalletBalance}
                     onChange={(e) => setNewWalletBalance(e.target.value)}
-                    placeholder="5000"
+                    placeholder="0"
                     className="mt-1 w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white"
                   />
                 </div>
@@ -646,50 +637,18 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
               >
                 Add to Vault
               </button>
-            </motion.form>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </BottomSheet>
 
       {/* ==================== WALLET DETAIL & BALANCE OVER TIME SHEET ==================== */}
-      <AnimatePresence>
+      <BottomSheet
+        open={Boolean(selectedWallet)}
+        onClose={() => setSelectedWalletId(null)}
+        maxWidthClass="max-w-xl"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+        ariaLabel="Wallet details and balance history"
+      >
         {selectedWallet && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedWalletId(null)}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
-            <motion.div
-              initial={{ y: 36, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 36, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              onTouchStart={(e) => {
-                if (e.touches.length !== 1) return;
-                const t = e.touches[0];
-                modalTouchRef.current = {
-                  startX: t.clientX,
-                  startY: t.clientY,
-                  startedAtTop: e.currentTarget.scrollTop <= 2,
-                };
-              }}
-              onTouchEnd={(e) => {
-                const st = modalTouchRef.current;
-                if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
-                const t = e.changedTouches[0];
-                if (!t) return;
-                const deltaY = t.clientY - st.startY;
-                const deltaX = Math.abs(t.clientX - st.startX);
-                if (deltaY > 65 && deltaY > deltaX * 1.2) {
-                  triggerHaptic(10);
-                  setSelectedWalletId(null);
-                }
-              }}
-              className="w-full max-w-xl max-h-[88vh] overflow-y-auto obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
-            >
-              <div className="mx-auto h-1 w-10 rounded-full bg-white/20 sm:hidden" />
+          <>
 
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -861,10 +820,9 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
                   </div>
                 )}
               </div>
-            </motion.div>
-          </motion.div>
+          </>
         )}
-      </AnimatePresence>
+      </BottomSheet>
     </div>
   );
 }

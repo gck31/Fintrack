@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -92,6 +93,7 @@ import {
   type ArthaThoughtBubble,
 } from "./ArthaMascot";
 import { PondRipple } from "./PondRipple";
+import { BottomSheet } from "./BottomSheet";
 
 function triggerHaptic(ms = 10) {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -2309,166 +2311,161 @@ export function HomeCommandCenter() {
       </section>
 
       {/* Quick Search Modal (⌘K / Mobile Search) */}
-      <AnimatePresence>
-        {searchOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSearchOpen(false)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 pt-12 sm:pt-4"
-          >
-            <motion.div
-              initial={{ y: 24, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 24, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[82vh] flex flex-col liquid-glass rounded-3xl p-4 sm:p-5 space-y-3"
-            >
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Search className="h-4 w-4 text-emerald-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    ref={searchInputRef}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search tickers, cards, vouchers, or bills..."
-                    aria-label="Quick search across local data"
-                    className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/15 pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500/50"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(false)}
-                  aria-label="Close quick search"
-                  className="cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white shrink-0"
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {searchOpen && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setSearchOpen(false)}
+                className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 pt-12 sm:pt-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+              >
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Quick search"
+                  initial={{ y: 24, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: 24, opacity: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-lg max-h-full min-h-0 flex flex-col liquid-glass rounded-3xl p-4 sm:p-5 space-y-3"
                 >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="overflow-y-auto space-y-1.5 pr-0.5">
-                {searchResults.length === 0 ? (
-                  <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-6 text-center text-xs text-zinc-400">
-                    No matching tickers, cards, vouchers, or bills found offline.
-                  </div>
-                ) : (
-                  searchResults.map((hit) => (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="h-4 w-4 text-emerald-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        ref={searchInputRef}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search tickers, cards, vouchers, or bills..."
+                        aria-label="Quick search across local data"
+                        className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/15 pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500/50"
+                      />
+                    </div>
                     <button
-                      key={hit.id}
                       type="button"
-                      onClick={() => {
-                        triggerHaptic(10);
-                        setSearchOpen(false);
-                        router.push(hit.href);
-                      }}
-                      className="cursor-pointer w-full text-left min-h-[44px] rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.07] px-3.5 py-2.5 flex items-center justify-between gap-3 transition"
+                      onClick={() => setSearchOpen(false)}
+                      aria-label="Close quick search"
+                      className="cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white shrink-0"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-300 shrink-0">
-                            {hit.group}
-                          </span>
-                          <span className="text-xs font-bold text-white truncate">
-                            {hit.title}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                          {hit.subtitle}
-                        </div>
-                      </div>
-                      <span className="text-xs font-mono tabular-nums font-semibold text-zinc-200 shrink-0">
-                        {hit.valueText}
-                      </span>
+                      <X className="h-4 w-4" />
                     </button>
-                  ))
-                )}
-              </div>
-            </motion.div>
-          </motion.div>
+                  </div>
+
+                  <div className="min-h-0 overflow-y-auto overscroll-contain space-y-1.5 pr-0.5">
+                    {searchResults.length === 0 ? (
+                      <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-6 text-center text-xs text-zinc-400">
+                        No matching tickers, cards, vouchers, or bills found offline.
+                      </div>
+                    ) : (
+                      searchResults.map((hit) => (
+                        <button
+                          key={hit.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(10);
+                            setSearchOpen(false);
+                            router.push(hit.href);
+                          }}
+                          className="cursor-pointer w-full text-left min-h-[44px] rounded-xl bg-[#0D0D0F] hover:bg-white/[0.06] border border-white/[0.07] px-3.5 py-2.5 flex items-center justify-between gap-3 transition"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-300 shrink-0">
+                                {hit.group}
+                              </span>
+                              <span className="text-xs font-bold text-white truncate">
+                                {hit.title}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              {hit.subtitle}
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono tabular-nums font-semibold text-zinc-200 shrink-0">
+                            {hit.valueText}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
       {/* Customize ★ Favorites Sheet */}
-      <AnimatePresence>
-        {customizeOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+      <BottomSheet
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        maxWidthClass="max-w-lg"
+        backdropClassName="bg-black/80 backdrop-blur-sm"
+        panelClassName="liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+        ariaLabel="Pin modules and tools"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-widest text-amber-400">
+              Home Telemetry
+            </span>
+            <h3 className="text-base font-bold text-white">Pin Modules &amp; Tools (★)</h3>
+          </div>
+          <button
+            type="button"
             onClick={() => setCustomizeOpen(false)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            aria-label="Close customize favorites"
+            className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
           >
-            <motion.div
-              initial={{ y: 40, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 40, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg max-h-[88vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
-            >
-              <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-semibold uppercase tracking-widest text-amber-400">
-                    Home Telemetry
-                  </span>
-                  <h3 className="text-base font-bold text-white">Pin Modules &amp; Tools (★)</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCustomizeOpen(false)}
-                  aria-label="Close customize favorites"
-                  className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
 
-              <div className="space-y-2">
-                {FAVORITE_CATALOG.map((item) => {
-                  const starred = isStarred(item.id);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(10);
-                        toggle(item.id);
-                      }}
-                      className={`cursor-pointer w-full min-h-[44px] rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition ${
-                        starred
-                          ? "bg-amber-500/10 border-amber-500/35"
-                          : "bg-[#0D0D0F] border-white/[0.08]"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {renderFavoriteIcon(item.id)}
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">{item.label}</div>
-                          <div className="text-[11px] text-zinc-400 truncate">{item.subtitle}</div>
-                        </div>
-                      </div>
-                      <Star
-                        className={`h-4 w-4 shrink-0 ${
-                          starred ? "fill-amber-400 text-amber-400" : "text-zinc-500"
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-
+        <div className="space-y-2">
+          {FAVORITE_CATALOG.map((item) => {
+            const starred = isStarred(item.id);
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setCustomizeOpen(false)}
-                className="cursor-pointer w-full min-h-[44px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs"
+                onClick={() => {
+                  triggerHaptic(10);
+                  toggle(item.id);
+                }}
+                className={`cursor-pointer w-full min-h-[44px] rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition ${
+                  starred
+                    ? "bg-amber-500/10 border-amber-500/35"
+                    : "bg-[#0D0D0F] border-white/[0.08]"
+                }`}
               >
-                Done
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {renderFavoriteIcon(item.id)}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate">{item.label}</div>
+                    <div className="text-[11px] text-zinc-400 truncate">{item.subtitle}</div>
+                  </div>
+                </div>
+                <Star
+                  className={`h-4 w-4 shrink-0 ${
+                    starred ? "fill-amber-400 text-amber-400" : "text-zinc-500"
+                  }`}
+                />
               </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setCustomizeOpen(false)}
+          className="cursor-pointer w-full min-h-[44px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs"
+        >
+          Done
+        </button>
+      </BottomSheet>
     </div>
   );
 }

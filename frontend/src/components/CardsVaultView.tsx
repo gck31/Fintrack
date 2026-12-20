@@ -43,6 +43,7 @@ import { formatINR, formatLakhs, nowUtcIso, ordinalDay } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
 import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { BottomSheet } from "./BottomSheet";
 import { ModesOptimizerView } from "./ModesOptimizerView";
 import { PondRipple } from "./PondRipple";
 
@@ -312,7 +313,6 @@ export function CardsVaultView() {
   const latestCardsRef = useRef<CreditCardRecord[]>([]);
   const stage1TouchRef = useRef({ startX: 0, startY: 0, atTop: false });
   const stage1BorderTapRef = useRef(0);
-  const detailSheetTouchRef = useRef({ startX: 0, startY: 0, startedAtTop: false });
   const guide = useSectionGuide("cards");
 
   const loadVault = useCallback(async () => {
@@ -383,6 +383,9 @@ export function CardsVaultView() {
 
   useEffect(() => {
     const closeTopOverlay = (): boolean => {
+      if (walletTab !== "cards") {
+        return false;
+      }
       if (showAddCardModal) {
         setShowAddCardModal(false);
         return true;
@@ -422,7 +425,7 @@ export function CardsVaultView() {
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [showAddCardModal, detailCardId, mobileStage]);
+  }, [walletTab, showAddCardModal, detailCardId, mobileStage]);
 
   const stats = useMemo(() => {
     const totalLimit = cards.reduce((s, c) => s + c.card_limit, 0);
@@ -1677,68 +1680,30 @@ export function CardsVaultView() {
       </div>
 
       {/* ==================== STAGE 3 & DESKTOP CARD INTELLIGENCE SHEET ==================== */}
-      <AnimatePresence>
+      <BottomSheet
+        open={Boolean(activeDetailCard)}
+        onClose={closeDetailSheet}
+        maxWidthClass="max-w-xl"
+        backdropClassName="bg-black/80 backdrop-blur-sm"
+        panelClassName="liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+        ariaLabel="Card details and intelligence"
+      >
         {activeDetailCard && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={closeDetailSheet}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
-            <motion.div
-              initial={{ y: 44, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 44, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              onTouchStart={(e) => {
-                if (e.touches.length !== 1) return;
-                const t = e.touches[0];
-                detailSheetTouchRef.current = {
-                  startX: t.clientX,
-                  startY: t.clientY,
-                  startedAtTop: e.currentTarget.scrollTop <= 2,
-                };
-              }}
-              onTouchEnd={(e) => {
-                const st = detailSheetTouchRef.current;
-                if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
-                const t = e.changedTouches[0];
-                if (!t) return;
-                const deltaY = t.clientY - st.startY;
-                const deltaX = Math.abs(t.clientX - st.startX);
-                if (deltaY > 65 && deltaY > deltaX * 1.2) {
-                  triggerHaptic(10);
-                  closeDetailSheet();
-                }
-              }}
-              className="w-full max-w-xl max-h-[90vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
-            >
-              {/* Swipe-Down Handle & Header */}
-              <motion.div
-                onPanEnd={(_, info) => {
-                  if (info.offset.y > 55 && Math.abs(info.offset.y) > Math.abs(info.offset.x)) {
-                    triggerHaptic(10);
-                    closeDetailSheet();
-                  }
-                }}
-                className="touch-none space-y-2"
-              >
-                <div className="mx-auto h-1 w-10 rounded-full bg-white/20 sm:hidden" />
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-widest text-amber-400">
-                    Card Details &amp; Intel
-                  </span>
-                  <button
-                    type="button"
-                    onClick={closeDetailSheet}
-                    aria-label="Close card intelligence sheet"
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </motion.div>
+          <>
+              {/* Header */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-widest text-amber-400">
+                  Card Details &amp; Intel
+                </span>
+                <button
+                  type="button"
+                  onClick={closeDetailSheet}
+                  aria-label="Close card intelligence sheet"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
               {/* Realistic Metallic Card Art Showcase */}
               <div
@@ -2064,29 +2029,19 @@ export function CardsVaultView() {
                   Intel updated: {new Date(activeDetailCard.last_fetched_at).toLocaleString()}
                 </p>
               )}
-            </motion.div>
-          </motion.div>
+          </>
         )}
-      </AnimatePresence>
+      </BottomSheet>
 
       {/* ==================== ADD CREDIT CARD MODAL ==================== */}
-      <AnimatePresence>
-        {showAddCardModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setShowAddCardModal(false)}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
-            <motion.form
-              initial={{ y: 36, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 36, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={handleAddCard}
-              className="w-full max-w-md max-h-[90vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
-            >
+      <BottomSheet
+        open={showAddCardModal}
+        onClose={() => setShowAddCardModal(false)}
+        onSubmit={handleAddCard}
+        maxWidthClass="max-w-md"
+        panelClassName="liquid-glass rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
+        ariaLabel="Add credit card"
+      >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-white">Add Credit Card</h3>
                 <button
@@ -2232,10 +2187,7 @@ export function CardsVaultView() {
               >
                 Save Card Offline &amp; Queue Sync
               </button>
-            </motion.form>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </BottomSheet>
         </motion.div>
       )}
       </AnimatePresence>

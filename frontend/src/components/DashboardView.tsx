@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { motion, AnimatePresence, useScroll, useSpring } from "framer-motion";
 import {
   Archive,
@@ -66,6 +65,7 @@ import { syncWithServer } from "@/lib/sync";
 import { CategoryChart, type CategorySlice } from "./CategoryChart";
 import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
+import { BottomSheet } from "./BottomSheet";
 import { LiquidPourOverlay } from "./LiquidPourOverlay";
 import {
   RotaryCategoryDialer,
@@ -1490,24 +1490,13 @@ export function DashboardView() {
       </div>
 
       {/* Insights Slide-Up Sheet (Tier Breakdown, Live Caps & Category Chart) */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {showInsightsModal && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowInsightsModal(false)}
-                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-                <motion.div
-                  initial={{ y: 36, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 36, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-4xl max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5"
-                >
+      <BottomSheet
+        open={showInsightsModal}
+        onClose={() => setShowInsightsModal(false)}
+        maxWidthClass="max-w-4xl"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+        ariaLabel={`${selectedMonth} insights`}
+      >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
@@ -1522,7 +1511,10 @@ export function DashboardView() {
                       <span className="font-mono font-bold tabular-nums text-white">
                         {formatINR(totals.grand, true)}
                       </span>
-                      <HelpTip text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers for the selected month." />
+                      <HelpTip
+                        placement="bottom"
+                        text="Combined monthly baseline across Core Active, Periodic/Investment, and Paused tiers for the selected month."
+                      />
                     </div>
                   </div>
                 </div>
@@ -1660,32 +1652,16 @@ export function DashboardView() {
                   setDialerCategory(cat || "All");
                 }}
               />
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
 
       {/* Filters & Tag Colors Slide-Up Sheet */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {showFiltersModal && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowFiltersModal(false)}
-                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-                <motion.div
-                  initial={{ y: 36, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 36, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-lg max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5"
-                >
+      <BottomSheet
+        open={showFiltersModal}
+        onClose={() => setShowFiltersModal(false)}
+        maxWidthClass="max-w-lg"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+        ariaLabel="Filters and tag colors"
+      >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
@@ -1875,32 +1851,16 @@ export function DashboardView() {
                   Done
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
 
       {/* Settle & Rollover Month Modal with Pre-Rollover Review */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {showSettleModal && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowSettleModal(false)}
-                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-                <motion.div
-                  initial={{ y: 30, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 30, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-2xl max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5"
-                >
+      <BottomSheet
+        open={showSettleModal}
+        onClose={() => setShowSettleModal(false)}
+        maxWidthClass="max-w-2xl"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+        ariaLabel={`Settle ${selectedMonth} and rollover`}
+      >
               <div className="flex items-center justify-between">
                 <div>
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
@@ -2043,32 +2003,19 @@ export function DashboardView() {
                   {settling ? "Rolling over..." : `Settle & Open ${nextMonthCandidate}`}
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
 
       {/* Scoped Delete Confirmation Modal */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {deleteTarget && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setDeleteTarget(null)}
-                className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-                <motion.div
-                  initial={{ y: 24, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 24, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-2xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
-                >
+      <BottomSheet
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        maxWidthClass="max-w-md"
+        backdropClassName="bg-black/80 backdrop-blur-sm"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-2xl p-5 space-y-4"
+        ariaLabel="Delete expense confirmation"
+      >
+        {deleteTarget && (
+          <>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
@@ -2123,33 +2070,19 @@ export function DashboardView() {
                   </div>
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
+          </>
         )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
 
       {/* Add Expense Modal (with Dropdown Selectors) */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {showAddModal && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setShowAddModal(false)}
-                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-                <motion.form
-                  initial={{ y: 30, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 30, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  onSubmit={handleAddExpense}
-                  className="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-2xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
-                >
+      <BottomSheet
+        open={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        onSubmit={handleAddExpense}
+        maxWidthClass="max-w-md"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-2xl p-5 space-y-4"
+        ariaLabel="Add local expense"
+      >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-white">Add Local Expense</h3>
                 <button
@@ -2246,32 +2179,18 @@ export function DashboardView() {
               >
                 Save Offline &amp; Queue Sync
               </button>
-            </motion.form>
-          </motion.div>
-        )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
 
       {/* Mobile Expense Quick-Actions & Amount Edit Sheet */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {actionTarget && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setActionTarget(null)}
-                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-                <motion.div
-                  initial={{ y: 30, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: 30, opacity: 0 }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
-                >
+      <BottomSheet
+        open={Boolean(actionTarget)}
+        onClose={() => setActionTarget(null)}
+        maxWidthClass="max-w-md"
+        panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
+        ariaLabel="Expense quick actions"
+      >
+        {actionTarget && (
+          <>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
@@ -2367,12 +2286,9 @@ export function DashboardView() {
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
+          </>
         )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
 
       <TagColorModal
         open={showTagColorsModal}
