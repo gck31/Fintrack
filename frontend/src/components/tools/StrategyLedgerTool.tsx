@@ -59,6 +59,7 @@ import {
   type StrategyHoldingSummary,
 } from "@/lib/strategyLedger";
 import { syncWithServer } from "@/lib/sync";
+import { FinTrackSelect, isFinTrackSelectOpen } from "../FinTrackSelect";
 import { HelpTip } from "../HelpUI";
 import { LiquidPourOverlay } from "../LiquidPourOverlay";
 import { PondRipple } from "../PondRipple";
@@ -432,12 +433,14 @@ export function StrategyLedgerTool({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (e.defaultPrevented || isFinTrackSelectOpen()) return;
       if (unwindInner()) {
         e.preventDefault();
         e.stopPropagation();
       }
     };
     const onAndroidBack = (e: Event) => {
+      if (e.defaultPrevented || isFinTrackSelectOpen()) return;
       if (unwindInner()) {
         e.preventDefault();
         e.stopPropagation();
@@ -4385,18 +4388,17 @@ export function StrategyLedgerTool({
                     <label className="text-[11px] font-semibold text-zinc-400 block truncate">
                       Status
                     </label>
-                    <div className="relative">
-                      <select
-                        value={stratStatus}
-                        onChange={(e) => setStratStatus(e.target.value as StrategyStatus)}
-                        className="appearance-none w-full min-w-0 min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-8 py-2 text-xs font-semibold text-white"
-                      >
-                        <option value="active">Active</option>
-                        <option value="paused">Paused</option>
-                        <option value="completed">Completed</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
-                    </div>
+                    <FinTrackSelect
+                      label="Status"
+                      value={stratStatus}
+                      onChange={(val) => setStratStatus(val as StrategyStatus)}
+                      triggerClassName="text-xs font-semibold"
+                      options={[
+                        { value: "active", label: "Active", swatch: "#10B981" },
+                        { value: "paused", label: "Paused", swatch: "#F59E0B" },
+                        { value: "completed", label: "Completed", swatch: "#71717A" },
+                      ]}
+                    />
                   </div>
                 </div>
 

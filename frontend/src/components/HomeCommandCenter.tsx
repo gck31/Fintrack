@@ -2226,7 +2226,7 @@ export function HomeCommandCenter() {
                     type="text"
                     value={aiQuery}
                     onChange={(e) => setAiQuery(e.target.value)}
-                    placeholder="Ask anything about your portfolio, bills, or cards..."
+                    placeholder="Ask about portfolio, bills, or cards..."
                     aria-label="Ask Artha AI Financial Advisor"
                     className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[#16161A] border border-white/15 px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-500/50"
                   />
@@ -2245,113 +2245,117 @@ export function HomeCommandCenter() {
           </AnimatePresence>
         </div>
 
-        {/* Live Local-Data Status Strip (1-hop jump to core views) */}
-        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <Link
-            href="/tools?tool=strategy-ledger"
-            className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-emerald-500/35 p-3 min-w-0 transition"
-          >
-            <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
-              Strategy Ledger
-            </div>
-            <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5 truncate">
-              {telemetry.inValue > 0
-                ? formatStrategyCompact(telemetry.inValue, "INR")
-                : telemetry.usValue > 0
-                ? formatStrategyCompact(telemetry.usValue, "USD")
-                : "₹0"}
-            </div>
-            <div
-              className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
-                telemetry.inNetPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-              }`}
-            >
-              {telemetry.inNetPnl >= 0 ? "+" : ""}
-              {formatStrategyCompact(telemetry.inNetPnl, "INR")}
-              {telemetry.usValue > 0
-                ? ` · ${formatStrategyCompact(telemetry.usValue, "USD")}`
-                : ""}
-            </div>
-          </Link>
+        {/* Live Local-Data Status Strip & Quick-Action Dock (hidden when Ask Artha presenter owns the stage) */}
+        {stageMode !== "presenter" && (
+          <>
+            <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <Link
+                href="/tools?tool=strategy-ledger"
+                className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-emerald-500/35 p-3 min-w-0 transition"
+              >
+                <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
+                  Strategy Ledger
+                </div>
+                <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5 truncate">
+                  {telemetry.inValue > 0
+                    ? formatStrategyCompact(telemetry.inValue, "INR")
+                    : telemetry.usValue > 0
+                    ? formatStrategyCompact(telemetry.usValue, "USD")
+                    : "₹0"}
+                </div>
+                <div
+                  className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
+                    telemetry.inNetPnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                  }`}
+                >
+                  {telemetry.inNetPnl >= 0 ? "+" : ""}
+                  {formatStrategyCompact(telemetry.inNetPnl, "INR")}
+                  {telemetry.usValue > 0
+                    ? ` · ${formatStrategyCompact(telemetry.usValue, "USD")}`
+                    : ""}
+                </div>
+              </Link>
 
-          <Link
-            href="/expenses"
-            className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-amber-500/35 p-3 min-w-0 transition"
-          >
-            <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
-              Unpaid Bills
-            </div>
-            <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5 truncate">
-              {telemetry.unpaidCount} left
-            </div>
-            <div className="text-[10px] font-mono tabular-nums text-zinc-400 truncate mt-0.5">
-              {formatIndianCompact(telemetry.unpaidAmount)}
-            </div>
-          </Link>
+              <Link
+                href="/expenses"
+                className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-amber-500/35 p-3 min-w-0 transition"
+              >
+                <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
+                  Unpaid Bills
+                </div>
+                <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5 truncate">
+                  {telemetry.unpaidCount} left
+                </div>
+                <div className="text-[10px] font-mono tabular-nums text-zinc-400 truncate mt-0.5">
+                  {formatIndianCompact(telemetry.unpaidAmount)}
+                </div>
+              </Link>
 
-          <Link
-            href="/sync"
-            className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-emerald-500/35 p-3 min-w-0 transition"
-          >
-            <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
-              Sync Queue
+              <Link
+                href="/sync"
+                className="rounded-2xl bg-[#0D0D0F] border border-white/[0.07] hover:border-emerald-500/35 p-3 min-w-0 transition"
+              >
+                <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
+                  Sync Queue
+                </div>
+                <div
+                  className={`text-sm sm:text-base font-bold font-mono tabular-nums mt-0.5 truncate ${
+                    pendingCount > 0 ? "text-amber-400" : "text-emerald-400"
+                  }`}
+                >
+                  {pendingCount} pending
+                </div>
+                <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                  {online ? "Ready" : "Offline"}
+                </div>
+              </Link>
             </div>
-            <div
-              className={`text-sm sm:text-base font-bold font-mono tabular-nums mt-0.5 truncate ${
-                pendingCount > 0 ? "text-amber-400" : "text-emerald-400"
-              }`}
-            >
-              {pendingCount} pending
+
+            {/* 2. Quick-Action Dock (<= 2 Hops) */}
+            <div className="relative z-10 flex flex-wrap items-center gap-2 pt-1">
+              <Link
+                href="/tools?tool=strategy-ledger&action=log"
+                onClick={() => triggerHaptic(10)}
+                className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-bold text-black shadow-md shadow-emerald-500/15 active:scale-95 transition"
+              >
+                <PondRipple tone="neutral" hapticMs={false} />
+                <Plus className="relative z-10 h-3.5 w-3.5 stroke-[2.5]" />
+                <span className="relative z-10">Log EOD Trade</span>
+              </Link>
+
+              <Link
+                href="/tools?tool=daily-ledger&today=1"
+                onClick={() => triggerHaptic(10)}
+                className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+              >
+                <PondRipple tone="emerald" hapticMs={false} />
+                <CalendarDays className="relative z-10 h-3.5 w-3.5 text-emerald-400" />
+                <span className="relative z-10">+ Daily Spend</span>
+              </Link>
+
+              <Link
+                href="/expenses"
+                onClick={() => triggerHaptic(10)}
+                className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+              >
+                <PondRipple tone="amber" hapticMs={false} />
+                <Receipt className="relative z-10 h-3.5 w-3.5 text-amber-400" />
+                <span className="relative z-10">Monthly Expenses</span>
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => void handleHomeSync()}
+                disabled={syncing}
+                className="relative overflow-hidden cursor-pointer min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition disabled:opacity-50"
+              >
+                <PondRipple tone="emerald" hapticMs={false} />
+                <RefreshCw className={`relative z-10 h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
+                <span className="relative z-10">{syncing ? "Syncing..." : "Sync Now"}</span>
+              </button>
             </div>
-            <div className="text-[10px] text-zinc-400 truncate mt-0.5">
-              {online ? "Ready" : "Offline"}
-            </div>
-          </Link>
-        </div>
-
-        {/* 2. Quick-Action Dock (<= 2 Hops) */}
-        <div className="relative z-10 flex flex-wrap items-center gap-2 pt-1">
-          <Link
-            href="/tools?tool=strategy-ledger&action=log"
-            onClick={() => triggerHaptic(10)}
-            className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-bold text-black shadow-md shadow-emerald-500/15 active:scale-95 transition"
-          >
-            <PondRipple tone="neutral" hapticMs={false} />
-            <Plus className="relative z-10 h-3.5 w-3.5 stroke-[2.5]" />
-            <span className="relative z-10">Log EOD Trade</span>
-          </Link>
-
-          <Link
-            href="/tools?tool=daily-ledger&today=1"
-            onClick={() => triggerHaptic(10)}
-            className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
-          >
-            <PondRipple tone="emerald" hapticMs={false} />
-            <CalendarDays className="relative z-10 h-3.5 w-3.5 text-emerald-400" />
-            <span className="relative z-10">+ Daily Spend</span>
-          </Link>
-
-          <Link
-            href="/expenses"
-            onClick={() => triggerHaptic(10)}
-            className="relative overflow-hidden min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition"
-          >
-            <PondRipple tone="amber" hapticMs={false} />
-            <Receipt className="relative z-10 h-3.5 w-3.5 text-amber-400" />
-            <span className="relative z-10">Monthly Expenses</span>
-          </Link>
-
-          <button
-            type="button"
-            onClick={() => void handleHomeSync()}
-            disabled={syncing}
-            className="relative overflow-hidden cursor-pointer min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] px-3.5 py-2 text-xs font-semibold text-zinc-100 active:scale-95 transition disabled:opacity-50"
-          >
-            <PondRipple tone="emerald" hapticMs={false} />
-            <RefreshCw className={`relative z-10 h-3.5 w-3.5 text-emerald-400 ${syncing ? "animate-spin" : ""}`} />
-            <span className="relative z-10">{syncing ? "Syncing..." : "Sync Now"}</span>
-          </button>
-        </div>
+          </>
+        )}
 
         {syncToast && (
           <div className="relative z-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3.5 py-2 text-xs font-medium text-emerald-300">

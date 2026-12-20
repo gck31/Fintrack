@@ -66,6 +66,7 @@ import { CategoryChart, type CategorySlice } from "./CategoryChart";
 import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 import { BottomSheet } from "./BottomSheet";
+import { FinTrackSelect } from "./FinTrackSelect";
 import { LiquidPourOverlay } from "./LiquidPourOverlay";
 import {
   RotaryCategoryDialer,
@@ -2173,54 +2174,52 @@ export function DashboardView() {
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Category</label>
-                    <div className="relative mt-1">
-                      <select
+                    <div className="mt-1">
+                      <FinTrackSelect
+                        label="Category"
                         value={newCategory}
-                        onChange={(e) => setNewCategory(e.target.value)}
-                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
-                      >
-                        {categoryOptions.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                        onChange={setNewCategory}
+                        options={categoryOptions.map((cat) => ({
+                          value: cat,
+                          label: cat,
+                          swatch: getCategoryColor(cat),
+                        }))}
+                      />
                     </div>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-zinc-400">Payment Mode</label>
-                    <div className="relative mt-1">
-                      <select
+                    <div className="mt-1">
+                      <FinTrackSelect
+                        label="Payment Mode"
                         value={newMode}
-                        onChange={(e) => setNewMode(e.target.value)}
-                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
-                      >
-                        {paymentModes.map((pm) => (
-                          <option key={pm.id} value={pm.name}>
-                            {pm.name}
-                          </option>
-                        ))}
-                        <option value="">(Unassigned)</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                        onChange={setNewMode}
+                        options={[
+                          ...paymentModes.map((pm) => ({
+                            value: pm.name,
+                            label: pm.name,
+                            swatch: getTagColorHex(tagColorMap, pm.name),
+                          })),
+                          { value: "", label: "(Unassigned)" },
+                        ]}
+                      />
                     </div>
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Tier</label>
-                    <div className="relative mt-1">
-                      <select
-                        value={newActive}
-                        onChange={(e) => setNewActive(Number(e.target.value))}
-                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
-                      >
-                        <option value={1}>Core Active (1)</option>
-                        <option value={2}>Periodic / Invest (2)</option>
-                        <option value={0}>Paused (0)</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                    <div className="mt-1">
+                      <FinTrackSelect
+                        label="Tier"
+                        value={String(newActive)}
+                        onChange={(val) => setNewActive(Number(val))}
+                        options={[
+                          { value: "1", label: "Core Active (1)", swatch: "#10B981" },
+                          { value: "2", label: "Periodic / Invest (2)", swatch: "#F59E0B" },
+                          { value: "0", label: "Paused (0)", swatch: "#71717A" },
+                        ]}
+                      />
                     </div>
                   </div>
                 </div>

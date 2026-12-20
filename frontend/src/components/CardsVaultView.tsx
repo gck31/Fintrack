@@ -43,6 +43,7 @@ import { syncWithServer } from "@/lib/sync";
 import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 import { BottomSheet } from "./BottomSheet";
+import { FinTrackSelect } from "./FinTrackSelect";
 import { ModesOptimizerView } from "./ModesOptimizerView";
 import { PondRipple } from "./PondRipple";
 
@@ -117,14 +118,46 @@ function ruleMatchesCard(rule: NoteVoucherRecord, card: CreditCardRecord): boole
 }
 
 const CARD_THEME_OPTIONS = [
-  { value: "sbi-cashback", label: "Emerald Metallic" },
-  { value: "regalia-gold", label: "Royal Gold" },
-  { value: "amex", label: "Platinum Slate" },
-  { value: "swiggy", label: "Warm Ember" },
-  { value: "sbi", label: "Ocean Blue" },
-  { value: "kotak-pvr", label: "Crimson Velvet" },
-  { value: "uni-upi", label: "Teal Obsidian" },
-  { value: "default", label: "Graphite" },
+  {
+    value: "sbi-cashback",
+    label: "Emerald Metallic",
+    swatch: "linear-gradient(135deg, #065f46, #10b981)",
+  },
+  {
+    value: "regalia-gold",
+    label: "Royal Gold",
+    swatch: "linear-gradient(135deg, #78350f, #f59e0b)",
+  },
+  {
+    value: "amex",
+    label: "Platinum Slate",
+    swatch: "linear-gradient(135deg, #475569, #cbd5e1)",
+  },
+  {
+    value: "swiggy",
+    label: "Warm Ember",
+    swatch: "linear-gradient(135deg, #9a3412, #fb923c)",
+  },
+  {
+    value: "sbi",
+    label: "Ocean Blue",
+    swatch: "linear-gradient(135deg, #075985, #38bdf8)",
+  },
+  {
+    value: "kotak-pvr",
+    label: "Crimson Velvet",
+    swatch: "linear-gradient(135deg, #881337, #fb7185)",
+  },
+  {
+    value: "uni-upi",
+    label: "Teal Obsidian",
+    swatch: "linear-gradient(135deg, #115e59, #2dd4bf)",
+  },
+  {
+    value: "default",
+    label: "Graphite",
+    swatch: "linear-gradient(135deg, #3f3f46, #a1a1aa)",
+  },
 ];
 
 const CARDS_STAGE_STORAGE_KEY = "fintrack_cards_stage_v1";
@@ -2102,19 +2135,19 @@ export function CardsVaultView() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-zinc-400">Network</label>
-                    <div className="relative mt-1">
-                      <select
+                    <div className="mt-1">
+                      <FinTrackSelect
+                        label="Network"
                         value={newCardNetwork}
-                        onChange={(e) => setNewCardNetwork(e.target.value)}
-                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
-                      >
-                        <option value="VISA">VISA</option>
-                        <option value="Mastercard">Mastercard</option>
-                        <option value="Amex">Amex</option>
-                        <option value="RuPay">RuPay</option>
-                        <option value="Diners">Diners</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                        onChange={setNewCardNetwork}
+                        options={[
+                          { value: "VISA", label: "VISA" },
+                          { value: "Mastercard", label: "Mastercard" },
+                          { value: "Amex", label: "Amex" },
+                          { value: "RuPay", label: "RuPay" },
+                          { value: "Diners", label: "Diners" },
+                        ]}
+                      />
                     </div>
                   </div>
                   <div>
@@ -2192,19 +2225,13 @@ export function CardsVaultView() {
                   </div>
                   <div>
                     <label className="text-[11px] text-zinc-400">Metallic Finish</label>
-                    <div className="relative mt-1">
-                      <select
+                    <div className="mt-1">
+                      <FinTrackSelect
+                        label="Metallic Finish"
                         value={newCardTheme}
-                        onChange={(e) => setNewCardTheme(e.target.value)}
-                        className="w-full min-h-[42px] appearance-none rounded-xl bg-[#0D0D0F] border border-white/10 px-3 pr-9 py-2.5 text-sm text-white"
-                      >
-                        {CARD_THEME_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+                        onChange={setNewCardTheme}
+                        options={CARD_THEME_OPTIONS}
+                      />
                     </div>
                   </div>
                 </div>

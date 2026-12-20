@@ -21,6 +21,7 @@ import {
 import { calculateLoanProfileTradeoff } from "@/lib/calculators";
 import { formatINR, formatIndianCompact, nowUtcIso } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
+import { FinTrackSelect } from "../FinTrackSelect";
 import { HelpTip } from "../HelpUI";
 
 interface LoanProfilesSectionProps {
@@ -454,14 +455,16 @@ export function LoanProfilesSection({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-[11px] text-zinc-400 font-medium">Default Schedule View</label>
-              <select
+              <FinTrackSelect
+                label="Default Schedule View"
                 value={draftScheduleView}
-                onChange={(e) => setDraftScheduleView(e.target.value as "monthly" | "yearly")}
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
-              >
-                <option value="yearly">Yearly</option>
-                <option value="monthly">Monthly</option>
-              </select>
+                onChange={(val) => setDraftScheduleView(val as "monthly" | "yearly")}
+                triggerClassName="bg-[#16161A] text-xs"
+                options={[
+                  { value: "yearly", label: "Yearly" },
+                  { value: "monthly", label: "Monthly" },
+                ]}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-[11px] text-zinc-400 font-medium flex items-center gap-1">

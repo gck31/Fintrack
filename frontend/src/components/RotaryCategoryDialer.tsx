@@ -110,7 +110,12 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
       role="radio"
       aria-checked={isActive}
       aria-label={`${slot.fullLabel} (${slot.unpaidCount} unpaid)`}
-      onClick={() => onTap(index)}
+      onClick={(e) => {
+        // Keyboard activations (detail === 0) aren't preceded by pointerup
+        if (e.detail === 0) {
+          onTap(index);
+        }
+      }}
       style={{
         x,
         y,
@@ -121,10 +126,10 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
         translateX: "-50%",
         translateY: "-50%",
       }}
-      className={`absolute z-10 min-h-[40px] flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors select-none before:absolute before:-inset-1 before:content-[''] ${
+      className={`absolute min-h-[40px] flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors select-none ${
         isActive
-          ? "bg-emerald-500/20 border-emerald-400/70 text-white shadow-[0_0_16px_rgba(16,185,129,0.28)]"
-          : "bg-[#16161A] border-white/10 text-zinc-300 hover:border-white/25"
+          ? "z-20 bg-emerald-500/20 border-emerald-400/70 text-white shadow-[0_0_16px_rgba(16,185,129,0.28)]"
+          : "z-10 bg-[#16161A] border-white/10 text-zinc-300 hover:border-white/25"
       }`}
     >
       <span
@@ -183,7 +188,8 @@ export function RotaryCategoryDialer({
 
   const activeSlot = slots[activeIndex] || slots[0];
   const lastDetentRef = useRef(activeIndex);
-  const pointerHandledTapRef = useRef(false);
+  const animTargetIdxRef = useRef<number | null>(null);
+  const lastPointerTapAtRef = useRef(0);
   const tagColorMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
 
   const minRot = -Math.max(0, slots.length - 1) * STEP_DEG;
@@ -222,20 +228,28 @@ export function RotaryCategoryDialer({
       const clampedIdx = clamp(index, 0, Math.max(0, slots.length - 1));
       const targetRot = -clampedIdx * STEP_DEG;
 
+      animTargetIdxRef.current = clampedIdx;
+      lastDetentRef.current = clampedIdx;
+
       animControlsRef.current?.stop();
-      animControlsRef.current = animate(rotationMV, targetRot, {
+      const controls = animate(rotationMV, targetRot, {
         type: "spring",
         stiffness: 380,
         damping: 34,
         mass: 0.75,
+        onComplete: () => {
+          if (animTargetIdxRef.current === clampedIdx) {
+            animTargetIdxRef.current = null;
+          }
+        },
       });
+      animControlsRef.current = controls;
 
       const slot = slots[clampedIdx];
       if (slot && slot.id !== activeSlotId) {
         onSelectSlot(slot.id);
-      }
-      if (emitHaptic && clampedIdx !== lastDetentRef.current) {
-        lastDetentRef.current = clampedIdx;
+        if (emitHaptic) onHaptic?.();
+      } else if (emitHaptic && slots.length > 1) {
         onHaptic?.();
       }
       scrollWorkspaceIntoView();
@@ -246,22 +260,31 @@ export function RotaryCategoryDialer({
   // Sync wheel position if activeSlotId changes externally (e.g., via Insights chart or filter reset)
   useEffect(() => {
     if (isDraggingRef.current) return;
+    // Skip restarting spring if we are already animating toward this exact activeIndex
+    if (animTargetIdxRef.current === activeIndex) return;
     const targetRot = -activeIndex * STEP_DEG;
     if (Math.abs(rotationMV.get() - targetRot) > 0.5) {
       lastDetentRef.current = activeIndex;
+      animTargetIdxRef.current = activeIndex;
       animControlsRef.current?.stop();
       animControlsRef.current = animate(rotationMV, targetRot, {
         type: "spring",
         stiffness: 360,
         damping: 32,
         mass: 0.75,
+        onComplete: () => {
+          if (animTargetIdxRef.current === activeIndex) {
+            animTargetIdxRef.current = null;
+          }
+        },
       });
     }
   }, [activeIndex, rotationMV]);
 
-  // Emit haptic + live category switch whenever the wheel crosses a new detent
+  // Emit haptic + live category switch ONLY while user is actively dragging the wheel
+  // (Programmatic snapToIndex animations must never overwrite the target slot mid-flight)
   useMotionValueEvent(rotationMV, "change", (latest) => {
-    if (!slots.length) return;
+    if (!slots.length || !isDraggingRef.current || !dragStateRef.current.hasMoved) return;
     const nearestIdx = clamp(Math.round(-latest / STEP_DEG), 0, slots.length - 1);
     if (nearestIdx !== lastDetentRef.current) {
       lastDetentRef.current = nearestIdx;
@@ -360,10 +383,7 @@ export function RotaryCategoryDialer({
     }
 
     if (!st.hasMoved) {
-      pointerHandledTapRef.current = true;
-      setTimeout(() => {
-        pointerHandledTapRef.current = false;
-      }, 60);
+      lastPointerTapAtRef.current = Date.now();
 
       if (st.pressedSlotId) {
         const idx = slots.findIndex((s) => s.id === st.pressedSlotId);
@@ -384,8 +404,11 @@ export function RotaryCategoryDialer({
         const isCenterHub = Math.hypot(relX, relY) <= 68;
         if (isCenterHub) {
           const nextIdx = (activeIndex + 1) % slots.length;
-          snapToIndex(nextIdx, true);
-          if (slots.length <= 1) onHaptic?.();
+          if (slots.length <= 1) {
+            onHaptic?.();
+          } else {
+            snapToIndex(nextIdx, true);
+          }
         }
       }
       return;
@@ -643,7 +666,7 @@ export function RotaryCategoryDialer({
             isActive={idx === activeIndex}
             rotationMV={rotationMV}
             onTap={(index) => {
-              if (pointerHandledTapRef.current) return;
+              if (Date.now() - lastPointerTapAtRef.current < 450) return;
               snapToIndex(index, true);
             }}
           />

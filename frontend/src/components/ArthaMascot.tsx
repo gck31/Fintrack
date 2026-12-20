@@ -27,7 +27,7 @@ import {
   type ArthaPoseSlug,
 } from "@/lib/arthaMascotPools";
 
-const RUNTIME_CACHE_NAME = "fintrack-pwa-v59-runtime";
+const RUNTIME_CACHE_NAME = "fintrack-pwa-v60-runtime";
 const warmedPersonas = new Set<ArthaPersona>();
 
 export type ArthaStageMode = "roam" | "menu" | "presenter";
@@ -668,8 +668,8 @@ export function ArthaMascot({
         </motion.button>
       </div>
 
-      {/* Subtle Mood Pill (Presenter mode & Menu only so Roam stays calm) */}
-      {mode !== "roam" && (
+      {/* Subtle Mood Pill (Menu mode only so Roam stays calm and Presenter avoids duplicate status badge) */}
+      {mode === "menu" && (
         <span
           className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${moodMeta.badgeBg}`}
         >

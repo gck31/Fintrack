@@ -74,9 +74,10 @@ import { isAndroidNativeIconSyncSupported, syncNativePersonaIcon } from "@/lib/a
 import { ARTHA_PERSONAS } from "@/lib/arthaMascotEngine";
 import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
 import { useArthaPersona } from "./ArthaMascot";
+import { FinTrackSelect } from "./FinTrackSelect";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 
-type SyncMode = "sync" | "ai" | "app" | "backups";
+type SyncMode = "sync" | "ai" | "mascot" | "app" | "backups";
 type SyncDirectionMode = "bidirectional" | "pull_laptop" | "push_phone";
 
 const MODE_TABS: Array<{
@@ -86,11 +87,12 @@ const MODE_TABS: Array<{
 }> = [
   { id: "sync", label: "Sync", icon: RefreshCw },
   { id: "ai", label: "AI Advisor", icon: Bot },
+  { id: "mascot", label: "Mascot", icon: Sparkles },
   { id: "app", label: "App & APK", icon: Smartphone },
   { id: "backups", label: "Backups", icon: Download },
 ];
 
-const MODE_ORDER: SyncMode[] = ["sync", "ai", "app", "backups"];
+const MODE_ORDER: SyncMode[] = ["sync", "ai", "mascot", "app", "backups"];
 
 const VISUAL_STEPS_BY_MODE: Record<
   SyncMode,
@@ -128,6 +130,23 @@ const VISUAL_STEPS_BY_MODE: Record<
       step: 3,
       title: "Ask Bot on Home",
       desc: "Tap the roaming Home Artha companion -> Ask Artha AI for executive briefings over mobile data or Wi-Fi.",
+    },
+  ],
+  mascot: [
+    {
+      step: 1,
+      title: "Choose Persona",
+      desc: "Switch instantly between Solo Him (Aru), Solo Her (Tara), or Couple (Aru & Tara).",
+    },
+    {
+      step: 2,
+      title: "Sync Launcher Icon",
+      desc: "On Android, your home screen icon updates automatically to match your selected persona.",
+    },
+    {
+      step: 3,
+      title: "Meet on Home",
+      desc: "Return to Home to see your chosen companion patrolling, reacting, and presenting AI briefings.",
     },
   ],
   app: [
@@ -299,6 +318,7 @@ export function SyncExportView() {
   const [stepsOpenByMode, setStepsOpenByMode] = useState<Record<SyncMode, boolean>>({
     sync: false,
     ai: false,
+    mascot: false,
     app: false,
     backups: false,
   });
@@ -455,7 +475,13 @@ export function SyncExportView() {
     setIsAndroidNative(isAndroidNativeIconSyncSupported());
     if (typeof window !== "undefined") {
       const tabParam = new URLSearchParams(window.location.search).get("tab");
-      if (tabParam === "ai" || tabParam === "sync" || tabParam === "app" || tabParam === "backups") {
+      if (
+        tabParam === "ai" ||
+        tabParam === "sync" ||
+        tabParam === "mascot" ||
+        tabParam === "app" ||
+        tabParam === "backups"
+      ) {
         setActiveMode(tabParam);
       }
     }
@@ -1001,84 +1027,12 @@ export function SyncExportView() {
         ]}
       />
 
-      {/* Artha Companion Persona Selector */}
-      <div className="obsidian-card rounded-2xl p-3.5 sm:p-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-white flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-              <span>Artha Companion Persona</span>
-            </div>
-            <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-              {ARTHA_PERSONAS.find((p) => p.id === arthaPersona)?.tagline}
-            </p>
-          </div>
-          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-            Instant switch
-          </span>
-        </div>
-
-        <div
-          role="radiogroup"
-          aria-label="Artha Companion Persona"
-          className="artha-persona-group grid grid-cols-1 sm:grid-cols-3 gap-1.5 rounded-xl p-1"
-        >
-          {ARTHA_PERSONAS.map((opt) => {
-            const active = arthaPersona === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => {
-                  triggerHaptic(10);
-                  setArthaPersona(opt.id);
-                  void syncNativePersonaIcon(opt.id).then((res) => {
-                    if (res.ok) {
-                      if (launcherIconTimerRef.current !== null) {
-                        window.clearTimeout(launcherIconTimerRef.current);
-                      }
-                      setLauncherIconToast(
-                        res.changed
-                          ? `Home screen icon switching to ${opt.shortLabel} — Android may take 1–2s to refresh. Re-pin from the app drawer if your shortcut disappears.`
-                          : `Home screen icon already set to ${opt.shortLabel}. Re-pin from the app drawer if your shortcut disappears.`
-                      );
-                      launcherIconTimerRef.current = window.setTimeout(() => {
-                        setLauncherIconToast(null);
-                      }, 5000);
-                    }
-                  });
-                }}
-                className={`artha-persona-pill cursor-pointer min-h-[44px] rounded-lg px-3 py-2 text-xs transition flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                  active
-                    ? "artha-persona-pill-active font-bold"
-                    : "font-semibold"
-                }`}
-              >
-                <span className="truncate">{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {(isAndroidNative || launcherIconToast) && (
-          <p className="text-[11px] text-emerald-300/90 flex items-center gap-1.5">
-            <Smartphone className="h-3 w-3 shrink-0" />
-            <span>
-              {launcherIconToast ||
-                "App launcher icon syncs with your selected persona (Android may take 1–2s to refresh). Re-pin from the app drawer if your shortcut disappears."}
-            </span>
-          </p>
-        )}
-      </div>
-
       {/* Focused Mode Switcher Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="Sync and Settings sections"
-          className="grid grid-cols-4 sm:inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
+          className="overflow-x-auto no-scrollbar flex items-center gap-1.5 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
         >
           {MODE_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -1093,7 +1047,7 @@ export function SyncExportView() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => switchMode(tab.id)}
-                className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1 rounded-xl px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold transition ${
+                className={`relative cursor-pointer shrink-0 whitespace-nowrap min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                   isActive
                     ? "text-black"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
@@ -1883,30 +1837,39 @@ export function SyncExportView() {
                   >
                     Choose from live / curated :free models ({freeModels.length})
                   </label>
-                  <select
+                  <FinTrackSelect
                     id="openrouter-model-select"
+                    label="OpenRouter :free Models"
+                    placeholder="Select a :free model"
+                    searchPlaceholder="Search models or providers..."
                     value={
                       freeModels.some((m) => m.id === aiConfig.model) ? aiConfig.model : "__custom__"
                     }
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    onChange={(val) => {
                       if (val === "__custom__") return;
-                      triggerHaptic(10);
                       updateAiConfig({ model: val });
                       setCustomModelInput(val);
                       setAiTestResult(null);
                     }}
-                    className="w-full min-h-[42px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500/50"
-                  >
-                    {freeModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({Math.round(m.context_length / 1024)}K ctx)
-                      </option>
-                    ))}
-                    {!freeModels.some((m) => m.id === aiConfig.model) && (
-                      <option value="__custom__">Custom: {aiConfig.model}</option>
-                    )}
-                  </select>
+                    triggerClassName="bg-[#16161A] text-xs"
+                    options={[
+                      ...freeModels.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        badge: `${Math.round(m.context_length / 1024)}K ctx`,
+                        description: m.id,
+                      })),
+                      ...(!freeModels.some((m) => m.id === aiConfig.model)
+                        ? [
+                            {
+                              value: "__custom__",
+                              label: `Custom: ${aiConfig.model}`,
+                              description: aiConfig.model,
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
                 </div>
 
                 <form
@@ -2027,6 +1990,95 @@ export function SyncExportView() {
                 >
                   {aiTestResult.message}
                 </div>
+              )}
+            </motion.div>
+          )}
+
+          {activeMode === "mascot" && (
+            <motion.div
+              key="mode-mascot"
+              initial={{ opacity: 0, x: swipeDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: swipeDir * -24 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span>Artha Companion Persona</span>
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    {ARTHA_PERSONAS.find((p) => p.id === arthaPersona)?.tagline}
+                  </p>
+                </div>
+                <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-emerald-300">
+                  Instant switch
+                </span>
+              </div>
+
+              <VisualStepsDrawer
+                mode="mascot"
+                open={stepsOpenByMode.mascot}
+                onToggle={() =>
+                  setStepsOpenByMode((prev) => ({ ...prev, mascot: !prev.mascot }))
+                }
+              />
+
+              <div
+                role="radiogroup"
+                aria-label="Artha Companion Persona"
+                className="artha-persona-group grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl p-1.5"
+              >
+                {ARTHA_PERSONAS.map((opt) => {
+                  const active = arthaPersona === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        triggerHaptic(10);
+                        setArthaPersona(opt.id);
+                        void syncNativePersonaIcon(opt.id).then((res) => {
+                          if (res.ok) {
+                            if (launcherIconTimerRef.current !== null) {
+                              window.clearTimeout(launcherIconTimerRef.current);
+                            }
+                            setLauncherIconToast(
+                              res.changed
+                                ? `Home screen icon switching to ${opt.shortLabel} — Android may take 1–2s to refresh. Re-pin from the app drawer if your shortcut disappears.`
+                                : `Home screen icon already set to ${opt.shortLabel}. Re-pin from the app drawer if your shortcut disappears.`
+                            );
+                            launcherIconTimerRef.current = window.setTimeout(() => {
+                              setLauncherIconToast(null);
+                            }, 5000);
+                          }
+                        });
+                      }}
+                      className={`artha-persona-pill cursor-pointer min-h-[48px] rounded-lg px-3.5 py-2.5 text-xs transition flex flex-col items-center justify-center gap-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                        active ? "artha-persona-pill-active font-bold" : "font-semibold"
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      <span className="text-[10px] font-normal opacity-75 truncate max-w-full">
+                        {opt.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(isAndroidNative || launcherIconToast) && (
+                <p className="text-[11px] text-emerald-300/90 flex items-start gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3">
+                  <Smartphone className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    {launcherIconToast ||
+                      "App launcher icon syncs with your selected persona (Android may take 1–2s to refresh). Re-pin from the app drawer if your shortcut disappears."}
+                  </span>
+                </p>
               )}
             </motion.div>
           )}
