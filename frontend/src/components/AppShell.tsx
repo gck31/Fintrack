@@ -65,6 +65,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [updateReady, setUpdateReady] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [theme, setTheme] = useState<FinTrackTheme>("dark");
   const [shatterBurst, setShatterBurst] = useState<GlassShatterBurst | null>(null);
   const shatterTimerRef = useRef<number | null>(null);
@@ -108,9 +110,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const triggerSyncRef = useRef(triggerSync);
+  const pathnameRef = useRef(pathname);
+  const routerRef = useRef(router);
   useEffect(() => {
     triggerSyncRef.current = triggerSync;
   }, [triggerSync]);
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    routerRef.current = router;
+  }, [pathname, router]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    let baseW = window.innerWidth;
+    let baseH = Math.max(window.innerHeight, vv.height);
+
+    const updateKeyboardState = () => {
+      const curW = window.innerWidth;
+      if (curW !== baseW) {
+        baseW = curW;
+        baseH = Math.max(window.innerHeight, vv.height);
+        setKeyboardOpen(false);
+        return;
+      }
+      if (vv.height > baseH) {
+        baseH = vv.height;
+      }
+      setKeyboardOpen(vv.height < baseH - 140);
+    };
+
+    vv.addEventListener("resize", updateKeyboardState);
+    window.addEventListener("resize", updateKeyboardState);
+    return () => {
+      vv.removeEventListener("resize", updateKeyboardState);
+      window.removeEventListener("resize", updateKeyboardState);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -134,7 +172,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       });
     }
 
+    let onControllerChange: (() => void) | null = null;
     if (typeof window !== "undefined" && "serviceWorker" in navigator && !isNativeCapacitorApp()) {
+      let hadController = Boolean(navigator.serviceWorker.controller);
+      onControllerChange = () => {
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        setUpdateReady(true);
+      };
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
@@ -157,14 +205,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     let disposed = false;
     let backListenerHandle: { remove: () => Promise<void> } | null = null;
     if (Capacitor.isNativePlatform()) {
-      void CapacitorApp.addListener("backButton", ({ canGoBack }) => {
+      void CapacitorApp.addListener("backButton", () => {
         const event = new CustomEvent("fintrack:android-back", { cancelable: true });
         window.dispatchEvent(event);
         if (event.defaultPrevented) {
           return;
         }
-        if (canGoBack) {
-          window.history.back();
+        const currentPath = pathnameRef.current?.replace(/\/+$/, "") || "/";
+        if (currentPath !== "/") {
+          routerRef.current.push("/");
         } else {
           void CapacitorApp.exitApp();
         }
@@ -183,6 +232,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("fintrack:synced", handleDataChanged);
       window.removeEventListener("fintrack:local-change", handleDataChanged);
+      if (onControllerChange && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      }
       if (backListenerHandle) {
         void backListenerHandle.remove();
       }
@@ -256,7 +308,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <GlassShatterOverlay burst={shatterBurst} />
 
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-white/[0.07] bg-[#111114]/95 backdrop-blur-xl z-30">
         <div className="flex items-center justify-between gap-2 px-5 py-6 border-b border-white/[0.06]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-emerald-500/25 bg-[#0F6B4E] shadow-lg shadow-emerald-500/15">
@@ -377,9 +429,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="relative flex-1 min-w-0 max-w-full md:pl-64 flex flex-col min-h-screen">
+      <div className="relative flex-1 min-w-0 max-w-full lg:pl-64 flex flex-col min-h-screen">
         {/* Mobile Top Bar */}
-        <header className="md:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
+        <header className="lg:hidden sticky top-0 z-20 pt-safe bg-[#0D0D0F]/92 backdrop-blur-xl border-b border-white/[0.06]">
           <div className="h-14 flex items-center justify-between px-4">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="h-8 w-8 shrink-0 overflow-hidden rounded-xl border border-emerald-500/25 bg-[#0F6B4E] shadow-md shadow-emerald-500/15">
@@ -428,7 +480,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-4 py-4 pb-24 md:px-8 md:py-7 md:pb-10">
+        <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-4 py-4 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:px-8 lg:py-7 lg:pb-10">
           {children}
         </main>
       </div>
@@ -437,7 +489,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <nav
         onTouchStart={handleBottomNavTouchStart}
         onTouchEnd={handleBottomNavTouchEnd}
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-1.5 touch-pan-y"
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#141418]/95 backdrop-blur-xl border-t border-white/[0.09] shadow-2xl shadow-black/90 px-1.5 touch-pan-y transition-transform duration-200 ${
+          keyboardOpen ? "translate-y-full pointer-events-none" : "translate-y-0"
+        }`}
       >
         <div className="h-16 grid grid-cols-5 gap-1 items-center">
           {NAV_ITEMS.map((item) => {
@@ -501,10 +555,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Sync Toast */}
-      {toast && (
-        <div className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-40 rounded-xl liquid-glass border-emerald-500/35 px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
-          {toast}
+      {/* Shell Toasts (Sync status & SW Update Ready) */}
+      {(toast || updateReady) && (
+        <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 lg:right-6 z-40 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)]">
+          {updateReady && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-3 rounded-xl liquid-glass border-amber-500/40 px-3.5 py-2 text-xs font-medium text-amber-100 shadow-2xl"
+            >
+              <span>Update ready —</span>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="min-h-[40px] rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-black transition hover:bg-emerald-400 active:scale-95"
+              >
+                Reload
+              </button>
+            </div>
+          )}
+          {toast && (
+            <div className="rounded-xl liquid-glass border-emerald-500/35 px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
+              {toast}
+            </div>
+          )}
         </div>
       )}
       </div>
