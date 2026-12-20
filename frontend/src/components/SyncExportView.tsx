@@ -1041,12 +1041,12 @@ export function SyncExportView() {
                       }
                       setLauncherIconToast(
                         res.changed
-                          ? `Home screen icon switching to ${opt.shortLabel} — Android may take 1–2s to refresh.`
-                          : `Home screen icon already set to ${opt.shortLabel}.`
+                          ? `Home screen icon switching to ${opt.shortLabel} — Android may take 1–2s to refresh. Re-pin from the app drawer if your shortcut disappears.`
+                          : `Home screen icon already set to ${opt.shortLabel}. Re-pin from the app drawer if your shortcut disappears.`
                       );
                       launcherIconTimerRef.current = window.setTimeout(() => {
                         setLauncherIconToast(null);
-                      }, 4000);
+                      }, 5000);
                     }
                   });
                 }}
@@ -1067,7 +1067,7 @@ export function SyncExportView() {
             <Smartphone className="h-3 w-3 shrink-0" />
             <span>
               {launcherIconToast ||
-                "App launcher icon syncs with your selected persona (Android may take 1–2s to refresh)."}
+                "App launcher icon syncs with your selected persona (Android may take 1–2s to refresh). Re-pin from the app drawer if your shortcut disappears."}
             </span>
           </p>
         )}

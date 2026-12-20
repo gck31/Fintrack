@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import type { FinTrackTheme } from "@/lib/theme";
 
 const STARS = [
@@ -79,30 +79,53 @@ function computeCelestialPositions(now: Date, scrollRatio: number) {
 }
 
 export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
-  const [now, setNow] = useState<Date>(() => new Date());
-  const [scrollRatio, setScrollRatio] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const orbRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setNow(new Date());
-    const id = window.setInterval(() => {
-      setNow(new Date());
-    }, 5 * 60 * 1000);
+    const updatePositions = (now: Date, scrollRatio: number) => {
+      const root = rootRef.current;
+      if (!root) return;
+      const { solarProgress, lunarProgress, sunX, sunY, moonX, moonY } =
+        computeCelestialPositions(now, scrollRatio);
+      const sunriseOpacity = (0.36 - solarProgress * 0.16).toFixed(2);
+      const sunsetOpacity = (0.18 + solarProgress * 0.26).toFixed(2);
+      const moonHorizonOpacity = (0.18 + Math.sin(lunarProgress * Math.PI) * 0.14).toFixed(2);
 
-    let rafId: number | null = null;
-    const readScroll = () => {
-      rafId = null;
+      root.style.setProperty("--sun-x", `${sunX.toFixed(1)}%`);
+      root.style.setProperty("--sun-y", `${(sunY + 8).toFixed(1)}%`);
+      root.style.setProperty("--moon-x", `${moonX.toFixed(1)}%`);
+      root.style.setProperty("--sunrise-op", sunriseOpacity);
+      root.style.setProperty("--sunset-op", sunsetOpacity);
+      root.style.setProperty("--moon-horizon-op", moonHorizonOpacity);
+
+      const orb = orbRef.current;
+      if (orb) {
+        const x = theme === "light" ? sunX : moonX;
+        const y = theme === "light" ? sunY : moonY;
+        orb.style.transform = `translate3d(${x.toFixed(2)}vw, ${y.toFixed(2)}vh, 0) translate(-50%, -50%)`;
+      }
+    };
+
+    const readScrollRatio = () => {
       const doc = document.documentElement;
       const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
-      const next = maxScroll > 8 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 0;
-      setScrollRatio(next);
+      return maxScroll > 8 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 0;
+    };
+
+    let rafId: number | null = null;
+    const applyScrollFrame = () => {
+      rafId = null;
+      updatePositions(new Date(), readScrollRatio());
     };
 
     const onScrollOrResize = () => {
       if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(readScroll);
+      rafId = window.requestAnimationFrame(applyScrollFrame);
     };
 
-    readScroll();
+    applyScrollFrame();
+    const id = window.setInterval(applyScrollFrame, 5 * 60 * 1000);
     window.addEventListener("scroll", onScrollOrResize, { passive: true });
     window.addEventListener("resize", onScrollOrResize, { passive: true });
 
@@ -114,27 +137,29 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, []);
-
-  const { solarProgress, lunarProgress, sunX, sunY, moonX, moonY } = computeCelestialPositions(
-    now,
-    scrollRatio
-  );
-  const sunriseOpacity = (0.36 - solarProgress * 0.16).toFixed(2);
-  const sunsetOpacity = (0.18 + solarProgress * 0.26).toFixed(2);
-  const moonHorizonOpacity = (0.18 + Math.sin(lunarProgress * Math.PI) * 0.14).toFixed(2);
+  }, [theme]);
 
   if (theme === "light") {
     return (
       <div
+        ref={rootRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 -z-10 overflow-hidden select-none"
+        style={
+          {
+            "--sun-x": "30%",
+            "--sun-y": "24%",
+            "--sunrise-op": "0.32",
+            "--sunset-op": "0.24",
+          } as React.CSSProperties
+        }
       >
         {/* Atmospheric Sunrise -> Midday -> Sunset Cove Sky (scroll-reactive) */}
         <div
           className="absolute inset-0"
           style={{
-            background: `radial-gradient(circle at 12% 16%, rgba(251, 191, 36, ${sunriseOpacity}) 0%, transparent 48%), radial-gradient(circle at 88% 18%, rgba(251, 113, 133, ${sunsetOpacity}) 0%, transparent 50%), radial-gradient(circle at ${sunX.toFixed(1)}% ${(sunY + 8).toFixed(1)}%, rgba(253, 186, 116, 0.22) 0%, transparent 40%), linear-gradient(180deg, rgba(186, 230, 253, 0.56) 0%, rgba(246, 247, 249, 0.84) 48%, rgba(254, 215, 170, 0.34) 84%, rgba(253, 186, 116, 0.42) 100%)`,
+            background:
+              "radial-gradient(circle at 12% 16%, rgba(251, 191, 36, var(--sunrise-op)) 0%, transparent 48%), radial-gradient(circle at 88% 18%, rgba(251, 113, 133, var(--sunset-op)) 0%, transparent 50%), radial-gradient(circle at var(--sun-x) var(--sun-y), rgba(253, 186, 116, 0.22) 0%, transparent 40%), linear-gradient(180deg, rgba(186, 230, 253, 0.56) 0%, rgba(246, 247, 249, 0.84) 48%, rgba(254, 215, 170, 0.34) 84%, rgba(253, 186, 116, 0.42) 100%)",
           }}
         />
 
@@ -147,8 +172,11 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
 
         {/* Crisp Glowing Sun Orb + Warm Sunbeam Halo */}
         <div
-          className="absolute -translate-x-1/2 -translate-y-1/2 transition-[left,top] duration-150 ease-out"
-          style={{ left: `${sunX.toFixed(1)}%`, top: `${sunY.toFixed(1)}%` }}
+          ref={orbRef}
+          className="absolute left-0 top-0 will-change-transform"
+          style={{
+            transform: "translate3d(30vw, 16vh, 0) translate(-50%, -50%)",
+          }}
         >
           <div className="h-64 w-64 rounded-full bg-amber-300/35 blur-3xl" />
           <div
@@ -194,7 +222,8 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
         <div
           className="absolute inset-x-0 bottom-0 h-16"
           style={{
-            background: `radial-gradient(ellipse 36% 90% at ${sunX.toFixed(1)}% 0%, rgba(251, 191, 36, 0.36) 0%, rgba(251, 146, 60, 0.16) 45%, transparent 80%), linear-gradient(180deg, rgba(14, 165, 233, 0.1) 0%, rgba(16, 185, 129, 0.12) 55%, rgba(15, 23, 42, 0.06) 100%)`,
+            background:
+              "radial-gradient(ellipse 36% 90% at var(--sun-x) 0%, rgba(251, 191, 36, 0.36) 0%, rgba(251, 146, 60, 0.16) 45%, transparent 80%), linear-gradient(180deg, rgba(14, 165, 233, 0.1) 0%, rgba(16, 185, 129, 0.12) 55%, rgba(15, 23, 42, 0.06) 100%)",
           }}
         >
           <div className="h-[1px] w-full bg-gradient-to-r from-amber-400/30 via-white/70 to-rose-400/30" />
@@ -205,8 +234,15 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
 
   return (
     <div
+      ref={rootRef}
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 -z-10 overflow-hidden select-none"
+      style={
+        {
+          "--moon-x": "30%",
+          "--moon-horizon-op": "0.26",
+        } as React.CSSProperties
+      }
     >
       {/* Nocturnal Obsidian-to-Midnight Sky + Subtle Aurora Glow */}
       <div
@@ -235,8 +271,11 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
 
       {/* Crescent Moon Orb + Crater Details + Luminous Halo */}
       <div
-        className="absolute -translate-x-1/2 -translate-y-1/2 transition-[left,top] duration-150 ease-out"
-        style={{ left: `${moonX.toFixed(1)}%`, top: `${moonY.toFixed(1)}%` }}
+        ref={orbRef}
+        className="absolute left-0 top-0 will-change-transform"
+        style={{
+          transform: "translate3d(30vw, 16vh, 0) translate(-50%, -50%)",
+        }}
       >
         <div className="h-60 w-60 rounded-full bg-sky-300/15 blur-3xl" />
         <div
@@ -284,7 +323,8 @@ export function CelestialBackdrop({ theme }: { theme: FinTrackTheme }) {
       <div
         className="absolute inset-x-0 bottom-0 h-16"
         style={{
-          background: `radial-gradient(ellipse 32% 90% at ${moonX.toFixed(1)}% 0%, rgba(186, 230, 253, ${moonHorizonOpacity}) 0%, rgba(16, 185, 129, 0.1) 50%, transparent 82%), linear-gradient(180deg, rgba(15, 23, 42, 0.55) 0%, rgba(9, 11, 18, 0.88) 100%)`,
+          background:
+            "radial-gradient(ellipse 32% 90% at var(--moon-x) 0%, rgba(186, 230, 253, var(--moon-horizon-op)) 0%, rgba(16, 185, 129, 0.1) 50%, transparent 82%), linear-gradient(180deg, rgba(15, 23, 42, 0.55) 0%, rgba(9, 11, 18, 0.88) 100%)",
         }}
       >
         <div className="h-[1px] w-full bg-gradient-to-r from-sky-400/15 via-emerald-300/35 to-sky-400/15" />

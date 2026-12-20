@@ -203,7 +203,7 @@ export function GlassShatterOverlay({ burst }: { burst: GlassShatterBurst | null
               ? `linear-gradient(${shard.glintAngle}deg, rgba(24, 24, 31, 0.88) 0%, rgba(13, 13, 15, 0.82) 60%, rgba(255, 255, 255, 0.14) 100%)`
               : `linear-gradient(${shard.glintAngle}deg, rgba(255, 255, 255, 0.9) 0%, rgba(246, 247, 249, 0.84) 60%, rgba(251, 191, 36, 0.16) 100%)`,
           }}
-          className="fixed inset-0 will-change-transform backdrop-blur-[6px]"
+          className="fixed inset-0 will-change-transform"
         >
           <svg
             viewBox="0 0 100 100"

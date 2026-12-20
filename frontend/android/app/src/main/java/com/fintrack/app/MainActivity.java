@@ -143,12 +143,66 @@ public class MainActivity extends BridgeActivity {
                 if (dm != null) {
                     long downloadId = dm.enqueue(request);
                     if (isApk) {
-                        activeApkDownloadId = downloadId;
-                        Toast.makeText(this, "Downloading APK over Wi-Fi...", Toast.LENGTH_SHORT).show();
+                        if (isPrivateLanApkUrl(url)) {
+                            activeApkDownloadId = downloadId;
+                            Toast.makeText(this, "Downloading APK over Wi-Fi...", Toast.LENGTH_SHORT).show();
+                        } else {
+                            activeApkDownloadId = -1L;
+                            Toast.makeText(
+                                this,
+                                "APK saved to Downloads (auto-install restricted to private LAN)",
+                                Toast.LENGTH_SHORT
+                            ).show();
+                        }
                     }
                 }
             });
         }
+    }
+
+    private static boolean isPrivateLanApkUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        String host = Uri.parse(url).getHost();
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(h) || "127.0.0.1".equals(h)) {
+            return true;
+        }
+        String[] parts = h.split("\\.");
+        if (parts.length != 4) {
+            return false;
+        }
+        int[] octets = new int[4];
+        for (int i = 0; i < 4; i++) {
+            if (parts[i].isEmpty() || parts[i].length() > 3) {
+                return false;
+            }
+            for (int j = 0; j < parts[i].length(); j++) {
+                if (!Character.isDigit(parts[i].charAt(j))) {
+                    return false;
+                }
+            }
+            int val = Integer.parseInt(parts[i]);
+            if (val < 0 || val > 255) {
+                return false;
+            }
+            octets[i] = val;
+        }
+        if (octets[0] == 10) {
+            return true;
+        }
+        if (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) {
+            return true;
+        }
+        if (octets[0] == 192 && octets[1] == 168) {
+            return true;
+        }
+        // Tailscale CGNAT (100.64.0.0/10), matching frontend/src/lib/api.ts
+        return octets[0] == 100 && octets[1] >= 64 && octets[1] <= 127;
     }
 
     private final class BackupJsBridge {

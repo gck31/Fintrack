@@ -10,6 +10,10 @@ export function applyThemeToDom(theme: FinTrackTheme): void {
   root.classList.toggle("light", theme === "light");
   root.classList.toggle("dark", theme === "dark");
   root.style.colorScheme = theme;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute("content", theme === "light" ? "#F6F7F9" : "#0D0D0F");
+  }
 }
 
 export function getStoredTheme(): FinTrackTheme {

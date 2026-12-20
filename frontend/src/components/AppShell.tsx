@@ -23,7 +23,13 @@ import {
 import { isNativeCapacitorApp } from "@/lib/api";
 import { getPersonaIconSrc } from "@/lib/arthaAppIcon";
 import { db } from "@/lib/db";
-import { computeBudgetStreak, getSortedMonthLabels, type BudgetStreakInfo } from "@/lib/finance";
+import {
+  CORE_BUDGET_CAP,
+  computeBudgetStreak,
+  getSortedMonthLabels,
+  type BudgetStreakInfo,
+} from "@/lib/finance";
+import { formatINR } from "@/lib/format";
 import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
 import {
   applyThemeToDom,
@@ -45,6 +51,8 @@ const NAV_ITEMS = [
   { href: "/tools", label: "Finance Tools", shortLabel: "Tools", icon: Calculator, isCenter: false },
   { href: "/sync", label: "Sync & Settings", shortLabel: "Settings", icon: Settings, isCenter: false },
 ];
+
+const CORE_BUDGET_CAP_LABEL = formatINR(CORE_BUDGET_CAP, true);
 
 const DESKTOP_NAV_ITEMS = [
   NAV_ITEMS[2],
@@ -70,11 +78,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<FinTrackTheme>("dark");
   const [shatterBurst, setShatterBurst] = useState<GlassShatterBurst | null>(null);
   const shatterTimerRef = useRef<number | null>(null);
+  const localChangeTimerRef = useRef<number | null>(null);
   const [streak, setStreak] = useState<BudgetStreakInfo>({
     streakMonths: 0,
     currentMonthSpend: 0,
     isWithinBudget: true,
-    cap: 96810.25,
+    cap: CORE_BUDGET_CAP,
   });
 
   const refreshMeta = useCallback(async () => {
@@ -196,11 +205,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     const handleOffline = () => setOnline(false);
     const handleDataChanged = () => refreshMeta();
+    const handleLocalChange = () => {
+      if (localChangeTimerRef.current !== null) {
+        window.clearTimeout(localChangeTimerRef.current);
+      }
+      localChangeTimerRef.current = window.setTimeout(() => {
+        localChangeTimerRef.current = null;
+        void refreshMeta();
+      }, 250);
+    };
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("fintrack:synced", handleDataChanged);
-    window.addEventListener("fintrack:local-change", handleDataChanged);
+    window.addEventListener("fintrack:local-change", handleLocalChange);
 
     let disposed = false;
     let backListenerHandle: { remove: () => Promise<void> } | null = null;
@@ -231,7 +249,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("fintrack:synced", handleDataChanged);
-      window.removeEventListener("fintrack:local-change", handleDataChanged);
+      window.removeEventListener("fintrack:local-change", handleLocalChange);
+      if (localChangeTimerRef.current !== null) {
+        window.clearTimeout(localChangeTimerRef.current);
+        localChangeTimerRef.current = null;
+      }
       if (onControllerChange && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
       }
@@ -355,7 +377,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 />
                 <span>{item.label}</span>
                 {item.href === "/sync" && pendingCount > 0 && (
-                  <span className="ml-auto rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-black">
+                  <span className="ml-auto rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-mono font-bold tabular-nums text-black">
                     {pendingCount}
                   </span>
                 )}
@@ -367,7 +389,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="p-4 border-t border-white/[0.06] space-y-3">
           {/* Duolingo-style Budget Streak Pill */}
           <div
-            title={`Consecutive months with Core Active spend ≤ ₹96,810.25`}
+            title={`Consecutive months with Core Active spend ≤ ${CORE_BUDGET_CAP_LABEL}`}
             className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between ${
               streak.isWithinBudget
                 ? "bg-gradient-to-r from-amber-500/15 via-emerald-500/10 to-[#16161A] border-amber-500/30"
@@ -382,7 +404,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               />
               <div>
                 <div className="text-xs font-bold text-white">Budget Streak</div>
-                <div className="text-[10px] text-zinc-400">Core ≤ ₹96,810.25</div>
+                <div className="text-[10px] text-zinc-400">Core ≤ {CORE_BUDGET_CAP_LABEL}</div>
               </div>
             </div>
             <span
@@ -453,7 +475,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-zinc-700" />}
               </button>
               <span
-                title="Consecutive months Core Active ≤ ₹96,810.25"
+                title={`Consecutive months Core Active ≤ ${CORE_BUDGET_CAP_LABEL}`}
                 className={`min-h-[40px] inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-mono font-bold border ${
                   streak.isWithinBudget
                     ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
@@ -465,6 +487,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
               <button
                 onClick={() => triggerSync(false)}
+                aria-label={
+                  syncing
+                    ? "Syncing with laptop SQLite"
+                    : pendingCount > 0
+                    ? `Sync now (${pendingCount} unsynced changes)`
+                    : online
+                    ? "Sync now"
+                    : "Offline — tap to retry sync"
+                }
                 className="relative overflow-hidden min-h-[40px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
               >
                 <PondRipple tone="emerald" />
@@ -531,6 +562,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => navigator.vibrate?.(10)}
                 className="relative flex flex-col items-center justify-center min-h-[44px] min-w-[44px] h-12 rounded-xl active:scale-95 transition-transform"
               >
                 {active && (

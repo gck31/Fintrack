@@ -12,8 +12,8 @@ Perform a thorough, read-only UI/UX audit of FinTrack's Next.js + Tailwind CSS +
 ## Target Scope
 
 Inspect the frontend shell, views, sensory overlays, shared utilities, styles, and service worker:
-- `frontend/src/app/layout.tsx`, `frontend/src/app/globals.css`, and route entrypoints (`/`, `/cards`, `/expenses`, `/tools`, `/sync`, `/modes`)
-- `frontend/src/components/AppShell.tsx` (5-tab bottom bar: `Wallet` · `Expenses` · `Home` · `Tools` · `Sync`)
+- `frontend/src/app/layout.tsx`, `frontend/src/app/globals.css`, and route entrypoints (`/`, `/cards`, `/expenses`, `/tools`, `/sync`; `/modes` redirects to `/cards?tab=vault`)
+- `frontend/src/components/AppShell.tsx` (5-tab bottom bar: `Wallet` · `Expenses` · `Home` · `Tools` · `Settings` [`/sync`])
 - `frontend/src/components/HomeCommandCenter.tsx` (Companion Avatar, `★` Pinned Favorites live telemetry, Quick-Action Dock, `⌘K` Quick Search)
 - `frontend/src/components/CelestialBackdrop.tsx`, `GlassShatterOverlay.tsx`, `LiquidPourOverlay.tsx`, `PondRipple.tsx`
 - `frontend/src/components/DashboardView.tsx`, `RotaryCategoryDialer.tsx`, `CategoryChart.tsx`, `TagColorModal.tsx`, `HelpUI.tsx`, `FavoriteStarButton.tsx`
@@ -21,7 +21,7 @@ Inspect the frontend shell, views, sensory overlays, shared utilities, styles, a
 - `frontend/src/components/FinanceToolsView.tsx` (reorderable 8-tool suite) and `frontend/src/components/tools/*` (`DailyLedgerTool.tsx`, `GoalProfilesView.tsx`, `LoanProfilesSection.tsx`, `RealValueProjectorView.tsx`, and `StrategyLedgerTool.tsx`)
 - `frontend/src/components/SyncExportView.tsx` (Bidirectional + 1-Way Force Sync & Schema-Validated JSON Backup/Restore)
 - `frontend/src/lib/db.ts` (Dexie `v9` `storesV9`, including `sector` on `strategy_holdings_cmp`), `sync.ts`, `strategyLedger.ts`, `favorites.ts`, `format.ts`, `colors.ts`, `theme.ts`, `version.ts`
-- `frontend/public/sw.js` (`fintrack-pwa-v35` baseline) and `frontend/public/manifest.json`
+- `frontend/public/sw.js` (`fintrack-pwa-v56` baseline) and `frontend/public/manifest.json`
 - Backend sync/quote contract (`backend/app/database.py`, `backend/app/quotes.py`, `backend/app/main.py` — `investment_strategies`, `strategy_trades`, `strategy_holdings_cmp`, `strategy_quote_cache` with `sector`, and `POST /api/strategy-ledger/quotes` for multi-source Auto-CMP via `yfinance` + `IndianAPI` / `Twelve Data` + `USD/INR` FX)
 
 ---
@@ -29,7 +29,7 @@ Inspect the frontend shell, views, sensory overlays, shared utilities, styles, a
 ## The 6 Audit Pillars
 
 ### 1. Hop-Count, Progressive Disclosure & Navigation Stack Check (`<= 3 Hops` Rule)
-- **5-Tab Architecture & Home Command Center:** Verify the centered 5-tab bar (`Wallet` `/cards` · `Expenses` `/expenses` · **`Home` `/`** · `Tools` `/tools` · `Sync` `/sync`) and confirm `Home` leads with the Companion Avatar, `★` Pinned Favorites live telemetry, Quick-Action Dock, and `⌘K` Quick Search without clutter.
+- **5-Tab Architecture & Home Command Center:** Verify the centered 5-tab bar (`Wallet` `/cards` · `Expenses` `/expenses` · **`Home` `/`** · `Tools` `/tools` · `Settings` `/sync`) and confirm `Home` leads with the Companion Avatar, `★` Pinned Favorites live telemetry, Quick-Action Dock, and `⌘K` Quick Search without clutter.
 - **Journey-First Progressive Disclosure:** Flag secondary KPIs, filters, rules, or multi-card summaries dumped above the fold; primary views must lead with one calm hero + progressive drill-down sheets.
 - **Hop-count discipline:** Trace every primary user flow from `Home` (`/`) or any bottom-bar tab (`/cards`, `/expenses`, `/tools`, `/sync`) to its terminal action (mark expense paid, edit month amount, log card payment, adjust wallet balance, log daily ledger entry, log strategy action / inspect Strategy Ledger holdings, sorting, 4-chart `What-If & Analytics`, or `Per Unit` / `Total Payout` dividends, save loan/goal profile, run Bidirectional/1-Way Force Sync or schema-validated JSON backup/restore). Flag any flow exceeding **3 hops** (4 max in rare edge cases) or forcing repetitive sub-tab switching.
 - **Strict Gesture Ownership & 2-Way Stitching:**
@@ -63,7 +63,7 @@ Inspect the frontend shell, views, sensory overlays, shared utilities, styles, a
 - **Horizontal overflow:** Verify flex/grid children inside cards, headers, tables, and carousels use `min-w-0`, `max-w-full`, `truncate`, `overflow-x-clip` / `overflow-x-auto`.
 - **Numeric alignment:** Flag currency amounts, percentages, counts, timestamps, version badges, and live KPI readouts that animate or align in columns/cards without `tabular-nums`.
 - **UTF-8 / Mojibake hygiene:** Scan all TSX/TS/CSS/JS/JSON/MD/MDC files for broken UTF-8 sequences (`Ã`, `â‚¹`, `Â·`, `â€”`, `\uFFFD`) affecting symbols like `₹`, `·`, `—`, `→`, `←`, `↔`, `≤`, `★`, `⌘K`, or `⇄`.
-- **Service Worker & version sync:** Inspect `frontend/public/sw.js` (`CACHE_NAME` `fintrack-pwa-v35` baseline, `APP_ROUTES`, `CORE_ASSETS`, `fetch` strategies) against `frontend/src/app/` routes, `frontend/src/lib/db.ts` (Dexie `v9` `storesV9` including `sector` on `strategy_holdings_cmp`), `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`), `frontend/android/app/build.gradle` (`versionCode`, `versionName`), and `backend/app/main.py` APK fallback order for stale versions or unbusted cache risk.
+- **Service Worker & version sync:** Inspect `frontend/public/sw.js` (`CACHE_NAME` `fintrack-pwa-v56` baseline, `APP_ROUTES`, `CORE_ASSETS`, `fetch` strategies) against `frontend/src/app/` routes, `frontend/src/lib/db.ts` (Dexie `v9` `storesV9` including `sector` on `strategy_holdings_cmp`), `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`), `frontend/android/app/build.gradle` (`versionCode`, `versionName`), and `backend/app/main.py` APK fallback order for stale versions or unbusted cache risk.
 
 ### 4. Dark & Light Theme Parity (`globals.css` & `.keep-dark-card`)
 - Cross-reference utility classes used in components against `html.light` overrides in `frontend/src/app/globals.css`.

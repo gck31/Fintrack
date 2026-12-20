@@ -34,10 +34,10 @@ export const viewport: Viewport = {
   themeColor: "#0D0D0F",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
 };
+
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("fintrack_theme");var isLight=t==="light";var r=document.documentElement;r.classList.toggle("light",isLight);r.classList.toggle("dark",!isLight);r.style.colorScheme=isLight?"light":"dark";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",isLight?"#F6F7F9":"#0D0D0F");}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -46,6 +46,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable} dark`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-[#0D0D0F] font-sans text-zinc-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
         <AppShell>{children}</AppShell>
       </body>
