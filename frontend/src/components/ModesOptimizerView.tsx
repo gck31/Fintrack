@@ -593,7 +593,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
                       key={preset}
                       type="button"
                       onClick={() => setNewWalletName(preset)}
-                      className={`min-h-[34px] rounded-xl px-2.5 py-1 text-xs font-medium border transition ${
+                      className={`min-h-[40px] rounded-xl px-2.5 py-1 text-xs font-medium border transition ${
                         newWalletName === preset
                           ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
                           : "bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:text-white"

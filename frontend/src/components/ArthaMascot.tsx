@@ -392,7 +392,7 @@ export function ArthaMascot({
     });
   }, []);
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (reducedMotion || e.pointerType === "touch") return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -497,23 +497,27 @@ export function ArthaMascot({
         </motion.div>
       )}
 
-      {/* Interactive 3D-Tilted Mascot Button with Tap-to-Poke Spring Squish */}
-      <motion.button
-        type="button"
-        onClick={handleClick}
+      {/* Outer 3D-Tilt Wrapper (isolated from Framer squish/whileTap transforms) */}
+      <div
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
-        whileTap={reducedMotion ? undefined : { scaleX: 1.12, scaleY: 0.86 }}
-        animate={squishControls}
-        aria-label={ariaLabel || defaultLabel}
         style={{
           transform: reducedMotion
             ? undefined
             : `perspective(600px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
           transition: "transform 160ms ease-out",
         }}
-        className={`relative cursor-pointer min-h-[44px] min-w-[44px] ${dims} flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-3xl`}
+        className="inline-flex"
       >
+        {/* Interactive Mascot Button with Tap-to-Poke Spring Squish */}
+        <motion.button
+          type="button"
+          onClick={handleClick}
+          whileTap={reducedMotion ? undefined : { scaleX: 1.12, scaleY: 0.86 }}
+          animate={squishControls}
+          aria-label={ariaLabel || defaultLabel}
+          className={`relative cursor-pointer min-h-[44px] min-w-[44px] ${dims} flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-3xl`}
+        >
         {/* Mood Aura Ring */}
         <motion.div
           aria-hidden="true"
@@ -590,7 +594,8 @@ export function ArthaMascot({
           }}
           className="artha-ground-shadow h-2.5 w-16 rounded-full blur-[2px] -mt-1"
         />
-      </motion.button>
+        </motion.button>
+      </div>
 
       {/* Subtle Mood Pill (Presenter mode & Menu only so Roam stays calm) */}
       {mode !== "roam" && (

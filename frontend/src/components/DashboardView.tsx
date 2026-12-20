@@ -881,7 +881,7 @@ export function DashboardView() {
 
             <button
               onClick={() => handleTogglePaid(resolved)}
-              className={`min-w-[78px] rounded-xl px-3 py-1.5 text-xs font-semibold border transition active:scale-95 ${
+              className={`min-h-[44px] min-w-[78px] rounded-xl px-3 py-1.5 text-xs font-semibold border transition active:scale-95 ${
                 isPaid
                   ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
                   : "bg-white/[0.04] border-white/[0.1] text-zinc-400 hover:text-white"
@@ -958,7 +958,7 @@ export function DashboardView() {
                 type="button"
                 whileTap={{ scale: 0.92 }}
                 onClick={() => handleTogglePaid(resolved)}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition ${
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition ${
                   isPaid
                     ? "bg-emerald-500 border-emerald-400 text-black"
                     : "bg-white/[0.05] border-white/15 text-zinc-300"
@@ -1037,7 +1037,7 @@ export function DashboardView() {
                       selectMonth(group.months[0]);
                     }
                   }}
-                  className={`shrink-0 min-h-[34px] rounded-xl px-3 py-1 text-xs font-mono font-bold border transition ${
+                  className={`shrink-0 min-h-[40px] rounded-xl px-3 py-1 text-xs font-mono font-bold border transition ${
                     activeYear
                       ? "bg-white/15 border-white/25 text-white"
                       : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
@@ -1082,7 +1082,7 @@ export function DashboardView() {
                 key={m}
                 type="button"
                 onClick={() => selectMonth(m)}
-                className={`shrink-0 min-h-[34px] rounded-xl px-3 py-1 text-xs font-mono font-semibold transition inline-flex items-center gap-1 ${
+                className={`shrink-0 min-h-[40px] rounded-xl px-3 py-1 text-xs font-mono font-semibold transition inline-flex items-center gap-1 ${
                   active
                     ? "bg-emerald-500 text-black font-bold shadow-md shadow-emerald-500/25"
                     : isSettled
@@ -1196,7 +1196,7 @@ export function DashboardView() {
           <button
             type="button"
             onClick={() => setMobileViewMode("dialer")}
-            className={`min-h-[34px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`min-h-[40px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
               mobileViewMode === "dialer"
                 ? "bg-emerald-500 text-black shadow-sm"
                 : "text-zinc-400 hover:text-zinc-200"
@@ -1208,7 +1208,7 @@ export function DashboardView() {
           <button
             type="button"
             onClick={() => setMobileViewMode("list")}
-            className={`min-h-[34px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`min-h-[40px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
               mobileViewMode === "list"
                 ? "bg-emerald-500 text-black shadow-sm"
                 : "text-zinc-400 hover:text-zinc-200"
@@ -1256,7 +1256,10 @@ export function DashboardView() {
           {categoryFilter && (
             <button
               type="button"
-              onClick={() => setCategoryFilter(null)}
+              onClick={() => {
+                setCategoryFilter(null);
+                setDialerCategory("All");
+              }}
               className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-amber-300"
             >
               <span>{categoryFilter}</span>
@@ -1288,7 +1291,10 @@ export function DashboardView() {
               <RotaryCategoryDialer
                 slots={dialerSlots}
                 activeSlotId={dialerCategory}
-                onSelectSlot={setDialerCategory}
+                onSelectSlot={(id) => {
+                  setDialerCategory(id);
+                  setCategoryFilter(id === "All" ? null : id);
+                }}
                 items={dialerItems}
                 selectedMonth={selectedMonth}
                 onTogglePaid={handleTogglePaid}
@@ -1700,7 +1706,7 @@ export function DashboardView() {
                       key={String(tab.key)}
                       type="button"
                       onClick={() => setTierFilter(tab.key as number | "all")}
-                      className={`min-h-[38px] rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition ${
+                      className={`min-h-[40px] rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition ${
                         tierFilter === tab.key
                           ? "bg-white/15 text-white border-white/25"
                           : "bg-white/[0.03] text-zinc-400 border-white/[0.06] hover:text-zinc-200"
@@ -1723,7 +1729,7 @@ export function DashboardView() {
                       key={st}
                       type="button"
                       onClick={() => setStatusFilter(st)}
-                      className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-semibold capitalize border transition ${
+                      className={`min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-semibold capitalize border transition ${
                         statusFilter === st
                           ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/35"
                           : "bg-white/[0.03] text-zinc-400 border-white/[0.06] hover:text-zinc-200"
@@ -1737,7 +1743,7 @@ export function DashboardView() {
                     onClick={() =>
                       setStatusFilter(statusFilter === "archived" ? "all" : "archived")
                     }
-                    className={`min-h-[38px] inline-flex items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+                    className={`min-h-[40px] inline-flex items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
                       statusFilter === "archived"
                         ? "bg-amber-500/20 text-amber-300 border-amber-500/35"
                         : "bg-white/[0.03] text-zinc-400 border-white/[0.06] hover:text-zinc-200"
@@ -1763,7 +1769,7 @@ export function DashboardView() {
                           key={chip.key}
                           type="button"
                           onClick={() => setModeFilter("all")}
-                          className={`min-h-[34px] rounded-full px-3 py-1 text-xs font-semibold border transition ${
+                          className={`min-h-[40px] rounded-full px-3 py-1 text-xs font-semibold border transition ${
                             active
                               ? "bg-white/15 border-white/30 text-white"
                               : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
@@ -1785,7 +1791,7 @@ export function DashboardView() {
                             ? { ...pillStyle, boxShadow: `0 0 0 1px ${hex}` }
                             : { ...pillStyle, opacity: 0.8 }
                         }
-                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border transition hover:opacity-100"
+                        className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold border transition hover:opacity-100"
                       >
                         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: hex }} />
                         {chip.label}

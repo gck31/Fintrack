@@ -1,5 +1,5 @@
-const CACHE_NAME = "fintrack-pwa-v57";
-const RUNTIME_CACHE_NAME = "fintrack-pwa-v57-runtime";
+const CACHE_NAME = "fintrack-pwa-v58";
+const RUNTIME_CACHE_NAME = "fintrack-pwa-v58-runtime";
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_RUNTIME_ENTRIES = 60;
 

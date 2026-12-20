@@ -51,7 +51,7 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
           {selectedCategory && (
             <button
               onClick={() => onSelectCategory(null)}
-              className="text-xs text-emerald-400 hover:text-emerald-300 font-medium"
+              className="min-h-[40px] px-2 -mr-2 inline-flex items-center text-xs text-emerald-400 hover:text-emerald-300 font-medium"
             >
               Clear filter
             </button>
@@ -112,7 +112,7 @@ export function CategoryChart({ slices, selectedCategory, onSelectCategory }: Ca
               onClick={() =>
                 onSelectCategory(selectedCategory === seg.category ? null : seg.category)
               }
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] border transition ${
+              className={`min-h-[40px] flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] border transition ${
                 selectedCategory === seg.category
                   ? "bg-white/10 border-white/25 text-white"
                   : "bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200"

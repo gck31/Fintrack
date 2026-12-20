@@ -128,16 +128,20 @@ const CARD_THEME_OPTIONS = [
   { value: "default", label: "Graphite" },
 ];
 
+const CARDS_STAGE_STORAGE_KEY = "fintrack_cards_stage_v1";
+
 interface StackCardReorderItemProps {
   card: CreditCardRecord;
   index: number;
   total: number;
   effectiveDue: number;
+  isPaid: boolean;
   isSelected: boolean;
   isReordering: boolean;
   onStartReorder: (id: string) => void;
   onEndReorder: () => void;
   onOpenCard: (index: number) => void;
+  onMarkPaid: (card: CreditCardRecord) => void;
 }
 
 function StackCardReorderItem({
@@ -145,31 +149,17 @@ function StackCardReorderItem({
   index,
   total,
   effectiveDue,
+  isPaid,
   isSelected,
   isReordering,
   onStartReorder,
   onEndReorder,
   onOpenCard,
+  onMarkPaid,
 }: StackCardReorderItemProps) {
   const dragControls = useDragControls();
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pointerOriginRef = useRef<{ x: number; y: number; moved: boolean; triggeredHold: boolean }>({
-    x: 0,
-    y: 0,
-    moved: false,
-    triggeredHold: false,
-  });
-
-  const clearHoldTimer = () => {
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-  };
-
-  useEffect(() => () => clearHoldTimer(), []);
-
   const isFront = index === total - 1;
+  const showInlinePay = effectiveDue > 0 && !isPaid;
 
   return (
     <Reorder.Item
@@ -180,45 +170,12 @@ function StackCardReorderItem({
       onDragEnd={onEndReorder}
       whileDrag={{ scale: 1.03, zIndex: 99 }}
       style={{ zIndex: isReordering ? 99 : index + 1 }}
-      onPointerDown={(e) => {
-        const nativeEvt = e;
-        pointerOriginRef.current = {
-          x: e.clientX,
-          y: e.clientY,
-          moved: false,
-          triggeredHold: false,
-        };
-        clearHoldTimer();
-        holdTimerRef.current = setTimeout(() => {
-          if (!pointerOriginRef.current.moved) {
-            pointerOriginRef.current.triggeredHold = true;
-            triggerHaptic(16);
-            onStartReorder(card.id);
-            try {
-              dragControls.start(nativeEvt);
-            } catch {
-              // Ignore if pointer already lifted
-            }
-          }
-        }, 250);
-      }}
-      onPointerMove={(e) => {
-        const st = pointerOriginRef.current;
-        if (!st.triggeredHold && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8) {
-          st.moved = true;
-          clearHoldTimer();
-        }
-      }}
-      onPointerUp={() => clearHoldTimer()}
-      onPointerCancel={() => clearHoldTimer()}
       onClick={(e) => {
         e.stopPropagation();
-        if (pointerOriginRef.current.triggeredHold || pointerOriginRef.current.moved) {
-          return;
-        }
+        if (isReordering) return;
         onOpenCard(index);
       }}
-      className={`keep-dark-card relative w-full text-left rounded-2xl border p-4 bg-gradient-to-br ${cardGradient(
+      className={`keep-dark-card relative w-full text-left rounded-2xl border p-3 sm:p-4 bg-gradient-to-br ${cardGradient(
         card
       )} shadow-[0_-6px_20px_rgba(0,0,0,0.55)] cursor-pointer select-none min-h-[120px] transition-shadow ${
         index > 0 ? "-mt-14" : ""
@@ -230,42 +187,60 @@ function StackCardReorderItem({
           : ""
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <button
             type="button"
             aria-label={`Reorder ${card.card}`}
             onPointerDown={(e) => {
               e.stopPropagation();
-              clearHoldTimer();
-              pointerOriginRef.current.triggeredHold = true;
               triggerHaptic(14);
               onStartReorder(card.id);
               dragControls.start(e);
             }}
             onClick={(e) => e.stopPropagation()}
-            className="touch-none p-1 -ml-1 rounded-md text-zinc-400 hover:text-white cursor-grab active:cursor-grabbing shrink-0"
+            className="touch-none min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-grab active:cursor-grabbing shrink-0"
           >
-            <GripVertical className="h-3.5 w-3.5" />
+            <GripVertical className="h-4 w-4" />
           </button>
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-zinc-200 shrink-0">
+          <span
+            className={`rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-zinc-200 shrink-0 ${
+              showInlinePay ? "hidden min-[400px]:inline-block" : ""
+            }`}
+          >
             {card.network || "CARD"}
           </span>
           <span className="text-sm font-bold text-white truncate">{card.card}</span>
         </div>
 
-        <span className="text-sm font-bold font-mono tabular-nums text-white shrink-0">
-          {formatINR(effectiveDue)}
-        </span>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <span className="text-sm font-bold font-mono tabular-nums text-white shrink-0">
+            {formatINR(effectiveDue)}
+          </span>
+          {showInlinePay && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkPaid(card);
+              }}
+              aria-label={`Pay ${card.card}`}
+              className="min-h-[40px] px-3 inline-flex items-center justify-center rounded-xl bg-amber-500 hover:bg-amber-400 border border-amber-300/60 text-xs font-bold text-black shadow-md shadow-amber-500/20 active:scale-95 transition shrink-0"
+            >
+              Pay
+            </button>
+          )}
+        </div>
       </div>
 
       {isFront && (
-        <div className="mt-7 flex items-end justify-between text-[11px] text-zinc-300">
-          <span className="inline-flex items-center gap-1 text-zinc-400">
+        <div className="mt-6 flex items-end justify-between gap-2 text-[11px] text-zinc-300">
+          <span className="inline-flex items-center gap-1 text-zinc-400 truncate">
             Stmt {ordinalDay(card.statement_gen)} · Due {ordinalDay(card.bill_due)}
           </span>
-          <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-            Tap to open · Hold to reorder <ChevronRight className="h-3.5 w-3.5" />
+          <span className="inline-flex items-center gap-1 font-semibold text-emerald-300 shrink-0">
+            Tap to open · Drag ⠿ to reorder <ChevronRight className="h-3.5 w-3.5" />
           </span>
         </div>
       )}
@@ -313,7 +288,32 @@ export function CardsVaultView() {
   const latestCardsRef = useRef<CreditCardRecord[]>([]);
   const stage1TouchRef = useRef({ startX: 0, startY: 0, atTop: false });
   const stage1BorderTapRef = useRef(0);
+  const stageHydratedRef = useRef(false);
+  const stage2DragControls = useDragControls();
   const guide = useSectionGuide("cards");
+
+  // Hydration-safe session persistence for mobileStage (capped at 0 | 1)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = window.sessionStorage.getItem(CARDS_STAGE_STORAGE_KEY);
+      if (saved === "1") {
+        setMobileStage(1);
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    stageHydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!stageHydratedRef.current || typeof window === "undefined") return;
+    try {
+      window.sessionStorage.setItem(CARDS_STAGE_STORAGE_KEY, mobileStage >= 1 ? "1" : "0");
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, [mobileStage]);
 
   const loadVault = useCallback(async () => {
     const [list, logs, nv] = await Promise.all([
@@ -891,8 +891,8 @@ export function CardsVaultView() {
             heading="Cards Vault Quick Guide"
             items={[
               {
-                title: "Royal Vault & Hold-to-Reorder",
-                desc: "Tap or swipe up to unseal the Royal Vault. Hold & drag cards in the stack to reorder them; pull down or double-tap the stack border to seal.",
+                title: "Royal Vault & Drag-to-Reorder",
+                desc: "Tap to unseal the Royal Vault. Drag ⠿ on cards in the stack to reorder them; pull down or double-tap the stack border to seal.",
               },
               {
                 title: "4-Way Focused Card Deck",
@@ -936,12 +936,6 @@ export function CardsVaultView() {
               }}
               exit={{ opacity: 0, scale: 1.04, y: -12 }}
               transition={{ duration: 0.32, ease: "easeOut" }}
-              onPanEnd={(_, info) => {
-                if (info.offset.y < -36 || info.velocity.y < -260) {
-                  openEnvelope();
-                }
-              }}
-              className="touch-pan-x"
             >
               <button
                 type="button"
@@ -1022,7 +1016,7 @@ export function CardsVaultView() {
                 {/* Bottom Unseal Hint */}
                 <div className="relative z-10 flex items-center justify-center gap-1.5 text-[11px] font-medium text-zinc-400">
                   <ChevronUp className="h-3.5 w-3.5 text-amber-400 animate-bounce" />
-                  <span>Tap or swipe up to unseal vault</span>
+                  <span>Tap to unseal vault</span>
                 </div>
               </button>
             </motion.div>
@@ -1127,12 +1121,12 @@ export function CardsVaultView() {
               ) : (
                 <div
                   onClick={handleStage1BorderTap}
-                  className="obsidian-card rounded-3xl p-4 space-y-3"
+                  className="obsidian-card rounded-3xl p-3 sm:p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-300">
                       <Layers className="h-3.5 w-3.5 text-amber-400" />
-                      Tap card to focus · Hold to reorder
+                      Tap card to focus · Drag ⠿ to reorder
                     </span>
                     <span>Pull ↓ to seal</span>
                   </div>
@@ -1154,6 +1148,7 @@ export function CardsVaultView() {
                           index={idx}
                           total={cards.length}
                           effectiveDue={effDue}
+                          isPaid={Boolean(card.payment_status)}
                           isSelected={idx === safeStackIndex}
                           isReordering={reorderingCardId === card.id}
                           onStartReorder={(id) => setReorderingCardId(id)}
@@ -1163,6 +1158,7 @@ export function CardsVaultView() {
                             setActiveStackIndex(selectedIdx);
                             setMobileStage(2);
                           }}
+                          onMarkPaid={handleMarkPaid}
                         />
                       );
                     })}
@@ -1232,9 +1228,22 @@ export function CardsVaultView() {
                     exit={{ opacity: 0, x: swipeDir * -64, scale: 0.96 }}
                     transition={{ type: "spring", stiffness: 360, damping: 30 }}
                     drag
+                    dragListener={false}
+                    dragControls={stage2DragControls}
                     dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
                     dragElastic={0.45}
                     dragSnapToOrigin
+                    onPointerDown={(e) => {
+                      const target = e.target as HTMLElement | null;
+                      if (
+                        target?.closest(
+                          "button, a, input, select, textarea, [data-no-card-drag='true']"
+                        )
+                      ) {
+                        return;
+                      }
+                      stage2DragControls.start(e);
+                    }}
                     onDragEnd={handleStage2DragEnd}
                     whileDrag={{ scale: 0.985 }}
                     className={`keep-dark-card touch-none select-none cursor-grab active:cursor-grabbing rounded-3xl border p-6 bg-gradient-to-br ${cardGradient(
@@ -1290,7 +1299,7 @@ export function CardsVaultView() {
                           e.stopPropagation();
                           handleMarkPaid(activeCard);
                         }}
-                        className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition active:scale-95 ${
+                        className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition active:scale-95 ${
                           activeCard.payment_status &&
                           (parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
                             0) === 0
@@ -1611,7 +1620,7 @@ export function CardsVaultView() {
                       <button
                         type="button"
                         onClick={() => handleMarkPaid(card)}
-                        className={`min-h-[40px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                        className={`min-h-[44px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                           isPaid && effectiveDue === 0
                             ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35"
                             : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35"
@@ -1952,7 +1961,7 @@ export function CardsVaultView() {
                           type="button"
                           onClick={() => handleDeleteCardRule(rule)}
                           aria-label="Delete routing rule"
-                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-rose-400 shrink-0"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-rose-400 shrink-0"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

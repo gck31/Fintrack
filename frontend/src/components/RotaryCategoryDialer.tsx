@@ -92,7 +92,8 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
   const scale = useTransform(rotationMV, (rot) => {
     const dist = Math.abs(baseAngle + rot);
     if (dist > 85) return 0.72;
-    return 1.08 - (dist / 85) * 0.3;
+    const computed = 1.08 - (dist / 85) * 0.3;
+    return dist <= STEP_DEG * 2 ? Math.max(0.9, computed) : computed;
   });
 
   const opacity = useTransform(rotationMV, (rot) => {
@@ -120,7 +121,7 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
         translateX: "-50%",
         translateY: "-50%",
       }}
-      className={`absolute z-10 flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors select-none ${
+      className={`absolute z-10 min-h-[40px] flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors select-none before:absolute before:-inset-1 before:content-[''] ${
         isActive
           ? "bg-emerald-500/20 border-emerald-400/70 text-white shadow-[0_0_16px_rgba(16,185,129,0.28)]"
           : "bg-[#16161A] border-white/10 text-zinc-300 hover:border-white/25"
@@ -282,6 +283,14 @@ export function RotaryCategoryDialer({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Protect Android system edge-back gesture zones (24px left/right edges)
+    if (
+      typeof window !== "undefined" &&
+      (e.clientX < 24 || e.clientX > window.innerWidth - 24)
+    ) {
+      return;
+    }
+
     animControlsRef.current?.stop();
     const targetEl = e.target as HTMLElement | null;
     const pressedSlotId = targetEl?.closest("[data-slot-id]")?.getAttribute("data-slot-id") || null;
@@ -373,13 +382,9 @@ export function RotaryCategoryDialer({
         const relX = e.clientX - (rect.left + rect.width / 2);
         const relY = e.clientY - (rect.top + WHEEL_CENTER_Y);
         const isCenterHub = Math.hypot(relX, relY) <= 68;
-        if (isCenterHub || relX >= 0) {
+        if (isCenterHub) {
           const nextIdx = (activeIndex + 1) % slots.length;
           snapToIndex(nextIdx, true);
-          if (slots.length <= 1) onHaptic?.();
-        } else {
-          const prevIdx = (activeIndex - 1 + slots.length) % slots.length;
-          snapToIndex(prevIdx, true);
           if (slots.length <= 1) onHaptic?.();
         }
       }
@@ -389,6 +394,26 @@ export function RotaryCategoryDialer({
     const projected = clamp(rotationMV.get() + st.velocityDegPerMs * 130, minRot, maxRot);
     const targetIdx = clamp(Math.round(-projected / STEP_DEG), 0, Math.max(0, slots.length - 1));
     snapToIndex(targetIdx, true);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    if (!isDraggingRef.current || st.pointerId !== e.pointerId) return;
+    isDraggingRef.current = false;
+
+    if (st.captured) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors
+      }
+      st.captured = false;
+    }
+    st.hasMoved = false;
+    st.pressedSlotId = null;
+    st.pointerId = -1;
+
+    snapToIndex(activeIndex, false);
   };
 
   const handleWheelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -520,7 +545,7 @@ export function RotaryCategoryDialer({
                           onTogglePaid(resolved);
                         }}
                         aria-label={isPaid ? `Mark ${exp.expense} unpaid` : `Mark ${exp.expense} paid`}
-                        className={`min-h-[40px] min-w-[40px] h-10 w-10 rounded-xl flex items-center justify-center border transition ${
+                        className={`min-h-[44px] min-w-[44px] h-11 w-11 rounded-xl flex items-center justify-center border transition ${
                           isPaid
                             ? "bg-emerald-500 border-emerald-400 text-black shadow-md shadow-emerald-500/20"
                             : "bg-white/[0.05] border-white/15 text-zinc-500 hover:border-emerald-500/50"
@@ -548,7 +573,7 @@ export function RotaryCategoryDialer({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
+        onPointerCancel={handlePointerCancel}
         style={{ height: WHEEL_VIEWPORT_HEIGHT }}
         className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 shrink-0 w-full overflow-hidden rounded-b-2xl select-none touch-none border-t border-white/[0.07] bg-[#0D0D0F]/80 backdrop-blur-md cursor-grab active:cursor-grabbing focus:outline-none"
       >
