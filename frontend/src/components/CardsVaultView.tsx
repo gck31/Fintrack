@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, Reorder, motion, useDragControls, type PanInfo } from "framer-motion";
+import {
+  AnimatePresence,
+  Reorder,
+  motion,
+  useDragControls,
+  useMotionValue,
+  useTransform,
+  type PanInfo,
+} from "framer-motion";
 import {
   AlertTriangle,
   Award,
@@ -45,7 +53,11 @@ import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./Hel
 import { BottomSheet } from "./BottomSheet";
 import { FinTrackSelect } from "./FinTrackSelect";
 import { ModesOptimizerView } from "./ModesOptimizerView";
-import { OdometerNumber, useZeroTransitionSheen } from "./OdometerNumber";
+import {
+  OdometerNumber,
+  usePrefersReducedMotion,
+  useZeroTransitionSheen,
+} from "./OdometerNumber";
 import { PondRipple } from "./PondRipple";
 
 function CardUtilizationBar({
@@ -78,6 +90,241 @@ function CardUtilizationBar({
         />
       )}
     </div>
+  );
+}
+
+function ClearedSealBadge({
+  effectiveDue,
+  sheenToken,
+  reducedMotion,
+}: {
+  effectiveDue: number;
+  sheenToken: number;
+  reducedMotion: boolean;
+}) {
+  if (effectiveDue !== 0) return null;
+  const shouldStamp = !reducedMotion && sheenToken > 0;
+  return (
+    <span
+      key={shouldStamp ? `stamp-${sheenToken}` : "steady"}
+      data-card-cleared-seal="true"
+      className={`inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.22)] shrink-0 ${
+        shouldStamp ? "card-cleared-stamp" : ""
+      }`}
+    >
+      <span aria-hidden="true">✓</span>
+      <span>Cleared</span>
+    </span>
+  );
+}
+
+function CardClearedShimmer({
+  sheenToken,
+  reducedMotion,
+  roundedClass = "rounded-3xl",
+}: {
+  sheenToken: number;
+  reducedMotion: boolean;
+  roundedClass?: string;
+}) {
+  if (reducedMotion || sheenToken <= 0) return null;
+  return (
+    <span
+      key={sheenToken}
+      aria-hidden="true"
+      className={`card-cleared-shimmer pointer-events-none absolute inset-0 z-20 ${roundedClass}`}
+    />
+  );
+}
+
+function CardZeroPayoffScope({
+  effectiveDue,
+  ready,
+  scopeKey,
+  children,
+}: {
+  effectiveDue: number;
+  ready: boolean;
+  scopeKey: string;
+  children: (sheenToken: number) => React.ReactNode;
+}) {
+  const sheenToken = useZeroTransitionSheen(effectiveDue, ready, scopeKey);
+  return <>{children(sheenToken)}</>;
+}
+
+interface Stage2CardSurfaceProps {
+  card: CreditCardRecord;
+  effectiveDue: number;
+  utilPct: number;
+  vaultLoaded: boolean;
+  clearSheenToken: number;
+  prefersReducedMotion: boolean;
+  dueDraftValue: string;
+  onDragEnd: (e: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => void;
+  onMarkPaid: (card: CreditCardRecord) => void;
+}
+
+function Stage2CardSurface({
+  card,
+  effectiveDue,
+  utilPct,
+  vaultLoaded,
+  clearSheenToken,
+  prefersReducedMotion,
+  dueDraftValue,
+  onDragEnd,
+  onMarkPaid,
+}: Stage2CardSurfaceProps) {
+  const dragControls = useDragControls();
+  const stage2DragX = useMotionValue(0);
+  const stage2SheenX = useTransform(stage2DragX, [-160, 0, 160], ["-55%", "-12%", "35%"]);
+  const stage2SheenOpacity = useTransform(
+    stage2DragX,
+    [-160, -28, 0, 28, 160],
+    [0.55, 0.24, 0.18, 0.24, 0.55]
+  );
+  const isPaidZero =
+    Boolean(card.payment_status) && (parseFloat(dueDraftValue) || 0) === 0;
+
+  return (
+    <motion.div
+      drag
+      dragListener={false}
+      dragControls={dragControls}
+      dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+      dragElastic={0.45}
+      dragSnapToOrigin
+      style={{ x: stage2DragX }}
+      onPointerDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest(
+            "button, a, input, select, textarea, [data-no-card-drag='true']"
+          )
+        ) {
+          return;
+        }
+        dragControls.start(e);
+      }}
+      onDragEnd={onDragEnd}
+      whileDrag={{ scale: 0.985 }}
+      className={`keep-dark-card card-specular-rim touch-none select-none cursor-grab active:cursor-grabbing rounded-3xl border p-6 bg-gradient-to-br ${cardGradient(
+        card
+      )} shadow-[0_22px_50px_rgba(0,0,0,0.65)] min-h-[236px] flex flex-col justify-between relative overflow-hidden`}
+    >
+      {/* Drag-reactive GPU-only metallic sheen (zero React re-renders during drag) */}
+      {!prefersReducedMotion && (
+        <motion.div
+          aria-hidden="true"
+          data-card-glint="true"
+          style={{ x: stage2SheenX, opacity: stage2SheenOpacity }}
+          className="pointer-events-none absolute -inset-y-8 left-[-40%] w-[180%] will-change-transform"
+        >
+          <div
+            className="h-full w-full"
+            style={{
+              background:
+                "linear-gradient(115deg, transparent 22%, rgba(255,255,255,0.08) 40%, rgba(255,255,255,0.42) 50%, rgba(255,255,255,0.08) 60%, transparent 78%)",
+            }}
+          />
+        </motion.div>
+      )}
+
+      {/* One-shot diagonal emerald shimmer sweep on > 0 -> 0 clear */}
+      <CardClearedShimmer
+        sheenToken={clearSheenToken}
+        reducedMotion={prefersReducedMotion}
+        roundedClass="rounded-3xl"
+      />
+
+      {/* Top Row: EMV Chip + Network & Type */}
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className="h-8 w-11 rounded-md bg-gradient-to-br from-amber-200/80 via-amber-400/70 to-amber-600/80 border border-amber-100/30 shadow-inner" />
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-md bg-black/35 border border-white/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-white">
+            {card.network || "CARD"}
+          </span>
+          <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-1 text-[10px] font-semibold text-amber-300">
+            {card.type}
+          </span>
+        </div>
+      </div>
+
+      {/* Center: Card Name & Current Due */}
+      <div className="relative z-10 my-4 space-y-2">
+        <h2 className="text-xl font-bold tracking-tight text-white truncate">
+          {card.card}
+        </h2>
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] uppercase tracking-widest text-zinc-400 block">
+              Current Due
+            </span>
+            <ClearedSealBadge
+              effectiveDue={effectiveDue}
+              sheenToken={clearSheenToken}
+              reducedMotion={prefersReducedMotion}
+            />
+          </div>
+          <OdometerNumber
+            value={effectiveDue}
+            format={(n) => formatINR(n)}
+            formatDelta={(abs) => formatINR(abs)}
+            ready={vaultLoaded}
+            scopeKey={card.id}
+            showDelta
+            deltaPolarity="debt"
+            hapticOnChange
+            className="text-3xl font-bold text-white"
+          />
+          <div className="mt-2.5 space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-300">
+              <span>Utilization</span>
+              <span>
+                {effectiveDue === 0
+                  ? "₹0 due · Cleared"
+                  : `${utilPct.toFixed(1)}%`}
+              </span>
+            </div>
+            <CardUtilizationBar
+              effectiveDue={effectiveDue}
+              utilPct={utilPct}
+              ready={vaultLoaded}
+              scopeKey={card.id}
+              className="h-1.5 w-full rounded-full bg-black/45"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Row: Statement / Due Dates + 1-Tap Mark Paid */}
+      <div className="relative z-10 flex items-center justify-between gap-2 pt-3 border-t border-white/[0.1]">
+        <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-300">
+          <span>Stmt {ordinalDay(card.statement_gen)}</span>
+          <span className="text-zinc-600">·</span>
+          <span>Due {ordinalDay(card.bill_due)}</span>
+        </div>
+
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMarkPaid(card);
+          }}
+          className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition active:scale-95 ${
+            isPaidZero
+              ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+              : "bg-amber-500 hover:bg-amber-400 border-amber-300/60 text-black shadow-lg shadow-amber-500/20"
+          }`}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          {isPaidZero
+            ? `Paid${card.payment_date ? ` · ${card.payment_date}` : ""}`
+            : "Mark Paid"}
+        </button>
+      </div>
+    </motion.div>
   );
 }
 
@@ -358,7 +605,7 @@ export function CardsVaultView() {
   const stage1TouchRef = useRef({ startX: 0, startY: 0, atTop: false });
   const stage1BorderTapRef = useRef(0);
   const stageHydratedRef = useRef(false);
-  const stage2DragControls = useDragControls();
+  const prefersReducedMotion = usePrefersReducedMotion();
   const guide = useSectionGuide("cards");
 
   // Hydration-safe session persistence for mobileStage (capped at 0 | 1)
@@ -542,6 +789,11 @@ export function CardsVaultView() {
     activeCard && activeCard.card_limit > 0
       ? Math.min(100, (activeCardEffectiveDue / activeCard.card_limit) * 100)
       : 0;
+  const activeCardClearSheenToken = useZeroTransitionSheen(
+    activeCardEffectiveDue,
+    vaultLoaded,
+    activeCard?.id
+  );
   const totalDueClearSheenToken = useZeroTransitionSheen(
     stats.totalDue,
     vaultLoaded && cards.length > 0,
@@ -573,11 +825,13 @@ export function CardsVaultView() {
   };
 
   const handleMarkPaid = async (card: CreditCardRecord) => {
-    triggerHaptic(10);
     const draftVal = dueDrafts[card.id] ?? String(card.amount_due);
     const amountPaid = Math.max(0, Math.round((parseFloat(draftVal) || 0) * 100) / 100);
     const billingMonth = getStoredActiveMonth();
     await logCardPaymentLocal(card, amountPaid, billingMonth);
+    if (!prefersReducedMotion) {
+      triggerHaptic(amountPaid > 0 ? [10, 40, 10] : 10);
+    }
     setDueDrafts((prev) => ({ ...prev, [card.id]: "0" }));
     await loadVault();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
@@ -1334,113 +1588,18 @@ export function CardsVaultView() {
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={{ opacity: 0, x: swipeDir * -64, scale: 0.96 }}
                     transition={{ type: "spring", stiffness: 360, damping: 30 }}
-                    drag
-                    dragListener={false}
-                    dragControls={stage2DragControls}
-                    dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
-                    dragElastic={0.45}
-                    dragSnapToOrigin
-                    onPointerDown={(e) => {
-                      const target = e.target as HTMLElement | null;
-                      if (
-                        target?.closest(
-                          "button, a, input, select, textarea, [data-no-card-drag='true']"
-                        )
-                      ) {
-                        return;
-                      }
-                      stage2DragControls.start(e);
-                    }}
-                    onDragEnd={handleStage2DragEnd}
-                    whileDrag={{ scale: 0.985 }}
-                    className={`keep-dark-card touch-none select-none cursor-grab active:cursor-grabbing rounded-3xl border p-6 bg-gradient-to-br ${cardGradient(
-                      activeCard
-                    )} shadow-[0_22px_50px_rgba(0,0,0,0.65)] min-h-[236px] flex flex-col justify-between relative overflow-hidden`}
                   >
-                    {/* Top Row: EMV Chip + Network & Type */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="h-8 w-11 rounded-md bg-gradient-to-br from-amber-200/80 via-amber-400/70 to-amber-600/80 border border-amber-100/30 shadow-inner" />
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded-md bg-black/35 border border-white/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-white">
-                          {activeCard.network || "CARD"}
-                        </span>
-                        <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-1 text-[10px] font-semibold text-amber-300">
-                          {activeCard.type}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Center: Card Name & Current Due */}
-                    <div className="my-4 space-y-2">
-                      <h2 className="text-xl font-bold tracking-tight text-white truncate">
-                        {activeCard.card}
-                      </h2>
-                      <div>
-                        <span className="text-[10px] uppercase tracking-widest text-zinc-400 block">
-                          Current Due
-                        </span>
-                        <OdometerNumber
-                          value={activeCardEffectiveDue}
-                          format={(n) => formatINR(n)}
-                          formatDelta={(abs) => formatINR(abs)}
-                          ready={vaultLoaded}
-                          scopeKey={activeCard.id}
-                          showDelta
-                          deltaPolarity="debt"
-                          hapticOnChange
-                          className="text-3xl font-bold text-white"
-                        />
-                        <div className="mt-2.5 space-y-1">
-                          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-300">
-                            <span>Utilization</span>
-                            <span>
-                              {activeCardEffectiveDue === 0
-                                ? "₹0 due · Cleared"
-                                : `${activeCardUtilPct.toFixed(1)}%`}
-                            </span>
-                          </div>
-                          <CardUtilizationBar
-                            effectiveDue={activeCardEffectiveDue}
-                            utilPct={activeCardUtilPct}
-                            ready={vaultLoaded}
-                            scopeKey={activeCard.id}
-                            className="h-1.5 w-full rounded-full bg-black/45"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Bottom Row: Statement / Due Dates + 1-Tap Mark Paid */}
-                    <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.1]">
-                      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-300">
-                        <span>Stmt {ordinalDay(activeCard.statement_gen)}</span>
-                        <span className="text-zinc-600">·</span>
-                        <span>Due {ordinalDay(activeCard.bill_due)}</span>
-                      </div>
-
-                      <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleMarkPaid(activeCard);
-                        }}
-                        className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border transition active:scale-95 ${
-                          activeCard.payment_status &&
-                          (parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
-                            0) === 0
-                            ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
-                            : "bg-amber-500 hover:bg-amber-400 border-amber-300/60 text-black shadow-lg shadow-amber-500/20"
-                        }`}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {activeCard.payment_status &&
-                        (parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
-                          0) === 0
-                          ? `Paid${activeCard.payment_date ? ` · ${activeCard.payment_date}` : ""}`
-                          : "Mark Paid"}
-                      </button>
-                    </div>
+                    <Stage2CardSurface
+                      card={activeCard}
+                      effectiveDue={activeCardEffectiveDue}
+                      utilPct={activeCardUtilPct}
+                      vaultLoaded={vaultLoaded}
+                      clearSheenToken={activeCardClearSheenToken}
+                      prefersReducedMotion={prefersReducedMotion}
+                      dueDraftValue={dueDrafts[activeCard.id] ?? String(activeCard.amount_due)}
+                      onDragEnd={handleStage2DragEnd}
+                      onMarkPaid={handleMarkPaid}
+                    />
                   </motion.div>
                 </AnimatePresence>
               </div>
@@ -1575,13 +1734,18 @@ export function CardsVaultView() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 onClick={() => setDetailCardId(activeCard.id)}
-                className={`keep-dark-card cursor-pointer rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
+                className={`keep-dark-card card-specular-rim relative overflow-hidden cursor-pointer rounded-2xl border p-6 bg-gradient-to-br ${cardGradient(
                   activeCard
                 )} shadow-2xl hover:brightness-110 transition`}
               >
-                <div className="flex flex-wrap items-start justify-between gap-4">
+                <CardClearedShimmer
+                  sheenToken={activeCardClearSheenToken}
+                  reducedMotion={prefersReducedMotion}
+                  roundedClass="rounded-2xl"
+                />
+                <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200">
                         {activeCard.network || "Card"}
                       </span>
@@ -1591,6 +1755,11 @@ export function CardsVaultView() {
                       <span className="rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] text-zinc-300">
                         {activeCard.annual_fee || "LTF"}
                       </span>
+                      <ClearedSealBadge
+                        effectiveDue={activeCardEffectiveDue}
+                        sheenToken={activeCardClearSheenToken}
+                        reducedMotion={prefersReducedMotion}
+                      />
                     </div>
                     <h3 className="text-2xl font-bold text-white mt-2">{activeCard.card}</h3>
                     <p className="text-xs text-zinc-300/90 mt-1 max-w-2xl">
@@ -1632,28 +1801,44 @@ export function CardsVaultView() {
             const historyOpen = Boolean(expandedHistory[card.id]);
 
             return (
-              <motion.div
+              <CardZeroPayoffScope
                 key={card.id}
-                whileHover={{ y: -2 }}
-                className={`keep-dark-card min-w-0 max-w-full rounded-2xl border p-5 bg-gradient-to-br ${cardGradient(
-                  card
-                )} flex flex-col justify-between gap-4`}
+                effectiveDue={effectiveDue}
+                ready={vaultLoaded}
+                scopeKey={`grid-seal-${card.id}`}
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setDetailCardId(card.id)}
-                      className="text-left group flex-1 min-w-0"
-                    >
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-zinc-200">
-                          {card.network}
-                        </span>
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                          {card.type}
-                        </span>
-                      </div>
+                {(gridSheenToken) => (
+                  <motion.div
+                    whileHover={{ y: -2 }}
+                    className={`keep-dark-card relative overflow-hidden min-w-0 max-w-full rounded-2xl border p-5 bg-gradient-to-br ${cardGradient(
+                      card
+                    )} flex flex-col justify-between gap-4`}
+                  >
+                    <CardClearedShimmer
+                      sheenToken={gridSheenToken}
+                      reducedMotion={prefersReducedMotion}
+                      roundedClass="rounded-2xl"
+                    />
+                    <div className="relative z-10">
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDetailCardId(card.id)}
+                          className="text-left group flex-1 min-w-0"
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/10 text-zinc-200">
+                              {card.network}
+                            </span>
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                              {card.type}
+                            </span>
+                            <ClearedSealBadge
+                              effectiveDue={effectiveDue}
+                              sheenToken={gridSheenToken}
+                              reducedMotion={prefersReducedMotion}
+                            />
+                          </div>
                       <h3 className="text-base font-bold text-white mt-2 flex items-center gap-1.5 group-hover:text-emerald-300 transition">
                         <CreditCard className="h-4 w-4 text-zinc-400 shrink-0" />
                         <span className="truncate">{card.card}</span>
@@ -1829,6 +2014,8 @@ export function CardsVaultView() {
                   </div>
                 </div>
               </motion.div>
+                )}
+              </CardZeroPayoffScope>
             );
           })}
         </div>

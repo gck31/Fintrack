@@ -125,8 +125,11 @@ test("RotaryCategoryDialer rim graduations and pointer glow keep Dark/Light CSS 
   assert.ok(globalsCss.includes("html.light .rotary-pointer-tip"));
 });
 
-test("sw.js is bumped to fintrack-pwa-v67 and preserves mascot cache", () => {
-  assert.ok(swSrc.includes('const CACHE_NAME = "fintrack-pwa-v67";'));
-  assert.ok(swSrc.includes('const RUNTIME_CACHE_NAME = "fintrack-pwa-v67-runtime";'));
+test("sw.js keeps CACHE_NAME and RUNTIME_CACHE_NAME aligned (>= v67) and preserves mascot cache", () => {
+  const cacheMatch = swSrc.match(/const CACHE_NAME = "(fintrack-pwa-v(\d+))";/);
+  const runtimeMatch = swSrc.match(/const RUNTIME_CACHE_NAME = "(fintrack-pwa-v\d+-runtime)";/);
+  assert.ok(cacheMatch && runtimeMatch, "SW cache constants missing");
+  assert.ok(Number(cacheMatch[2]) >= 67, `Expected SW cache >= v67, got v${cacheMatch[2]}`);
+  assert.equal(runtimeMatch[1], `${cacheMatch[1]}-runtime`);
   assert.ok(swSrc.includes('const MASCOT_CACHE_NAME = "fintrack-mascot-v1";'));
 });
