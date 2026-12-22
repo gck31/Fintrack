@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
@@ -89,13 +89,34 @@ import {
 import { AiBriefingRenderer } from "./AiBriefingRenderer";
 import {
   ArthaMascot,
+  ArthaThoughtCard,
   useArthaPersona,
   type ArthaStageMode,
   type ArthaThoughtBubble,
 } from "./ArthaMascot";
 import { PondRipple } from "./PondRipple";
 import { BottomSheet } from "./BottomSheet";
-import { OdometerNumber } from "./OdometerNumber";
+import { OdometerNumber, usePrefersReducedMotion } from "./OdometerNumber";
+
+function subscribeSmViewport(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mq = window.matchMedia("(min-width: 640px)");
+  mq.addEventListener("change", callback);
+  return () => mq.removeEventListener("change", callback);
+}
+
+function getSmViewportSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia("(min-width: 640px)").matches;
+}
+
+function useIsSmViewport(): boolean {
+  return useSyncExternalStore(subscribeSmViewport, getSmViewportSnapshot, () => true);
+}
 
 function triggerHaptic(ms = 10) {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -191,7 +212,9 @@ const SANCTUARY_MOTES: Array<{
 
 export function HomeCommandCenter() {
   const router = useRouter();
-  const prefersReducedMotion = Boolean(useReducedMotion());
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const isSmViewport = useIsSmViewport();
+  const sharedDockLayoutId = prefersReducedMotion ? undefined : "artha-companion-dock";
   const { favorites, toggle, isStarred } = useFavorites();
   const { config: aiConfig } = useAiConfig();
   const { history: aiHistory, appendTurns, clear: clearAiHistory } = useAiHistory();
@@ -224,6 +247,7 @@ export function HomeCommandCenter() {
   const [stageMode, setStageMode] = useState<ArthaStageMode>("roam");
   const [patrolIdx, setPatrolIdx] = useState(0);
   const [thoughtIdx, setThoughtIdx] = useState(0);
+  const [pokeNonce, setPokeNonce] = useState(0);
   const [stageBounds, setStageBounds] = useState({ width: 340, height: 220 });
   const stageRef = useRef<HTMLDivElement | null>(null);
 
@@ -575,78 +599,114 @@ export function HomeCommandCenter() {
     loanProfiles,
   ]);
 
-  // Real-time Dexie thought bubbles for roaming mode
+  // Real-time Dexie telemetry-grounded witty one-liners + 1-tap contextual actions
   const thoughtBubbles = useMemo<ArthaThoughtBubble[]>(() => {
     if (loading) {
       return [{ text: "Reading your local Artha vault...", tone: "emerald" }];
     }
     const list: ArthaThoughtBubble[] = [];
-    if (telemetry.topStrategy) {
-      const sign = telemetry.topStrategy.returnPct >= 0 ? "+" : "";
-      list.push({
-        text: `${telemetry.topStrategy.name} is leading at ${sign}${telemetry.topStrategy.returnPct.toFixed(1)}%`,
-        tone: telemetry.topStrategy.returnPct >= 0 ? "emerald" : "rose",
-      });
-    } else if (strategies.length > 0) {
-      list.push({
-        text: `${telemetry.openTickers} open positions across ${strategies.length} strategies`,
-        tone: "emerald",
-      });
-    }
 
     if (telemetry.unpaidCount > 0) {
       list.push({
-        text: `You have ${telemetry.unpaidCount} unpaid bill${
+        text: `${telemetry.unpaidCount} bill${
           telemetry.unpaidCount === 1 ? "" : "s"
-        } (${formatIndianCompact(telemetry.unpaidAmount)}) in ${activeMonth}`,
+        } left (${formatIndianCompact(telemetry.unpaidAmount)}) in ${activeMonth}.`,
         tone: "amber",
+        actionLabel: "Pay Bills →",
+        actionHref: "/expenses",
       });
     } else if (telemetry.paidCount > 0) {
       list.push({
-        text: `All ${telemetry.paidCount} bills settled in ${activeMonth}!`,
+        text: `All ${telemetry.paidCount} bills cleared for ${activeMonth}!`,
         tone: "emerald",
+        actionLabel: "Expenses →",
+        actionHref: "/expenses",
       });
     }
 
-    if (telemetry.totalVoucherBalance > 0) {
+    if (telemetry.topStrategy) {
+      const sign = telemetry.topStrategy.returnPct >= 0 ? "+" : "";
       list.push({
-        text: `${formatINR(telemetry.totalVoucherBalance)} sitting in unused vouchers`,
-        tone: "emerald",
+        text:
+          telemetry.topStrategy.returnPct >= 0
+            ? `${telemetry.topStrategy.name} at ${sign}${telemetry.topStrategy.returnPct.toFixed(1)}% — steady hands.`
+            : `${telemetry.topStrategy.name} down ${telemetry.topStrategy.returnPct.toFixed(1)}% — hold focus.`,
+        tone: telemetry.topStrategy.returnPct >= 0 ? "emerald" : "rose",
+        actionLabel: "Portfolio →",
+        actionHref: "/tools?tool=strategy-ledger",
       });
-    }
-
-    if (pendingCount > 0) {
+    } else if (telemetry.inNetPnl !== 0) {
+      const sign = telemetry.inNetPnl >= 0 ? "+" : "";
       list.push({
-        text: `${pendingCount} local edit${pendingCount === 1 ? "" : "s"} ready to sync`,
-        tone: "amber",
+        text: `${sign}${formatStrategyCompact(telemetry.inNetPnl, "INR")} P&L · ${telemetry.openTickers} open.`,
+        tone: telemetry.inNetPnl >= 0 ? "emerald" : "rose",
+        actionLabel: "Portfolio →",
+        actionHref: "/tools?tool=strategy-ledger",
+      });
+    } else if (strategies.length > 0) {
+      list.push({
+        text: `${telemetry.openTickers} open picks · ${strategies.length} strategies.`,
+        tone: "emerald",
+        actionLabel: "Portfolio →",
+        actionHref: "/tools?tool=strategy-ledger",
       });
     }
 
     if (telemetry.totalCardDue > 0) {
       list.push({
-        text: `${formatINR(telemetry.totalCardDue)} due across your credit cards`,
+        text: `${formatINR(telemetry.totalCardDue)} due across cards.`,
         tone: "amber",
+        actionLabel: "Wallet →",
+        actionHref: "/cards",
       });
     }
 
-    if (telemetry.todayDailySpend > 0) {
+    if (telemetry.totalVoucherBalance > 0) {
       list.push({
-        text: `${formatINR(telemetry.todayDailySpend)} logged in Daily Spend today`,
+        text: `${formatINR(telemetry.totalVoucherBalance)} in vouchers ready.`,
         tone: "emerald",
+        actionLabel: "Wallet →",
+        actionHref: "/cards?tab=vault",
       });
     }
 
     if (telemetry.streak.streakMonths > 0) {
       list.push({
-        text: `${telemetry.streak.streakMonths}-month Core Budget Streak active`,
+        text: `${telemetry.streak.streakMonths}m streak ${
+          telemetry.streak.isWithinBudget ? "under budget!" : "— tighten up."
+        }`,
         tone: telemetry.streak.isWithinBudget ? "emerald" : "rose",
+        actionLabel: "Expenses →",
+        actionHref: "/expenses",
+      });
+    }
+
+    if (telemetry.todayDailySpend > 0) {
+      list.push({
+        text: `${formatINR(telemetry.todayDailySpend)} logged today.`,
+        tone: "emerald",
+        actionLabel: "Ledger →",
+        actionHref: "/tools?tool=daily-ledger",
+      });
+    }
+
+    if (pendingCount > 0) {
+      list.push({
+        text: `${pendingCount} local edit${
+          pendingCount === 1 ? "" : "s"
+        } queued to sync.`,
+        tone: "amber",
+        actionLabel: "Sync →",
+        actionHref: "/sync",
       });
     }
 
     if (list.length === 0) {
       list.push({
-        text: "Tap me to jump to Favorites or ask Artha AI!",
+        text: "Fresh vault! Tap Artha or ask AI.",
         tone: "emerald",
+        actionLabel: "Tools →",
+        actionHref: "/tools",
       });
     }
     return list;
@@ -828,14 +888,27 @@ export function HomeCommandCenter() {
     }
   };
 
+  const handlePokeReaction = useCallback(() => {
+    setThoughtIdx((prev) => prev + 1);
+    setPokeNonce((prev) => prev + 1);
+  }, []);
+
+  const handleBubbleAction = useCallback(
+    (href: string) => {
+      if (!prefersReducedMotion) triggerHaptic(10);
+      router.push(href);
+    },
+    [prefersReducedMotion, router]
+  );
+
   const handleBotTap = () => {
-    triggerHaptic(10);
     if (stageMode === "roam") {
       setStageMode("menu");
       return;
     }
     if (stageMode === "menu") {
-      setStageMode("roam");
+      // Poke reaction in menu mode cycles witty live-telemetry lines without closing the menu
+      setThoughtIdx((prev) => prev + 1);
       return;
     }
     // Presenter mode: tapping bot toggles Conversation Transcript drawer
@@ -1048,8 +1121,6 @@ export function HomeCommandCenter() {
   const botTargetX = activeWaypoint.nx * maxOffsetX;
   const botTargetY =
     activeWaypoint.ny < 0 ? activeWaypoint.ny * (maxOffsetY * 0.5) : activeWaypoint.ny * maxOffsetY;
-  const bubbleAlign =
-    activeWaypoint.nx < -0.35 ? "left" : activeWaypoint.nx > 0.35 ? "right" : "center";
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (prefersReducedMotion || e.pointerType === "touch") return;
@@ -1392,41 +1463,55 @@ export function HomeCommandCenter() {
             </svg>
           </div>
 
-          <AnimatePresence mode="wait">
-            {stageMode === "roam" && (
-              <motion.div
-                key="stage-roam"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="relative min-h-[250px] sm:min-h-[270px] flex flex-col items-center justify-between pt-16 sm:pt-20 pb-1"
-              >
-                <div className="flex-1 flex items-center justify-center w-full">
-                  <motion.div
-                    animate={{ x: botTargetX, y: botTargetY }}
-                    transition={
-                      prefersReducedMotion
-                        ? { duration: 0 }
-                        : { type: "spring", stiffness: 58, damping: 16 }
-                    }
-                  >
-                    <ArthaMascot
-                      mode="roam"
-                      mood={arthaMood}
-                      persona={arthaPersona}
-                      poseContext={roamPoseContext}
-                      patrolTick={patrolIdx}
-                      lookX={activeWaypoint.nx}
-                      lookY={activeWaypoint.ny}
-                      onTap={handleBotTap}
-                      thoughtBubble={activeThought}
-                      bubbleAlign={bubbleAlign}
-                      reducedMotion={prefersReducedMotion}
-                      size="lg"
-                    />
-                  </motion.div>
-                </div>
+          <LayoutGroup id="artha-home-stage">
+            <AnimatePresence mode="wait">
+              {stageMode === "roam" && (
+                <motion.div
+                  key="stage-roam"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
+                  className="relative min-h-[248px] sm:min-h-[276px] flex flex-col items-center justify-between gap-2 pt-1 pb-1"
+                >
+                  {/* Stage-anchored Thought Card (never clips off 360px edges while Artha patrols below) */}
+                  {activeThought && (
+                    <div className="relative z-20 w-full max-w-full px-1">
+                      <ArthaThoughtCard
+                        thoughtBubble={activeThought}
+                        onAction={handleBubbleAction}
+                        onPoke={handlePokeReaction}
+                        reducedMotion={prefersReducedMotion}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex-1 min-h-[140px] flex items-center justify-center w-full">
+                    <motion.div
+                      animate={{ x: botTargetX, y: botTargetY }}
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 58, damping: 16 }
+                      }
+                    >
+                      <ArthaMascot
+                        mode="roam"
+                        mood={arthaMood}
+                        persona={arthaPersona}
+                        poseContext={roamPoseContext}
+                        patrolTick={patrolIdx}
+                        pokeNonce={pokeNonce}
+                        lookX={activeWaypoint.nx}
+                        lookY={activeWaypoint.ny}
+                        onTap={handleBotTap}
+                        bubblePlacement="none"
+                        layoutId={sharedDockLayoutId}
+                        reducedMotion={prefersReducedMotion}
+                        size="lg"
+                      />
+                    </motion.div>
+                  </div>
 
                 {/* Calm Stage Hint & Direct 1-Tap Triggers */}
                 <div className="relative z-10 w-full flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
@@ -1505,15 +1590,16 @@ export function HomeCommandCenter() {
                       mood={arthaMood}
                       persona={arthaPersona}
                       poseContext={arthaPoseContext}
+                      pokeNonce={pokeNonce}
                       onTap={handleBotTap}
+                      onBubbleAction={handleBubbleAction}
+                      onBubblePoke={handlePokeReaction}
+                      thoughtBubble={activeThought}
+                      bubblePlacement="inline"
+                      layoutId={sharedDockLayoutId}
                       reducedMotion={prefersReducedMotion}
                       size="md"
                     />
-                    <div className="liquid-glass rounded-2xl px-4 py-2.5 max-w-md">
-                      <p className="text-xs sm:text-sm font-medium text-zinc-100">
-                        Hey! Where should we jump—or want to ask me about your money?
-                      </p>
-                    </div>
                     <div className="liquid-glass rounded-2xl p-4 w-full max-w-lg text-center space-y-3">
                       <p className="text-xs text-zinc-400">
                         No modules pinned yet. Jump straight into a core tool or tap{" "}
@@ -1596,21 +1682,22 @@ export function HomeCommandCenter() {
                       </svg>
 
                       {/* Center Bot Core */}
-                      <div className="absolute left-1/2 top-[48%] -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center text-center gap-2 w-[210px] md:w-[240px]">
+                      <div className="absolute left-1/2 top-[48%] -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center text-center gap-1.5 w-[230px] md:w-[260px]">
                         <ArthaMascot
                           mode="menu"
                           mood={arthaMood}
                           persona={arthaPersona}
                           poseContext={arthaPoseContext}
+                          pokeNonce={pokeNonce}
                           onTap={handleBotTap}
+                          onBubbleAction={handleBubbleAction}
+                          onBubblePoke={handlePokeReaction}
+                          thoughtBubble={activeThought}
+                          bubblePlacement="inline"
+                          layoutId={isSmViewport ? sharedDockLayoutId : undefined}
                           reducedMotion={prefersReducedMotion}
                           size="md"
                         />
-                        <div className="liquid-glass rounded-2xl px-3 py-2">
-                          <p className="text-[11px] md:text-xs font-medium text-zinc-100 leading-snug">
-                            Hey! Where should we jump—or want to ask me about your money?
-                          </p>
-                        </div>
                       </div>
 
                       {/* Radial Orbital Favorite Nodes */}
@@ -1771,15 +1858,16 @@ export function HomeCommandCenter() {
                           mood={arthaMood}
                           persona={arthaPersona}
                           poseContext={arthaPoseContext}
+                          pokeNonce={pokeNonce}
                           onTap={handleBotTap}
+                          onBubbleAction={handleBubbleAction}
+                          onBubblePoke={handlePokeReaction}
+                          thoughtBubble={activeThought}
+                          bubblePlacement="inline"
+                          layoutId={!isSmViewport ? sharedDockLayoutId : undefined}
                           reducedMotion={prefersReducedMotion}
                           size="md"
                         />
-                        <div className="liquid-glass rounded-2xl px-3.5 py-2 max-w-xs">
-                          <p className="text-[11px] font-medium text-zinc-100 leading-snug">
-                            Hey! Where should we jump—or want to ask me about your money?
-                          </p>
-                        </div>
                       </div>
 
                       {favoriteItems.length > 2 && (
@@ -1903,6 +1991,7 @@ export function HomeCommandCenter() {
                     persona={arthaPersona}
                     poseContext={arthaPoseContext}
                     onTap={handleBotTap}
+                    layoutId={sharedDockLayoutId}
                     reducedMotion={prefersReducedMotion}
                     size="md"
                     ariaLabel="Tap Artha avatar to toggle conversation transcript"
@@ -2253,7 +2342,8 @@ export function HomeCommandCenter() {
                 </form>
               </motion.div>
             )}
-          </AnimatePresence>
+            </AnimatePresence>
+          </LayoutGroup>
         </div>
 
         {/* Live Local-Data Status Strip & Quick-Action Dock (hidden when Ask Artha presenter owns the stage) */}

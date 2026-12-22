@@ -26,6 +26,7 @@ import {
   type ArthaPoseContext,
   type ArthaPoseSlug,
 } from "@/lib/arthaMascotPools";
+import { usePrefersReducedMotion } from "./OdometerNumber";
 
 const MASCOT_CACHE_NAME = "fintrack-mascot-v1";
 const warmedPersonas = new Set<ArthaPersona>();
@@ -35,6 +36,96 @@ export type ArthaStageMode = "roam" | "menu" | "presenter";
 export interface ArthaThoughtBubble {
   text: string;
   tone?: "emerald" | "amber" | "rose";
+  actionLabel?: string;
+  actionHref?: string;
+}
+
+export interface ArthaThoughtCardProps {
+  thoughtBubble: ArthaThoughtBubble | null;
+  onAction?: (href: string) => void;
+  onPoke?: () => void;
+  reducedMotion?: boolean;
+  className?: string;
+}
+
+export function ArthaThoughtCard({
+  thoughtBubble,
+  onAction,
+  onPoke,
+  reducedMotion = false,
+  className = "",
+}: ArthaThoughtCardProps) {
+  const systemReducedMotion = usePrefersReducedMotion();
+  const isReducedMotion = Boolean(reducedMotion || systemReducedMotion);
+
+  const actionToneClass =
+    thoughtBubble?.tone === "amber"
+      ? "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300"
+      : thoughtBubble?.tone === "rose"
+      ? "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-300"
+      : "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-300";
+
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onPoke) return;
+    e.stopPropagation();
+    onPoke();
+  };
+
+  const handleActionClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (thoughtBubble?.actionHref && onAction) {
+      onAction(thoughtBubble.actionHref);
+    }
+  };
+
+  return (
+    <AnimatePresence mode="wait">
+      {thoughtBubble && (
+        <motion.div
+          key={thoughtBubble.text}
+          role="status"
+          aria-live="polite"
+          initial={isReducedMotion ? { opacity: 1 } : { opacity: 0, y: 4, scale: 0.98 }}
+          animate={isReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+          exit={isReducedMotion ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.98 }}
+          transition={isReducedMotion ? { duration: 0 } : { duration: 0.2, ease: "easeOut" }}
+          className={`w-full max-w-full ${className}`}
+        >
+          <div
+            onClick={onPoke ? handleCardClick : undefined}
+            className={`liquid-glass w-full max-w-full rounded-2xl px-3 py-2 shadow-xl flex items-center justify-between gap-2.5 ${
+              onPoke ? "cursor-pointer active:scale-[0.99] transition-transform" : ""
+            }`}
+          >
+            <div className="min-w-0 flex-1 flex items-start gap-2 text-left">
+              <span
+                className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
+                  thoughtBubble.tone === "amber"
+                    ? "bg-amber-400"
+                    : thoughtBubble.tone === "rose"
+                    ? "bg-rose-400"
+                    : "bg-emerald-400"
+                }`}
+              />
+              <span className="text-[11px] sm:text-xs font-medium leading-snug text-zinc-100 tabular-nums line-clamp-2">
+                {thoughtBubble.text}
+              </span>
+            </div>
+            {thoughtBubble.actionLabel && thoughtBubble.actionHref && onAction && (
+              <button
+                type="button"
+                onClick={handleActionClick}
+                data-artha-bubble-action="true"
+                className={`shrink-0 cursor-pointer min-h-[32px] inline-flex items-center rounded-xl border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition active:scale-95 ${actionToneClass}`}
+              >
+                {thoughtBubble.actionLabel}
+              </button>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 }
 
 interface ArthaMascotProps {
@@ -43,11 +134,16 @@ interface ArthaMascotProps {
   persona?: ArthaPersona;
   poseContext?: ArthaPoseContext;
   patrolTick?: number;
+  pokeNonce?: number;
   lookX?: number;
   lookY?: number;
   onTap: () => void;
+  onPoke?: () => void;
+  onBubbleAction?: (href: string) => void;
+  onBubblePoke?: () => void;
   thoughtBubble?: ArthaThoughtBubble | null;
-  bubbleAlign?: "center" | "left" | "right";
+  bubblePlacement?: "inline" | "none";
+  layoutId?: string;
   reducedMotion?: boolean;
   size?: "md" | "lg";
   ariaLabel?: string;
@@ -313,33 +409,39 @@ function ArthaMascotSprite({
   const imgFailed = failedUrls.has(pose.src);
 
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={`${persona}-${mood}-${pose.slug}`}
-        initial={reducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.9, y: 4 }}
-        animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
-        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: -4 }}
-        transition={{ type: "spring", stiffness: 360, damping: 26 }}
-        className="w-full h-full flex items-center justify-center"
-      >
-        {imgFailed ? (
-          <ArthaFallbackEmblem
-            persona={persona}
-            mood={mood}
-            slug={pose.slug}
-            reducedMotion={reducedMotion}
-          />
-        ) : (
-          <motion.img
-            src={pose.src}
-            alt={`Artha (${persona}) feeling ${mood} — ${formatSlugLabel(pose.slug)}`}
-            draggable={false}
-            onError={() => onImageError(pose.src)}
-            className="w-full h-full object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.26)] select-none pointer-events-none"
-          />
-        )}
-      </motion.div>
-    </AnimatePresence>
+    <div className="relative w-full h-full">
+      <AnimatePresence mode="sync" initial={false}>
+        <motion.div
+          key={`${persona}-${mood}-${pose.slug}`}
+          initial={reducedMotion ? { opacity: 1 } : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={
+            reducedMotion
+              ? { duration: 0 }
+              : { duration: 0.18, ease: "easeOut" }
+          }
+          className="absolute inset-0 w-full h-full flex items-center justify-center"
+        >
+          {imgFailed ? (
+            <ArthaFallbackEmblem
+              persona={persona}
+              mood={mood}
+              slug={pose.slug}
+              reducedMotion={reducedMotion}
+            />
+          ) : (
+            <motion.img
+              src={pose.src}
+              alt={`Artha (${persona}) feeling ${mood} — ${formatSlugLabel(pose.slug)}`}
+              draggable={false}
+              onError={() => onImageError(pose.src)}
+              className="w-full h-full object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.26)] select-none pointer-events-none"
+            />
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -349,15 +451,22 @@ export function ArthaMascot({
   persona: personaProp,
   poseContext = {},
   patrolTick,
+  pokeNonce,
   lookX = 0,
   lookY = 0,
   onTap,
+  onPoke,
+  onBubbleAction,
+  onBubblePoke,
   thoughtBubble = null,
-  bubbleAlign = "center",
+  bubblePlacement = "none",
+  layoutId,
   reducedMotion = false,
   size = "lg",
   ariaLabel,
 }: ArthaMascotProps) {
+  const systemReducedMotion = usePrefersReducedMotion();
+  const isReducedMotion = Boolean(reducedMotion || systemReducedMotion);
   const { persona: storedPersona } = useArthaPersona();
   const persona = personaProp ?? storedPersona;
   const personaMeta = ARTHA_PERSONAS.find((p) => p.id === persona) ?? ARTHA_PERSONAS[0];
@@ -369,6 +478,7 @@ export function ArthaMascot({
   const lastSlugRef = useRef<ArthaPoseSlug | null>(null);
   const cycleRef = useRef<() => void>(() => {});
   const prevPatrolTickRef = useRef<number | undefined>(patrolTick);
+  const prevPokeNonceRef = useRef<number | undefined>(pokeNonce);
 
   // Idle-warm active persona's remaining mascot poses for offline web/PWA sessions (F17)
   useEffect(() => {
@@ -426,6 +536,24 @@ export function ArthaMascot({
     };
   }, [persona]);
 
+  const triggerPokeImpulse = useCallback(() => {
+    if (!isReducedMotion) {
+      triggerHaptic(10);
+    }
+    cycleRef.current();
+    if (!isReducedMotion) {
+      void squishControls.start({
+        scaleX: [1, 1.14, 0.93, 1.03, 1],
+        scaleY: [1, 0.86, 1.08, 0.98, 1],
+        transition: {
+          duration: 0.36,
+          times: [0, 0.22, 0.5, 0.78, 1],
+          ease: [0.22, 1, 0.36, 1],
+        },
+      });
+    }
+  }, [isReducedMotion, squishControls]);
+
   useEffect(() => {
     if (patrolTick === undefined) {
       prevPatrolTickRef.current = undefined;
@@ -433,7 +561,7 @@ export function ArthaMascot({
     }
     if (prevPatrolTickRef.current === patrolTick) return;
     prevPatrolTickRef.current = patrolTick;
-    if (reducedMotion || mode !== "roam") return;
+    if (isReducedMotion || mode !== "roam") return;
     const dir = patrolTick % 2 === 0 ? -1 : 1;
     void squishControls.start({
       y: [0, -7, 0],
@@ -442,7 +570,21 @@ export function ArthaMascot({
       scaleY: [1, 1.05, 0.95, 1],
       transition: { duration: 0.46, ease: "easeOut" },
     });
-  }, [patrolTick, reducedMotion, mode, squishControls]);
+  }, [patrolTick, isReducedMotion, mode, squishControls]);
+
+  useEffect(() => {
+    if (pokeNonce === undefined) {
+      prevPokeNonceRef.current = undefined;
+      return;
+    }
+    if (prevPokeNonceRef.current === undefined) {
+      prevPokeNonceRef.current = pokeNonce;
+      return;
+    }
+    if (prevPokeNonceRef.current === pokeNonce) return;
+    prevPokeNonceRef.current = pokeNonce;
+    triggerPokeImpulse();
+  }, [pokeNonce, triggerPokeImpulse]);
 
   const handleImageError = useCallback((src: string) => {
     setFailedUrls((prev) => {
@@ -454,7 +596,7 @@ export function ArthaMascot({
   }, []);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (reducedMotion || e.pointerType === "touch") return;
+    if (isReducedMotion || e.pointerType === "touch") return;
     const el = tiltWrapperRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -468,22 +610,15 @@ export function ArthaMascot({
 
   const handlePointerLeave = () => {
     if (tiltWrapperRef.current) {
-      tiltWrapperRef.current.style.transform = reducedMotion
+      tiltWrapperRef.current.style.transform = isReducedMotion
         ? ""
         : "perspective(600px) rotateX(0deg) rotateY(0deg)";
     }
   };
 
   const handleClick = () => {
-    triggerHaptic(10);
-    cycleRef.current();
-    if (!reducedMotion) {
-      void squishControls.start({
-        scaleX: [1, 1.14, 0.92, 1.03, 1],
-        scaleY: [1, 0.84, 1.1, 0.97, 1],
-        transition: { duration: 0.34, ease: "easeOut" },
-      });
-    }
+    triggerPokeImpulse();
+    onPoke?.();
     onTap();
   };
 
@@ -508,165 +643,140 @@ export function ArthaMascot({
     ? "w-24 h-28 sm:w-28 sm:h-32"
     : "w-20 h-24";
 
-  const bubbleAlignClass =
-    bubbleAlign === "left"
-      ? "left-0 translate-x-0"
-      : bubbleAlign === "right"
-      ? "right-0 translate-x-0"
-      : "left-1/2 -translate-x-1/2";
-
   const defaultLabel =
     mode === "roam"
       ? `Tap Artha (${personaMeta.shortLabel}) to open quick menu and AI advisor`
       : mode === "menu"
-      ? `Artha (${personaMeta.shortLabel}) center menu active. Tap to return to patrol.`
+      ? `Poke Artha (${personaMeta.shortLabel}) for a live tip without closing menu`
       : `Tap Artha (${personaMeta.shortLabel}) to toggle conversation transcript`;
 
-  return (
-    <div className="relative inline-flex flex-col items-center select-none">
-      {/* Floating Thought Bubble (Roam mode) */}
-      <AnimatePresence mode="wait">
-        {thoughtBubble && mode === "roam" && (
-          <motion.div
-            key={thoughtBubble.text}
-            role="status"
-            aria-live="polite"
-            initial={reducedMotion ? { opacity: 1 } : { opacity: 0, y: 6, scale: 0.94 }}
-            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.96 }}
-            transition={{ duration: 0.24, ease: "easeOut" }}
-            className={`pointer-events-none absolute bottom-full mb-2.5 z-20 ${bubbleAlignClass} w-max max-w-[220px] sm:max-w-[270px]`}
-          >
-            <div className="liquid-glass rounded-2xl px-3 py-2 shadow-xl">
-              <div className="flex items-start gap-2">
-                <span
-                  className={`mt-1 h-2 w-2 rounded-full shrink-0 ${
-                    thoughtBubble.tone === "amber"
-                      ? "bg-amber-400"
-                      : thoughtBubble.tone === "rose"
-                      ? "bg-rose-400"
-                      : "bg-emerald-400"
-                  }`}
-                />
-                <span className="text-[11px] sm:text-xs font-medium leading-snug text-zinc-100 tabular-nums">
-                  {thoughtBubble.text}
-                </span>
-              </div>
-            </div>
-            <div
-              aria-hidden="true"
-              className={`artha-bubble-tail -mt-1 h-2.5 w-2.5 rotate-45 border-r border-b ${
-                bubbleAlign === "left"
-                  ? "ml-8"
-                  : bubbleAlign === "right"
-                  ? "ml-auto mr-8"
-                  : "mx-auto"
-              }`}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+  const hasInlineBubble = mode === "menu" && bubblePlacement === "inline";
 
-      {/* Outer 3D-Tilt Wrapper (isolated from Framer squish/whileTap transforms) */}
-      <div
-        ref={tiltWrapperRef}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={handlePointerLeave}
-        style={{
-          transform: reducedMotion
-            ? undefined
-            : "perspective(600px) rotateX(0deg) rotateY(0deg)",
-          transition: "transform 160ms ease-out",
-        }}
+  return (
+    <div
+      className={`relative inline-flex flex-col items-center select-none ${
+        hasInlineBubble ? "w-full" : ""
+      }`}
+    >
+      {/* Shared-element dock anchor outside tilt wrapper so 3D tilt stays completely isolated */}
+      <motion.div
+        layoutId={isReducedMotion ? undefined : layoutId}
+        layout={isReducedMotion ? false : "position"}
+        transition={
+          isReducedMotion
+            ? { duration: 0 }
+            : { type: "spring", stiffness: 340, damping: 30 }
+        }
         className="inline-flex"
       >
-        {/* Interactive Mascot Button with Tap-to-Poke Spring Squish */}
-        <motion.button
-          type="button"
-          onClick={handleClick}
-          whileTap={reducedMotion ? undefined : { scaleX: 1.12, scaleY: 0.86 }}
-          animate={squishControls}
-          aria-label={ariaLabel || defaultLabel}
-          className={`relative cursor-pointer min-h-[44px] min-w-[44px] ${dims} flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-3xl`}
-        >
-        {/* Mood Aura Ring */}
-        <motion.div
-          aria-hidden="true"
-          animate={
-            reducedMotion
-              ? undefined
-              : isThinking || isUrgent
-              ? { scale: [0.92, 1.14, 0.92], opacity: [0.42, 0.82, 0.42] }
-              : { scale: [0.96, 1.05, 0.96], opacity: [0.22, 0.42, 0.22] }
-          }
-          transition={{
-            duration: isThinking || isUrgent ? 1.15 : 3.1,
-            repeat: Infinity,
-            ease: "easeInOut",
-          }}
+        {/* Outer 3D-Tilt Wrapper (isolated from Framer squish/whileTap transforms) */}
+        <div
+          ref={tiltWrapperRef}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
           style={{
-            background: `radial-gradient(circle, ${accentGlow} 0%, transparent 70%)`,
+            transform: isReducedMotion
+              ? undefined
+              : "perspective(600px) rotateX(0deg) rotateY(0deg)",
+            transition: "transform 160ms ease-out",
           }}
-          className="pointer-events-none absolute inset-1 rounded-full blur-md"
-        />
-
-        {/* Floating Mascot Body */}
-        <motion.div
-          animate={
-            reducedMotion
-              ? undefined
-              : {
-                  y: isThinking ? [0, -6, 0] : [0, -4, 0],
-                  x: subtleShiftX,
-                  rotateZ: subtleShiftY * 0.6,
-                }
-          }
-          transition={
-            reducedMotion
-              ? undefined
-              : {
-                  y: {
-                    duration: isThinking ? 1.3 : 2.9,
-                    repeat: Infinity,
-                    ease: "easeInOut",
-                  },
-                  x: { type: "spring", stiffness: 120, damping: 18 },
-                  rotateZ: { type: "spring", stiffness: 120, damping: 18 },
-                }
-          }
-          className="relative z-10 w-full h-full flex items-center justify-center"
+          className="inline-flex"
         >
-          <ArthaMascotSprite
-            key={`${persona}-${mood}`}
-            mood={mood}
-            persona={persona}
-            poseContext={poseContext}
-            patrolTick={patrolTick}
-            reducedMotion={reducedMotion}
-            failedUrls={failedUrls}
-            onImageError={handleImageError}
-            lastSlugRef={lastSlugRef}
-            cycleRef={cycleRef}
-          />
-        </motion.div>
+          {/* Interactive Mascot Button with Tap-to-Poke Spring Squish */}
+          <motion.button
+            type="button"
+            data-artha-poke="true"
+            onClick={handleClick}
+            whileTap={isReducedMotion ? undefined : { scaleX: 1.12, scaleY: 0.86 }}
+            animate={squishControls}
+            aria-label={ariaLabel || defaultLabel}
+            className={`relative cursor-pointer min-h-[44px] min-w-[44px] ${dims} flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded-3xl`}
+          >
+            {/* Mood Aura Ring */}
+            <motion.div
+              aria-hidden="true"
+              animate={
+                isReducedMotion
+                  ? undefined
+                  : isThinking || isUrgent
+                  ? { scale: [0.92, 1.14, 0.92], opacity: [0.42, 0.82, 0.42] }
+                  : { scale: [0.96, 1.05, 0.96], opacity: [0.22, 0.42, 0.22] }
+              }
+              transition={{
+                duration: isThinking || isUrgent ? 1.4 : 4,
+                repeat: Infinity,
+                ease: "easeInOut",
+              }}
+              style={{
+                background: `radial-gradient(circle, ${accentGlow} 0%, transparent 70%)`,
+              }}
+              className="pointer-events-none absolute inset-1 rounded-full blur-md"
+            />
 
-        {/* Soft Contact Ground Shadow */}
-        <motion.div
-          aria-hidden="true"
-          animate={
-            reducedMotion
-              ? undefined
-              : { scaleX: [0.94, 0.82, 0.94], opacity: [0.75, 0.45, 0.75] }
-          }
-          transition={{
-            duration: isThinking ? 1.3 : 2.9,
-            repeat: Infinity,
-            ease: "easeInOut",
-          }}
-          className="artha-ground-shadow h-2.5 w-16 rounded-full blur-[2px] -mt-1"
-        />
-        </motion.button>
-      </div>
+            {/* Floating Mascot Body (calm ~4s GPU-only idle breathing cadence) */}
+            <motion.div
+              animate={
+                isReducedMotion
+                  ? undefined
+                  : {
+                      y: isThinking ? [0, -5, 0] : [0, -3, 0],
+                      scaleY: isThinking ? [1, 1.022, 1] : [1, 1.015, 1],
+                      x: subtleShiftX,
+                      rotateZ: subtleShiftY * 0.6,
+                    }
+              }
+              transition={
+                isReducedMotion
+                  ? undefined
+                  : {
+                      y: {
+                        duration: isThinking ? 1.4 : 4,
+                        repeat: Infinity,
+                        ease: "easeInOut",
+                      },
+                      scaleY: {
+                        duration: isThinking ? 1.4 : 4,
+                        repeat: Infinity,
+                        ease: "easeInOut",
+                      },
+                      x: { type: "spring", stiffness: 120, damping: 18 },
+                      rotateZ: { type: "spring", stiffness: 120, damping: 18 },
+                    }
+              }
+              className="relative z-10 w-full h-full flex items-center justify-center"
+            >
+              <ArthaMascotSprite
+                key={`${persona}-${mood}`}
+                mood={mood}
+                persona={persona}
+                poseContext={poseContext}
+                patrolTick={patrolTick}
+                reducedMotion={isReducedMotion}
+                failedUrls={failedUrls}
+                onImageError={handleImageError}
+                lastSlugRef={lastSlugRef}
+                cycleRef={cycleRef}
+              />
+            </motion.div>
+
+            {/* Soft Contact Ground Shadow */}
+            <motion.div
+              aria-hidden="true"
+              animate={
+                isReducedMotion
+                  ? undefined
+                  : { scaleX: [0.94, 0.84, 0.94], opacity: [0.75, 0.48, 0.75] }
+              }
+              transition={{
+                duration: isThinking ? 1.4 : 4,
+                repeat: Infinity,
+                ease: "easeInOut",
+              }}
+              className="artha-ground-shadow h-2.5 w-16 rounded-full blur-[2px] -mt-1"
+            />
+          </motion.button>
+        </div>
+      </motion.div>
 
       {/* Subtle Mood Pill (Menu mode only so Roam stays calm and Presenter avoids duplicate status badge) */}
       {mode === "menu" && (
@@ -675,6 +785,17 @@ export function ArthaMascot({
         >
           {moodMeta.label}
         </span>
+      )}
+
+      {/* Inline Thought Bubble (Menu mode so orbital satellites never collide) */}
+      {mode === "menu" && bubblePlacement === "inline" && (
+        <ArthaThoughtCard
+          thoughtBubble={thoughtBubble}
+          onAction={onBubbleAction}
+          onPoke={onBubblePoke}
+          reducedMotion={isReducedMotion}
+          className="mt-2 max-w-[280px] z-20"
+        />
       )}
     </div>
   );
