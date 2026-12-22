@@ -104,6 +104,24 @@ function isNativePlatform(): boolean {
   }
 }
 
+export class AiCancelledError extends Error {
+  readonly isCancelled = true;
+  constructor(message = "Request cancelled.") {
+    super(message);
+    this.name = "AiCancelledError";
+  }
+}
+
+export function isAiCancelledError(err: unknown): boolean {
+  return (
+    err instanceof AiCancelledError ||
+    (typeof err === "object" &&
+      err !== null &&
+      (err as { isCancelled?: unknown }).isCancelled === true) ||
+    (err instanceof Error && err.name === "AiCancelledError")
+  );
+}
+
 interface HttpJsonResult {
   status: number;
   ok: boolean;
@@ -119,7 +137,7 @@ async function httpJsonRequest(params: {
   signal?: AbortSignal;
 }): Promise<HttpJsonResult> {
   if (params.signal?.aborted) {
-    throw new Error("Request cancelled.");
+    throw new AiCancelledError();
   }
 
   // Native Android: use CapacitorHttp to bypass WebView CORS/origin quirks over 4G/5G/Wi-Fi
@@ -128,7 +146,7 @@ async function httpJsonRequest(params: {
     const cancelPromise = params.signal
       ? new Promise<never>((_, reject) => {
           cancelReject = reject;
-          params.signal?.addEventListener("abort", () => reject(new Error("Request cancelled.")), {
+          params.signal?.addEventListener("abort", () => reject(new AiCancelledError()), {
             once: true,
           });
         })
@@ -165,7 +183,7 @@ async function httpJsonRequest(params: {
       return cancelPromise ? await Promise.race([reqPromise, cancelPromise]) : await reqPromise;
     } catch (err) {
       if (cancelReject && params.signal?.aborted) {
-        throw new Error("Request cancelled.");
+        throw isAiCancelledError(err) ? err : new AiCancelledError();
       }
       const msg = err instanceof Error ? err.message : String(err);
       if (/timeout|timed out/i.test(msg)) {
@@ -206,7 +224,7 @@ async function httpJsonRequest(params: {
     return { status: res.status, ok: res.ok, data: parsed };
   } catch (err) {
     if (params.signal?.aborted) {
-      throw new Error("Request cancelled.");
+      throw isAiCancelledError(err) ? err : new AiCancelledError();
     }
     if (timedOut || (err instanceof DOMException && err.name === "AbortError")) {
       throw new Error(
@@ -664,7 +682,7 @@ function extractOpenRouterChoice(data: Record<string, unknown>): {
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new Error("Request cancelled."));
+      reject(new AiCancelledError());
       return;
     }
     const id = setTimeout(resolve, ms);
@@ -672,7 +690,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       "abort",
       () => {
         clearTimeout(id);
-        reject(new Error("Request cancelled."));
+        reject(new AiCancelledError());
       },
       { once: true }
     );
@@ -762,7 +780,9 @@ export async function askFinTrackAi(params: {
             body: requestBody,
           });
         } catch (err) {
-          if (params.signal?.aborted) throw err;
+          if (params.signal?.aborted) {
+            throw isAiCancelledError(err) ? err : new AiCancelledError();
+          }
           lastError = err instanceof Error ? err.message : "Unable to reach OpenRouter.";
           if (hasNextFallback) break;
           throw err;

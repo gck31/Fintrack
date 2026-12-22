@@ -13,13 +13,20 @@ type ColumnAlign = "left" | "center" | "right";
 
 type Block =
   | { type: "heading"; level: number; text: string }
+  | { type: "callout"; text: string }
   | { type: "table"; headers: string[]; aligns: ColumnAlign[]; rows: string[][] }
   | { type: "blockquote"; lines: string[] }
   | { type: "list"; ordered: boolean; items: Array<{ marker: string; text: string; indent: number }> }
   | { type: "hr" }
   | { type: "paragraph"; text: string };
 
-const SIGNED_PCT_RE = /(\(?[+-]\d+(?:,\d+)*(?:\.\d+)?%\)?)/;
+const SIGNED_PCT_SPLIT_RE =
+  /(\([+-]\d+(?:,\d+)*(?:\.\d+)?%\)|(?<=^|[^\w])[+-]\d+(?:,\d+)*(?:\.\d+)?%)/g;
+const SIGNED_PCT_EXACT_RE =
+  /^(?:\([+-]\d+(?:,\d+)*(?:\.\d+)?%\)|[+-]\d+(?:,\d+)*(?:\.\d+)?%)$/;
+const LIST_ITEM_RE = /^(\s*)(?:([-*•])\s+|(\d+)[.)]\s+)(.*)$/;
+const BOLD_ONLY_LINE_RE = /^\*\*[^*\n]+\*\*$/;
+const TAKEAWAY_LEAD_RE = /^\*\*(?:executive\s+)?takeaway\b[^*\n]*\*\*/i;
 const NUMERIC_CELL_RE =
   /^\s*\(?[+-]?(?:₹|\$|Rs\.?\s*)?[\d,]+(?:\.\d+)?(?:\s*(?:%|Cr|L|K|M|B|x|m|y|d))?\)?\s*$/i;
 
@@ -48,7 +55,7 @@ function parseSeparatorAligns(line: string, colCount: number): ColumnAlign[] {
   });
 }
 
-function parseMarkdownBlocks(raw: string): Block[] {
+export function parseMarkdownBlocks(raw: string): Block[] {
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   const blocks: Block[] = [];
   let i = 0;
@@ -126,8 +133,18 @@ function parseMarkdownBlocks(raw: string): Block[] {
       continue;
     }
 
+    // Opening bold-only line or Executive Takeaway lead line -> callout block
+    if (
+      blocks.length === 0 &&
+      (BOLD_ONLY_LINE_RE.test(trimmed) || TAKEAWAY_LEAD_RE.test(trimmed))
+    ) {
+      blocks.push({ type: "callout", text: trimmed });
+      i += 1;
+      continue;
+    }
+
     // Bullet or Numbered List
-    const listStart = line.match(/^(\s*)(?:([-*•])|(\d+)\.)\s*(.*)$/);
+    const listStart = line.match(LIST_ITEM_RE);
     if (listStart) {
       const ordered = Boolean(listStart[3]);
       const items: Array<{ marker: string; text: string; indent: number }> = [];
@@ -136,7 +153,7 @@ function parseMarkdownBlocks(raw: string): Block[] {
         const cur = lines[i];
         const curTrim = cur.trim();
         if (!curTrim) break;
-        const m = cur.match(/^(\s*)(?:([-*•])|(\d+)\.)\s*(.*)$/);
+        const m = cur.match(LIST_ITEM_RE);
         if (m) {
           const isCurOrdered = Boolean(m[3]);
           if (items.length > 0 && isCurOrdered !== ordered && m[1].length === 0) break;
@@ -149,7 +166,7 @@ function parseMarkdownBlocks(raw: string): Block[] {
             const nextLine = lines[i + 1].trim();
             if (
               nextLine &&
-              !nextLine.match(/^(?:[-*•]|\d+\.|#{1,4}\s|>|\|)/)
+              !nextLine.match(/^(?:[-*•]\s|\d+[.)]\s|#{1,4}\s|>|\|)/)
             ) {
               itemText = nextLine;
               i += 1;
@@ -188,7 +205,7 @@ function parseMarkdownBlocks(raw: string): Block[] {
       if (
         !nextTrim ||
         /^```/.test(nextTrim) ||
-        /^(?:#{1,4}\s|>|\s*(?:[-*•]|\d+\.)\s|-{3,}|\*{3,}|_{3,})/.test(next) ||
+        /^(?:#{1,4}\s|>|\s*(?:[-*•]|\d+[.)])\s|-{3,}|\*{3,}|_{3,})/.test(next) ||
         (nextTrim.includes("|") &&
           i + 1 < lines.length &&
           isTableSeparatorLine(lines[i + 1]))
@@ -204,11 +221,25 @@ function parseMarkdownBlocks(raw: string): Block[] {
   return blocks;
 }
 
+export function splitPnlBadgeTokens(
+  text: string
+): Array<{ text: string; badge: "pos" | "neg" | null }> {
+  const tokens = text.split(SIGNED_PCT_SPLIT_RE);
+  return tokens
+    .filter((tok) => tok.length > 0)
+    .map((tok) => {
+      if (SIGNED_PCT_EXACT_RE.test(tok)) {
+        const isNeg = tok.startsWith("-") || tok.startsWith("(-");
+        return { text: tok, badge: isNeg ? "neg" : "pos" };
+      }
+      return { text: tok, badge: null };
+    });
+}
+
 function renderWithPnlBadges(text: string, keyPrefix: string): React.ReactNode[] {
-  const tokens = text.split(/(\(?[+-]\d+(?:,\d+)*(?:\.\d+)?%\)?)/g);
-  return tokens.map((tok, idx) => {
-    if (SIGNED_PCT_RE.test(tok) && /^[+-]|^\([+-]/.test(tok)) {
-      const isNeg = tok.startsWith("-") || tok.startsWith("(-");
+  return splitPnlBadgeTokens(text).map((tok, idx) => {
+    if (tok.badge) {
+      const isNeg = tok.badge === "neg";
       return (
         <span
           key={`${keyPrefix}-pct-${idx}`}
@@ -218,11 +249,11 @@ function renderWithPnlBadges(text: string, keyPrefix: string): React.ReactNode[]
               : "ai-briefing-pnl-pos bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
           }`}
         >
-          {tok}
+          {tok.text}
         </span>
       );
     }
-    return <React.Fragment key={`${keyPrefix}-txt-${idx}`}>{tok}</React.Fragment>;
+    return <React.Fragment key={`${keyPrefix}-txt-${idx}`}>{tok.text}</React.Fragment>;
   });
 }
 
@@ -403,6 +434,16 @@ export function AiBriefingRenderer({
               </div>
             );
           }
+
+          case "callout":
+            return (
+              <div
+                key={idx}
+                className="liquid-glass rounded-xl border border-emerald-500/25 border-l-2 border-l-emerald-400 bg-emerald-500/[0.07] px-3.5 py-2.5 text-zinc-100"
+              >
+                {renderInline(block.text)}
+              </div>
+            );
 
           case "blockquote":
             return (

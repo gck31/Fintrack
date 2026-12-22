@@ -27,7 +27,7 @@ import {
   type ArthaPoseSlug,
 } from "@/lib/arthaMascotPools";
 
-const RUNTIME_CACHE_NAME = "fintrack-pwa-v60-runtime";
+const MASCOT_CACHE_NAME = "fintrack-mascot-v1";
 const warmedPersonas = new Set<ArthaPersona>();
 
 export type ArthaStageMode = "roam" | "menu" | "presenter";
@@ -383,7 +383,7 @@ export function ArthaMascot({
       const urls = getPersonaPoseCatalog(persona);
       if ("caches" in window) {
         try {
-          const cache = await window.caches.open(RUNTIME_CACHE_NAME);
+          const cache = await window.caches.open(MASCOT_CACHE_NAME);
           await Promise.allSettled(
             urls.map(async (url) => {
               if (cancelled) return;

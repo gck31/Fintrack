@@ -114,11 +114,89 @@ function appendLinesWithinBudget(
   return { lines: out, usedChars: used };
 }
 
-function tokenizeQueryEntities(question: string): string[] {
+const QUERY_STOPWORDS = new Set([
+  "how",
+  "can",
+  "the",
+  "for",
+  "and",
+  "are",
+  "this",
+  "with",
+  "what",
+  "from",
+  "have",
+  "that",
+  "your",
+  "about",
+  "into",
+  "was",
+  "were",
+  "will",
+  "would",
+  "could",
+  "should",
+  "does",
+  "did",
+  "has",
+  "had",
+  "not",
+  "but",
+  "you",
+  "all",
+  "any",
+  "our",
+  "out",
+  "who",
+  "why",
+  "when",
+  "where",
+  "which",
+  "there",
+  "their",
+  "them",
+  "then",
+  "than",
+  "also",
+  "just",
+  "more",
+  "most",
+  "some",
+  "much",
+  "many",
+  "each",
+  "get",
+  "give",
+  "show",
+  "tell",
+  "now",
+  "very",
+  "use",
+  "using",
+  "over",
+  "under",
+  "per",
+]);
+
+export function tokenizeQueryEntities(question: string): string[] {
   return question
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 3);
+    .filter((t) => t.length >= 3 && !QUERY_STOPWORDS.has(t));
+}
+
+export function pickLatestGoalLog(logs: GoalValueLogItem[]): GoalValueLogItem | null {
+  if (logs.length === 0) return null;
+  const sorted = [...logs].sort((a, b) => {
+    const aTs = Date.parse(a.updatedAt || "");
+    const bTs = Date.parse(b.updatedAt || "");
+    const aValid = Number.isFinite(aTs);
+    const bValid = Number.isFinite(bTs);
+    if (aValid && bValid && bTs !== aTs) return bTs - aTs;
+    if (aValid !== bValid) return bValid ? 1 : -1;
+    return 0;
+  });
+  return sorted[0] ?? logs[0] ?? null;
 }
 
 interface IntentMatchResult {
@@ -939,7 +1017,7 @@ export async function buildFinTrackAiContext(
           const gap = Math.max(0, round2(g.target_amount - g.current_value));
           const profileName = profileMap.get(g.profile_id) || "Default";
           const logs = parseJsonArray<GoalValueLogItem>(g.value_logs);
-          const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+          const latestLog = pickLatestGoalLog(logs);
           lgLines.push(
             `- Goal "${g.title}" [${profileName}]: ${formatINR(g.current_value)} / ${formatINR(
               g.target_amount

@@ -193,6 +193,7 @@ export interface ArthaTelemetryInput {
   alertCardCount?: number;
   inNetPnl?: number;
   usNetPnl?: number;
+  latestFxRateInr?: number | null;
   topStrategyReturnPct?: number | null;
   totalVoucherBalance?: number;
   todayDailySpend?: number;
@@ -240,6 +241,8 @@ export interface ArthaResolvedTelemetry {
 
 export const HIGH_VOUCHER_BALANCE_THRESHOLD = 2500;
 export const SPEND_SPIKE_ABS_THRESHOLD = 2000;
+export const STALE_PENDING_SYNC_THRESHOLD = 25;
+export const DEFAULT_USD_INR_FX_RATE = 84;
 export const URGENT_CARD_DUE_DAYS = 1;
 export const ALERT_CARD_DUE_DAYS = 5;
 export const URGENT_CARD_UTILIZATION_PCT = 75;
@@ -401,12 +404,21 @@ export function resolveArthaTelemetry(input: ArthaTelemetryInput): ArthaResolved
   const cardUtilizationPct =
     totalCreditLimit > 0 ? Math.min(200, (totalCardDue / totalCreditLimit) * 100) : 0;
 
-  // Portfolio P&L
+  // Portfolio P&L (convert USD P&L to INR before combining across currencies)
+  const fxRateInr =
+    typeof input.latestFxRateInr === "number" &&
+    Number.isFinite(input.latestFxRateInr) &&
+    input.latestFxRateInr > 0
+      ? input.latestFxRateInr
+      : DEFAULT_USD_INR_FX_RATE;
   let netPortfolioPnl = 0;
   let hasPortfolioData = false;
   if (input.inNetPnl !== undefined || input.usNetPnl !== undefined) {
-    netPortfolioPnl = (input.inNetPnl ?? 0) + (input.usNetPnl ?? 0);
-    hasPortfolioData = netPortfolioPnl !== 0 || (input.topStrategyReturnPct ?? null) !== null;
+    netPortfolioPnl = (input.inNetPnl ?? 0) + (input.usNetPnl ?? 0) * fxRateInr;
+    hasPortfolioData =
+      (input.inNetPnl ?? 0) !== 0 ||
+      (input.usNetPnl ?? 0) !== 0 ||
+      (input.topStrategyReturnPct ?? null) !== null;
   } else if (input.strategy_trades?.length) {
     const derived = computeSimpleTradesPnl(
       input.strategy_trades,
@@ -503,20 +515,22 @@ export function computeArthaMood(
     return "urgent";
   }
 
-  // 3. alert — AI error, due in 2–5 days, utilization >= 45%, heavy sync backlog, or unpaid bills day >= 20
+  // 3. alert — AI error, due in 2–5 days, utilization >= 45%, or unpaid bills day >= 20
   if (
     Boolean(aiState.error) ||
     t.alertCardCount > 0 ||
     t.cardUtilizationPct >= ALERT_CARD_UTILIZATION_PCT ||
-    t.pendingSyncCount >= 5 ||
-    (!t.isOnline && t.pendingSyncCount > 0) ||
     (t.todayDayOfMonth >= ALERT_BILL_DAY_OF_MONTH && t.unpaidCount > 0)
   ) {
     return "alert";
   }
 
-  // 4. cautious
-  if (t.hasSpendSpike || !t.isWithinBudget || t.pendingSyncCount > 0 || !t.isOnline) {
+  // 4. cautious — real spend alerts or stale pending queue (routine offline edits stay calm/bullish)
+  if (
+    t.hasSpendSpike ||
+    !t.isWithinBudget ||
+    t.pendingSyncCount >= STALE_PENDING_SYNC_THRESHOLD
+  ) {
     return "cautious";
   }
 

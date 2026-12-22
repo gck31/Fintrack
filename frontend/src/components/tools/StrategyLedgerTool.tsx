@@ -259,6 +259,13 @@ export function StrategyLedgerTool({
 
   // Trade delete 2-tap confirmation
   const [confirmDeleteTradeId, setConfirmDeleteTradeId] = useState<string | null>(null);
+  const confirmDeleteTradeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmDeleteTradeTimerRef.current) clearTimeout(confirmDeleteTradeTimerRef.current);
+    };
+  }, []);
 
   // Add / Edit Strategy Modal state
   const [strategyModalOpen, setStrategyModalOpen] = useState(false);
@@ -687,6 +694,7 @@ export function StrategyLedgerTool({
     const nextIdx = (activeIndex + dir + filteredStrategies.length) % filteredStrategies.length;
     setSelectedStrategyId(filteredStrategies[nextIdx].id);
     setEditingCmpTicker(null);
+    if (confirmDeleteTradeTimerRef.current) clearTimeout(confirmDeleteTradeTimerRef.current);
     setConfirmDeleteTradeId(null);
   };
 
@@ -696,6 +704,7 @@ export function StrategyLedgerTool({
     setDeckDir(idx >= activeIndex ? 1 : -1);
     setSelectedStrategyId(id);
     setEditingCmpTicker(null);
+    if (confirmDeleteTradeTimerRef.current) clearTimeout(confirmDeleteTradeTimerRef.current);
     setConfirmDeleteTradeId(null);
   };
 
@@ -1045,8 +1054,13 @@ export function StrategyLedgerTool({
     if (confirmDeleteTradeId !== trade.id) {
       triggerHaptic(10);
       setConfirmDeleteTradeId(trade.id);
+      if (confirmDeleteTradeTimerRef.current) clearTimeout(confirmDeleteTradeTimerRef.current);
+      confirmDeleteTradeTimerRef.current = setTimeout(() => {
+        setConfirmDeleteTradeId((prev) => (prev === trade.id ? null : prev));
+      }, 4000);
       return;
     }
+    if (confirmDeleteTradeTimerRef.current) clearTimeout(confirmDeleteTradeTimerRef.current);
     await deleteStrategyTradeLocal(trade);
     triggerHaptic(10);
     setConfirmDeleteTradeId(null);

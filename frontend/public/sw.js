@@ -1,5 +1,6 @@
-const CACHE_NAME = "fintrack-pwa-v60";
-const RUNTIME_CACHE_NAME = "fintrack-pwa-v60-runtime";
+const CACHE_NAME = "fintrack-pwa-v61";
+const RUNTIME_CACHE_NAME = "fintrack-pwa-v61-runtime";
+const MASCOT_CACHE_NAME = "fintrack-mascot-v1";
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_RUNTIME_ENTRIES = 60;
 
@@ -70,11 +71,14 @@ async function putWithCap(cache, key, response, maxEntries = MAX_RUNTIME_ENTRIES
 
 async function matchFromCaches(keys) {
   const runtimeCache = await caches.open(RUNTIME_CACHE_NAME);
+  const mascotCache = await caches.open(MASCOT_CACHE_NAME);
   const coreCache = await caches.open(CACHE_NAME);
   for (const key of keys) {
     if (!key) continue;
     const runtimeMatch = await runtimeCache.match(key);
     if (runtimeMatch) return runtimeMatch;
+    const mascotMatch = await mascotCache.match(key);
+    if (mascotMatch) return mascotMatch;
     const coreMatch = await coreCache.match(key);
     if (coreMatch) return coreMatch;
   }
@@ -162,7 +166,12 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME && key !== RUNTIME_CACHE_NAME)
+            .filter(
+              (key) =>
+                key !== CACHE_NAME &&
+                key !== RUNTIME_CACHE_NAME &&
+                key !== MASCOT_CACHE_NAME
+            )
             .map((key) => caches.delete(key))
         )
       )
@@ -189,13 +198,23 @@ async function cacheFirst(request, fallbackKeys = []) {
   }
 }
 
-async function networkFirstWithFallback(request, cacheKey, fallbackKeys = []) {
+async function networkFirstWithFallback(
+  request,
+  cacheKey,
+  fallbackKeys = [],
+  targetCacheName = RUNTIME_CACHE_NAME,
+  maxEntries = MAX_RUNTIME_ENTRIES
+) {
   try {
     const networkResponse = await fetchWithTimeout(request);
     if (networkResponse && networkResponse.ok) {
-      const runtimeCache = await caches.open(RUNTIME_CACHE_NAME);
+      const targetCache = await caches.open(targetCacheName);
       if (cacheKey) {
-        await putWithCap(runtimeCache, cacheKey, networkResponse.clone(), MAX_RUNTIME_ENTRIES);
+        if (typeof maxEntries === "number") {
+          await putWithCap(targetCache, cacheKey, networkResponse.clone(), maxEntries);
+        } else {
+          await targetCache.put(cacheKey, networkResponse.clone());
+        }
       }
     }
     return networkResponse;
@@ -231,6 +250,14 @@ self.addEventListener("fetch", (event) => {
   // Full HTML document navigations (normalize cache key to pathname)
   if (request.mode === "navigate") {
     event.respondWith(networkFirstWithFallback(request, url.pathname, [url.pathname, "/"]));
+    return;
+  }
+
+  // Dedicated persistent mascot pose cache (immune to SW version bumps & runtime 60-entry cap)
+  if (url.pathname.startsWith("/mascot/")) {
+    event.respondWith(
+      networkFirstWithFallback(request, url.pathname, [url.pathname], MASCOT_CACHE_NAME, null)
+    );
     return;
   }
 

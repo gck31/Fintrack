@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import {
   askFinTrackAi,
+  isAiCancelledError,
   trimConversationHistoryForContext,
   useAiConfig,
   useAiHistory,
@@ -452,6 +453,7 @@ export function HomeCommandCenter() {
     let inNetPnl = 0;
     let usValue = 0;
     let usNetPnl = 0;
+    let latestFxRateInr: number | null = null;
     let openTickers = 0;
     let topStrategy: { name: string; returnPct: number } | null = null;
     const searchableHoldings: Array<{
@@ -464,6 +466,9 @@ export function HomeCommandCenter() {
 
     for (const sum of summaries) {
       openTickers += sum.openPositionsCount;
+      if (sum.latestFxRateInr && sum.latestFxRateInr > 0) {
+        latestFxRateInr = sum.latestFxRateInr;
+      }
       if (sum.totalBuyCost > 0 && (!topStrategy || sum.returnPct > topStrategy.returnPct)) {
         topStrategy = { name: sum.strategy.name, returnPct: sum.returnPct };
       }
@@ -530,6 +535,7 @@ export function HomeCommandCenter() {
       inNetPnl,
       usValue,
       usNetPnl,
+      latestFxRateInr,
       openTickers,
       topStrategy,
       searchableHoldings,
@@ -928,6 +934,9 @@ export function HomeCommandCenter() {
         setAiSpeaking(false);
       }, 4500);
     } catch (err) {
+      if (controller.signal.aborted || isAiCancelledError(err)) {
+        return;
+      }
       setAiError(
         err instanceof Error ? err.message : "Unable to reach OpenRouter right now."
       );
@@ -1078,6 +1087,7 @@ export function HomeCommandCenter() {
       totalCreditLimit: telemetry.totalCreditLimit,
       inNetPnl: telemetry.inNetPnl,
       usNetPnl: telemetry.usNetPnl,
+      latestFxRateInr: telemetry.latestFxRateInr,
       topStrategyReturnPct: telemetry.topStrategy?.returnPct ?? null,
       totalVoucherBalance: telemetry.totalVoucherBalance,
       todayDailySpend: telemetry.todayDailySpend,

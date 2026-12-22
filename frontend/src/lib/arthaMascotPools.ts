@@ -140,12 +140,13 @@ export function getEffectiveWeightedPool(
     merged.set(entry.slug, (merged.get(entry.slug) ?? 0) + entry.weight);
   }
 
-  // Calm roam expansion: add friendly non-alarming poses during ambient patrol,
-  // and keep the sleep-blanket night-owl pose strictly in Dark mode.
+  // Keep the sleep-blanket night-owl pose strictly in Dark mode across all modes/contexts.
+  if (!ctx.isDarkMode) {
+    merged.delete("night-owl");
+  }
+
+  // Calm roam expansion: add friendly non-alarming poses during ambient patrol.
   if (ctx.roamAmbient && mood === "calm") {
-    if (!ctx.isDarkMode) {
-      merged.delete("night-owl");
-    }
     const ambientExtras: WeightedPose[] = [
       { slug: "zen-breath", weight: 4 },
       { slug: "golden-sapling", weight: 4 },
