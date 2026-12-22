@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "framer-motion";
 import { Check, Palette, X } from "lucide-react";
+import { useBackLayer } from "@/lib/backStack";
 import {
   saveTagColorLocal,
   type ExpenseRecord,
@@ -17,6 +16,7 @@ import {
   getTagPillStyle,
 } from "@/lib/colors";
 import { syncWithServer } from "@/lib/sync";
+import { BottomSheet } from "./BottomSheet";
 
 interface TagColorModalProps {
   open: boolean;
@@ -40,6 +40,8 @@ export function TagColorModal({
   tagColors,
   onUpdated,
 }: TagColorModalProps) {
+  useBackLayer(open, onClose, "tag-color-modal", 30);
+
   const tagMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
 
   const { modeTags, remarkTags } = useMemo(() => {
@@ -161,63 +163,49 @@ export function TagColorModal({
     </div>
   );
 
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      ariaLabel="Customize Tag Colors"
+      maxWidthClass="max-w-2xl"
+      backdropClassName="bg-black/80 backdrop-blur-sm"
+      panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="h-9 w-9 shrink-0 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+            <Palette className="h-4 w-4 text-emerald-400" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-base font-bold text-white truncate">Customize Tag Colors</h3>
+            <p className="text-xs text-zinc-400">
+              Changes save offline immediately and sync to SQLite over Wi-Fi
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
           onClick={onClose}
-          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          aria-label="Close tag colors"
+          className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
         >
-          <motion.div
-            initial={{ y: 36, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 36, opacity: 0 }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[85dvh] overflow-y-auto overscroll-contain obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-5"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-                  <Palette className="h-4 w-4 text-emerald-400" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">Customize Tag Colors</h3>
-                  <p className="text-xs text-zinc-400">
-                    Changes save offline immediately and sync to SQLite over Wi-Fi
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close tag colors"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-            {renderGroup("Payment Modes", modeTags)}
-            {remarkTags.length > 0 && renderGroup("Wallets & Remarks", remarkTags)}
+      {renderGroup("Payment Modes", modeTags)}
+      {remarkTags.length > 0 && renderGroup("Wallets & Remarks", remarkTags)}
 
-            <div className="flex justify-end pt-2 border-t border-white/[0.06]">
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition"
-              >
-                Done
-              </button>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>,
-    document.body
+      <div className="flex justify-end pt-2 border-t border-white/[0.06]">
+        <button
+          type="button"
+          onClick={onClose}
+          className="cursor-pointer min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition"
+        >
+          Done
+        </button>
+      </div>
+    </BottomSheet>
   );
 }

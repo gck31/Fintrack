@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
+import { useBackLayer } from "@/lib/backStack";
 import { BottomSheet } from "./BottomSheet";
 
 export interface FinTrackSelectOption {
@@ -89,35 +90,14 @@ export function FinTrackSelect({
     setQuery("");
   };
 
+  useBackLayer(open, handleClose, "fintrack-select", 40);
+
   useEffect(() => {
     if (!open) return;
     openSelectCount += 1;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        setOpen(false);
-        setQuery("");
-      }
-    };
-
-    const handleAndroidBack = (e: Event) => {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      setOpen(false);
-      setQuery("");
-    };
-
-    document.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("fintrack:android-back", handleAndroidBack, true);
-
     return () => {
       openSelectCount = Math.max(0, openSelectCount - 1);
-      document.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("fintrack:android-back", handleAndroidBack, true);
     };
   }, [open]);
 

@@ -21,6 +21,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { isNativeCapacitorApp } from "@/lib/api";
+import { popTopBackLayer } from "@/lib/backStack";
 import { getPersonaIconSrc } from "@/lib/arthaAppIcon";
 import { db } from "@/lib/db";
 import {
@@ -215,15 +216,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }, 250);
     };
 
+    const handleEscapeCapture = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (popTopBackLayer()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    };
+    const handleAndroidBackCapture = (e: Event) => {
+      if (e.defaultPrevented) return;
+      if (popTopBackLayer()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("fintrack:synced", handleDataChanged);
     window.addEventListener("fintrack:local-change", handleLocalChange);
+    window.addEventListener("keydown", handleEscapeCapture, true);
+    window.addEventListener("fintrack:android-back", handleAndroidBackCapture, true);
 
     let disposed = false;
     let backListenerHandle: { remove: () => Promise<void> } | null = null;
     if (Capacitor.isNativePlatform()) {
       void CapacitorApp.addListener("backButton", () => {
+        if (popTopBackLayer()) {
+          return;
+        }
         const event = new CustomEvent("fintrack:android-back", { cancelable: true });
         window.dispatchEvent(event);
         if (event.defaultPrevented) {
@@ -250,6 +272,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("fintrack:synced", handleDataChanged);
       window.removeEventListener("fintrack:local-change", handleLocalChange);
+      window.removeEventListener("keydown", handleEscapeCapture, true);
+      window.removeEventListener("fintrack:android-back", handleAndroidBackCapture, true);
       if (localChangeTimerRef.current !== null) {
         window.clearTimeout(localChangeTimerRef.current);
         localChangeTimerRef.current = null;

@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useBackLayer } from "@/lib/backStack";
 import {
   db,
   deleteLoanProfileLocal,
@@ -108,25 +109,7 @@ export function LoanProfilesSection({
     };
   }, [loadProfiles]);
 
-  useEffect(() => {
-    if (!editing) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setEditing(false);
-      }
-    };
-    const handleAndroidBack = (e: Event) => {
-      e.preventDefault();
-      setEditing(false);
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("fintrack:android-back", handleAndroidBack);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("fintrack:android-back", handleAndroidBack);
-    };
-  }, [editing]);
+  useBackLayer(editing, () => setEditing(false), "loan-profile-editor", 22);
 
   const selectedProfile = useMemo(
     () => profiles.find((p) => p.id === selectedId) ?? null,

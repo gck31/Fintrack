@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useBackLayer } from "@/lib/backStack";
 import {
   db,
   deleteGoalLocal,
@@ -25,6 +26,7 @@ import {
 import { calculateGoalPlanner } from "@/lib/calculators";
 import { formatINR, formatIndianCompact, nowUtcIso } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
+import { BottomSheet } from "../BottomSheet";
 import { HelpTip } from "../HelpUI";
 
 function parsePositive(raw: string): number {
@@ -103,40 +105,14 @@ export function GoalProfilesView() {
     };
   }, [loadData]);
 
-  useEffect(() => {
-    if (!checkinGoalId && !showGoalForm && !showProfileForm) return;
-    const closeTop = (): boolean => {
-      if (checkinGoalId !== null) {
-        setCheckinGoalId(null);
-        return true;
-      }
-      if (showGoalForm) {
-        setShowGoalForm(false);
-        return true;
-      }
-      if (showProfileForm) {
-        setShowProfileForm(false);
-        return true;
-      }
-      return false;
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && closeTop()) {
-        e.preventDefault();
-      }
-    };
-    const handleAndroidBack = (e: Event) => {
-      if (closeTop()) {
-        e.preventDefault();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("fintrack:android-back", handleAndroidBack);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("fintrack:android-back", handleAndroidBack);
-    };
-  }, [checkinGoalId, showGoalForm, showProfileForm]);
+  useBackLayer(showProfileForm, () => setShowProfileForm(false), "goal-profile-form", 20);
+  useBackLayer(
+    showGoalForm && Boolean(selectedProfileId),
+    () => setShowGoalForm(false),
+    "goal-form-sheet",
+    22
+  );
+  useBackLayer(checkinGoalId !== null, () => setCheckinGoalId(null), "goal-checkin-inline", 25);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === selectedProfileId) ?? null,
@@ -445,112 +421,119 @@ export function GoalProfilesView() {
           </div>
         )}
 
-        {/* Goal Form */}
-        {showGoalForm && activeProfile && (
-          <form
-            onSubmit={handleSaveGoal}
-            className="rounded-2xl bg-[#0D0D0F] border border-emerald-500/30 p-4 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">
-                {editingGoal ? `Edit Goal — ${editingGoal.title}` : `New Goal in ${activeProfile.name}`}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowGoalForm(false)}
-                className="cursor-pointer text-zinc-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+        {/* Goal Form (BottomSheet so adding/editing from the planner opens in-place) */}
+        <BottomSheet
+          open={showGoalForm && Boolean(activeProfile)}
+          onClose={() => setShowGoalForm(false)}
+          onSubmit={handleSaveGoal}
+          ariaLabel={editingGoal ? `Edit Goal — ${editingGoal.title}` : "New Goal"}
+          maxWidthClass="max-w-xl"
+          panelClassName="obsidian-card rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-white truncate">
+              {editingGoal
+                ? `Edit Goal — ${editingGoal.title}`
+                : activeProfile
+                ? `New Goal in ${activeProfile.name}`
+                : "New Goal"}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowGoalForm(false)}
+              aria-label="Close goal form"
+              className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] text-zinc-400">Goal Title</label>
+              <input
+                required
+                value={goalTitle}
+                onChange={(e) => setGoalTitle(e.target.value)}
+                placeholder="e.g., Home Downpayment"
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs text-white"
+              />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="space-y-1">
-                <label className="text-[11px] text-zinc-400">Goal Title</label>
-                <input
-                  required
-                  value={goalTitle}
-                  onChange={(e) => setGoalTitle(e.target.value)}
-                  placeholder="e.g., Home Downpayment"
-                  className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-zinc-400">Target Amount (₹)</label>
-                <input
-                  type="number"
-                  min={1}
-                  value={goalTargetAmt || ""}
-                  onChange={(e) => setGoalTargetAmt(parsePositive(e.target.value))}
-                  className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-zinc-400">Current Value (₹)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={goalCurrentVal || ""}
-                  onChange={(e) => setGoalCurrentVal(parsePositive(e.target.value))}
-                  className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-zinc-400">Target Years</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={goalYears || ""}
-                  onChange={(e) => setGoalYears(Math.max(1, Math.round(parsePositive(e.target.value))))}
-                  className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
-                />
-              </div>
+            <div className="space-y-1">
+              <label className="text-[11px] text-zinc-400">Target Amount (₹)</label>
+              <input
+                type="number"
+                min={1}
+                value={goalTargetAmt || ""}
+                onChange={(e) => setGoalTargetAmt(parsePositive(e.target.value))}
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+              />
             </div>
+            <div className="space-y-1">
+              <label className="text-[11px] text-zinc-400">Current Value (₹)</label>
+              <input
+                type="number"
+                min={0}
+                value={goalCurrentVal || ""}
+                onChange={(e) => setGoalCurrentVal(parsePositive(e.target.value))}
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] text-zinc-400">Target Years</label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={goalYears || ""}
+                onChange={(e) => setGoalYears(Math.max(1, Math.round(parsePositive(e.target.value))))}
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+              />
+            </div>
+          </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex min-h-[40px] items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={goalActiveInvest}
+                  onChange={(e) => setGoalActiveInvest(e.target.checked)}
+                  className="rounded accent-emerald-500 h-4 w-4"
+                />
+                <span>Actively Investing</span>
+              </label>
+              {goalActiveInvest && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-zinc-400">Monthly SIP (₹):</span>
                   <input
-                    type="checkbox"
-                    checked={goalActiveInvest}
-                    onChange={(e) => setGoalActiveInvest(e.target.checked)}
-                    className="rounded accent-emerald-500 h-4 w-4"
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={goalMonthlySip || ""}
+                    onChange={(e) => setGoalMonthlySip(parsePositive(e.target.value))}
+                    className="w-28 min-h-[40px] rounded-lg bg-[#0D0D0F] border border-white/10 px-2.5 py-1.5 text-xs font-mono text-white"
                   />
-                  <span>Actively Investing</span>
-                </label>
-                {goalActiveInvest && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-zinc-400">Monthly SIP (₹):</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={500}
-                      value={goalMonthlySip || ""}
-                      onChange={(e) => setGoalMonthlySip(parsePositive(e.target.value))}
-                      className="w-28 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono text-white"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowGoalForm(false)}
-                  className="cursor-pointer rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold text-zinc-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="cursor-pointer rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-bold text-black"
-                >
-                  Save Goal
-                </button>
-              </div>
+                </div>
+              )}
             </div>
-          </form>
-        )}
+          </div>
+
+          <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setShowGoalForm(false)}
+              className="cursor-pointer min-h-[44px] flex-1 rounded-xl bg-white/10 hover:bg-white/15 px-4 py-2 text-xs font-semibold text-zinc-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="cursor-pointer min-h-[44px] flex-[2] rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-bold text-black"
+            >
+              Save Goal
+            </button>
+          </div>
+        </BottomSheet>
 
         {/* Goals List inside Selected Profile */}
         {!activeProfile ? (

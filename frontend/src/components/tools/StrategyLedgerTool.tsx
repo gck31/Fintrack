@@ -27,6 +27,7 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
+import { hasActiveBackLayer, useBackLayer } from "@/lib/backStack";
 import {
   db,
   deleteInvestmentStrategyLocal,
@@ -59,6 +60,7 @@ import {
   type StrategyHoldingSummary,
 } from "@/lib/strategyLedger";
 import { syncWithServer } from "@/lib/sync";
+import { BottomSheet } from "../BottomSheet";
 import { FinTrackSelect, isFinTrackSelectOpen } from "../FinTrackSelect";
 import { HelpTip } from "../HelpUI";
 import { LiquidPourOverlay } from "../LiquidPourOverlay";
@@ -316,11 +318,6 @@ export function StrategyLedgerTool({
     startY: 0,
     startedAtTop: false,
   });
-  const stratModalTouchRef = useRef<{ startX: number; startY: number; startedAtTop: boolean }>({
-    startX: 0,
-    startY: 0,
-    startedAtTop: false,
-  });
 
   const showToast = useCallback(
     (text: string, tone: "emerald" | "amber" | "rose" = "emerald") => {
@@ -408,50 +405,38 @@ export function StrategyLedgerTool({
     setSpotlightSector(null);
   }, [selectedStrategyId]);
 
-  // Capture-phase Escape & Android Hardware Back handling so inner sheets/views unwind before leaving tool
-  useEffect(() => {
-    const unwindInner = (): boolean => {
-      if (actionSheetOpen) {
-        if (strategyPickerOpen) {
-          setStrategyPickerOpen(false);
-          return true;
-        }
-        setActionSheetOpen(false);
-        return true;
-      }
-      if (strategyModalOpen) {
-        setStrategyModalOpen(false);
-        return true;
-      }
-      if (editingCmpTicker !== null) {
-        setEditingCmpTicker(null);
-        return true;
-      }
+  // Register Strategy Ledger layers on the global priority-aware LIFO back-stack
+  // (priorities above FinanceToolsView mobile stage = 10, below FinTrackSelect / HelpTip = 40)
+  useBackLayer(
+    viewMode !== "overview",
+    () => {
       if (viewMode === "history" || viewMode === "simulator") {
         setViewMode("holdings");
-        return true;
-      }
-      if (viewMode === "holdings") {
+      } else if (viewMode === "holdings") {
         setViewMode("overview");
-        return true;
       }
-      return false;
-    };
+    },
+    `strategy-view:${viewMode}`,
+    20
+  );
+  useBackLayer(editingCmpTicker !== null, () => setEditingCmpTicker(null), "strategy-cmp-edit", 25);
+  useBackLayer(strategyModalOpen, () => setStrategyModalOpen(false), "strategy-modal", 30);
+  useBackLayer(actionSheetOpen, () => setActionSheetOpen(false), "strategy-action-sheet", 30);
+  useBackLayer(
+    actionSheetOpen && strategyPickerOpen,
+    () => setStrategyPickerOpen(false),
+    "strategy-picker",
+    35
+  );
 
+  // Capture-phase guard so any direct Escape/android-back event still cooperates with backStack
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (e.defaultPrevented || isFinTrackSelectOpen()) return;
-      if (unwindInner()) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      if (e.defaultPrevented || isFinTrackSelectOpen() || hasActiveBackLayer()) return;
     };
     const onAndroidBack = (e: Event) => {
-      if (e.defaultPrevented || isFinTrackSelectOpen()) return;
-      if (unwindInner()) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      if (e.defaultPrevented || isFinTrackSelectOpen() || hasActiveBackLayer()) return;
     };
 
     document.addEventListener("keydown", onKeyDown, true);
@@ -460,7 +445,7 @@ export function StrategyLedgerTool({
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("fintrack:android-back", onAndroidBack, true);
     };
-  }, [actionSheetOpen, strategyPickerOpen, strategyModalOpen, editingCmpTicker, viewMode]);
+  }, []);
 
   const sourceGroups = useMemo(() => {
     const base = new Set<string>(["All", "7 Bar", "InvestingPro"]);
@@ -4142,77 +4127,36 @@ export function StrategyLedgerTool({
           document.body
         )}
 
-      {/* ADD / EDIT STRATEGY MODAL (Rendered via Portal to avoid transformed-parent clipping) */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {strategyModalOpen && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setStrategyModalOpen(false)}
-                className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-            <motion.div
-              initial={{ y: 48, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 48, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              onTouchStart={(e) => {
-                if (e.touches.length !== 1) return;
-                const t = e.touches[0];
-                stratModalTouchRef.current = {
-                  startX: t.clientX,
-                  startY: t.clientY,
-                  startedAtTop: e.currentTarget.scrollTop <= 2,
-                };
-              }}
-              onTouchEnd={(e) => {
-                const st = stratModalTouchRef.current;
-                if (!st.startedAtTop || e.currentTarget.scrollTop > 2) return;
-                const t = e.changedTouches[0];
-                if (!t) return;
-                const deltaY = t.clientY - st.startY;
-                const deltaX = Math.abs(t.clientX - st.startX);
-                if (deltaY > 65 && deltaY > deltaX * 1.2) {
-                  triggerHaptic(10);
-                  setStrategyModalOpen(false);
-                }
-              }}
-              className="w-full max-w-lg max-h-[90vh] overflow-y-auto liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
-            >
-              <motion.div
-                onPanEnd={(_, info) => {
-                  if (info.offset.y > 55 && Math.abs(info.offset.y) > Math.abs(info.offset.x)) {
-                    triggerHaptic(10);
-                    setStrategyModalOpen(false);
-                  }
-                }}
-                className="touch-none space-y-2"
-              >
-                <div className="mx-auto h-1 w-10 rounded-full bg-zinc-500/40 sm:hidden" />
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[11px] font-semibold uppercase tracking-widest text-amber-400">
-                      {editingStrategy ? "Edit Strategy" : "New Strategy"}
-                    </span>
-                    <h3 className="text-base font-bold text-white">
-                      {editingStrategy ? editingStrategy.name : "Strategy Configuration"}
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Close strategy modal"
-                    onClick={() => setStrategyModalOpen(false)}
-                    className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </motion.div>
+      {/* ADD / EDIT STRATEGY MODAL (BottomSheet with dvh, safe-area padding & pull-down dismissal) */}
+      <BottomSheet
+        open={strategyModalOpen}
+        onClose={() => setStrategyModalOpen(false)}
+        onSubmit={handleSaveStrategy}
+        ariaLabel={editingStrategy ? `Edit Strategy — ${editingStrategy.name}` : "New Strategy"}
+        maxWidthClass="max-w-lg"
+        backdropClassName="bg-black/80 backdrop-blur-sm"
+        panelClassName="liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-widest text-amber-400">
+              {editingStrategy ? "Edit Strategy" : "New Strategy"}
+            </span>
+            <h3 className="text-base font-bold text-white">
+              {editingStrategy ? editingStrategy.name : "Strategy Configuration"}
+            </h3>
+          </div>
+          <button
+            type="button"
+            aria-label="Close strategy modal"
+            onClick={() => setStrategyModalOpen(false)}
+            className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
 
-              <form onSubmit={handleSaveStrategy} className="space-y-3.5">
+        <div className="space-y-3.5">
                 <div className="space-y-1 min-w-0">
                   <label className="text-[11px] font-semibold text-zinc-400">Strategy Name</label>
                   <input
@@ -4444,13 +4388,8 @@ export function StrategyLedgerTool({
                     {editingStrategy ? "Save Changes" : "Create Strategy"}
                   </button>
                 </div>
-              </form>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>,
-          document.body
-        )}
+        </div>
+      </BottomSheet>
     </div>
   );
 }

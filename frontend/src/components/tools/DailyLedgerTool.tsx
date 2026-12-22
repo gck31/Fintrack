@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -39,6 +38,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { useBackLayer } from "@/lib/backStack";
 import {
   db,
   deleteDailyLedgerEntryLocal,
@@ -51,6 +51,7 @@ import {
   type DailyLedgerRecord,
 } from "@/lib/db";
 import { formatINR, nowUtcIso } from "@/lib/format";
+import { BottomSheet } from "../BottomSheet";
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -483,6 +484,7 @@ export function DailyLedgerTool({
   const [ledgers, setLedgers] = useState<DailyLedgerRecord[]>([]);
   const [pins, setPins] = useState<DailyLedgerPinRecord[]>([]);
   const [entries, setEntries] = useState<DailyLedgerEntryRecord[]>([]);
+  const [dataLoaded, setDataLoaded] = useState(false);
 
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
@@ -490,14 +492,6 @@ export function DailyLedgerTool({
   const [isMobileScreen, setIsMobileScreen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const handledTodayIntentRef = useRef(false);
-
-  useEffect(() => {
-    if (!autoOpenToday || handledTodayIntentRef.current) return;
-    handledTodayIntentRef.current = true;
-    setViewYear(today.getFullYear());
-    setViewMonth(today.getMonth() + 1);
-    setSelectedDay(today.getDate());
-  }, [autoOpenToday, today]);
 
   // Custom Month/Year selector popover state
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
@@ -541,18 +535,81 @@ export function DailyLedgerTool({
   );
 
   const loadData = useCallback(async () => {
-    const [allLedgers, allPins, allEntries] = await Promise.all([
-      db.daily_ledgers.where("is_deleted").equals(0).toArray(),
-      db.daily_ledger_pins.where("is_deleted").equals(0).toArray(),
-      db.daily_ledger_entries.where("is_deleted").equals(0).toArray(),
-    ]);
-    allLedgers.sort((a, b) => b.year - a.year || b.month_num - a.month_num);
-    allPins.sort((a, b) => a.sort_order - b.sort_order);
-    allEntries.sort((a, b) => a.day_num - b.day_num || a.entry_order - b.entry_order);
-    setLedgers(allLedgers);
-    setPins(allPins);
-    setEntries(allEntries);
+    try {
+      const [allLedgers, allPins, allEntries] = await Promise.all([
+        db.daily_ledgers.where("is_deleted").equals(0).toArray(),
+        db.daily_ledger_pins.where("is_deleted").equals(0).toArray(),
+        db.daily_ledger_entries.where("is_deleted").equals(0).toArray(),
+      ]);
+      allLedgers.sort((a, b) => b.year - a.year || b.month_num - a.month_num);
+      allPins.sort((a, b) => a.sort_order - b.sort_order);
+      allEntries.sort((a, b) => a.day_num - b.day_num || a.entry_order - b.entry_order);
+      setLedgers(allLedgers);
+      setPins(allPins);
+      setEntries(allEntries);
+    } finally {
+      setDataLoaded(true);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!autoOpenToday || !dataLoaded || handledTodayIntentRef.current) return;
+    handledTodayIntentRef.current = true;
+    const targetYear = today.getFullYear();
+    const targetMonth = today.getMonth() + 1;
+    const targetDay = today.getDate();
+    const targetLabel = makeMonthLabel(targetYear, targetMonth);
+    setViewYear(targetYear);
+    setViewMonth(targetMonth);
+
+    const ensureAndOpen = async () => {
+      try {
+        const existingLedgers = await db.daily_ledgers.where("is_deleted").equals(0).toArray();
+        const hasTargetLedger = existingLedgers.some((l) => l.month_label === targetLabel);
+        if (!hasTargetLedger) {
+          const prev = getPreviousYearMonth(targetYear, targetMonth);
+          const prevLabel = makeMonthLabel(prev.year, prev.monthNum);
+          const allActivePins = await db.daily_ledger_pins.where("is_deleted").equals(0).toArray();
+          const prevPinsToCarry = allActivePins
+            .filter((p) => p.month_label === prevLabel && p.is_pinned === 1)
+            .sort((a, b) => a.sort_order - b.sort_order);
+
+          const ts = nowUtcIso();
+          await saveDailyLedgerLocal({
+            id: `dl-${targetLabel.toLowerCase()}`,
+            month_label: targetLabel,
+            year: targetYear,
+            month_num: targetMonth,
+            created_at: ts,
+            updated_at: ts,
+            is_deleted: 0,
+          });
+          if (prevPinsToCarry.length > 0) {
+            await saveDailyLedgerPinsBulkLocal(
+              prevPinsToCarry.map((pin, idx) => ({
+                id: `dlp-${targetLabel.toLowerCase()}-${pin.category_key}`,
+                month_label: targetLabel,
+                category_key: pin.category_key,
+                category_label: pin.category_label,
+                icon_key: pin.icon_key,
+                color_hex: pin.color_hex,
+                sort_order: idx,
+                is_pinned: 1,
+                updated_at: ts,
+                is_deleted: 0,
+              }))
+            );
+          }
+          dispatchLocalChange();
+          await loadData();
+        }
+      } finally {
+        setSelectedDay(targetDay);
+      }
+    };
+
+    void ensureAndOpen();
+  }, [autoOpenToday, dataLoaded, today, loadData]);
 
   useEffect(() => {
     loadData();
@@ -572,7 +629,7 @@ export function DailyLedgerTool({
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  // Close Month/Year popover on outside click or Escape
+  // Close Month/Year popover on outside click (Back/Escape handled via global backStack)
   useEffect(() => {
     if (!monthPickerOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
@@ -580,16 +637,11 @@ export function DailyLedgerTool({
         setMonthPickerOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMonthPickerOpen(false);
-    };
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("touchstart", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("touchstart", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [monthPickerOpen]);
 
@@ -604,34 +656,26 @@ export function DailyLedgerTool({
     }
   }, []);
 
-  // Close top overlay / Day Sheet on Escape (matching Android Back priority)
-  useEffect(() => {
-    if (!historyCategoryKey && !showAddPicker && !summaryOpen && selectedDay === null) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (historyCategoryKey !== null) {
-        e.preventDefault();
-        void flushAllPending().then(() => setHistoryCategoryKey(null));
-        return;
-      }
-      if (showAddPicker) {
-        e.preventDefault();
-        setShowAddPicker(false);
-        return;
-      }
-      if (summaryOpen) {
-        e.preventDefault();
-        setSummaryOpen(false);
-        return;
-      }
-      if (selectedDay !== null) {
-        e.preventDefault();
-        void flushAllPending().then(() => setSelectedDay(null));
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [historyCategoryKey, showAddPicker, summaryOpen, selectedDay, flushAllPending]);
+  // Register Daily Ledger overlays/sheets on the global priority-aware LIFO back-stack
+  useBackLayer(summaryOpen, () => setSummaryOpen(false), "daily-ledger-summary", 18);
+  useBackLayer(
+    selectedDay !== null,
+    () => {
+      void flushAllPending().then(() => setSelectedDay(null));
+    },
+    "daily-ledger-day",
+    20
+  );
+  useBackLayer(showAddPicker, () => setShowAddPicker(false), "daily-ledger-add-picker", 25);
+  useBackLayer(monthPickerOpen, () => setMonthPickerOpen(false), "daily-ledger-month-picker", 25);
+  useBackLayer(
+    historyCategoryKey !== null,
+    () => {
+      void flushAllPending().then(() => setHistoryCategoryKey(null));
+    },
+    "daily-ledger-history",
+    30
+  );
 
   useEffect(() => {
     return () => {
@@ -762,37 +806,6 @@ export function DailyLedgerTool({
     setViewYear(nextYear);
     setViewMonth(nextMonthNum);
   };
-
-  useEffect(() => {
-    const onAndroidBack = (e: Event) => {
-      if (historyCategoryKey !== null) {
-        e.preventDefault();
-        void flushAllPending().then(() => setHistoryCategoryKey(null));
-        return;
-      }
-      if (monthPickerOpen) {
-        e.preventDefault();
-        setMonthPickerOpen(false);
-        return;
-      }
-      if (showAddPicker) {
-        e.preventDefault();
-        setShowAddPicker(false);
-        return;
-      }
-      if (summaryOpen) {
-        e.preventDefault();
-        setSummaryOpen(false);
-        return;
-      }
-      if (selectedDay !== null) {
-        e.preventDefault();
-        void flushAllPending().then(() => setSelectedDay(null));
-      }
-    };
-    window.addEventListener("fintrack:android-back", onAndroidBack);
-    return () => window.removeEventListener("fintrack:android-back", onAndroidBack);
-  }, [historyCategoryKey, monthPickerOpen, showAddPicker, summaryOpen, selectedDay, flushAllPending]);
 
   const handleSelectDay = async (dayNum: number) => {
     if (selectedDay === dayNum) return;
@@ -2094,128 +2107,99 @@ export function DailyLedgerTool({
         </>
       )}
 
-      {/* Entry History Modal/Drawer (Rendered via Portal to avoid transformed-parent clipping) */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {activeHistoryGroup && selectedDay && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={async () => {
-                  await flushAllPending();
-                  setHistoryCategoryKey(null);
-                }}
-                className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-              >
-            <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 18, scale: 0.98 }}
-              transition={{ type: "spring", stiffness: 380, damping: 28 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#16161A] border border-white/15 p-4 sm:p-5 space-y-4 shadow-2xl max-h-[85vh] flex flex-col"
-            >
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="h-9 w-9 rounded-xl flex items-center justify-center border shrink-0"
-                    style={{
-                      backgroundColor: `${activeHistoryGroup.colorHex}1F`,
-                      borderColor: `${activeHistoryGroup.colorHex}55`,
-                      color: activeHistoryGroup.colorHex,
-                    }}
-                  >
-                    <CategoryIcon iconKey={activeHistoryGroup.iconKey} className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-white flex items-center gap-1.5">
-                      <span className="truncate">{activeHistoryGroup.categoryLabel}</span>
-                      <History className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-400">
-                      {selectedDayHeading} ·{" "}
-                      <span className="text-emerald-400 font-bold">
-                        {formatINR(activeHistoryGroup.total)}
-                      </span>
-                    </div>
+      {/* Entry History Modal/Drawer (BottomSheet with dvh, safe-area padding & pull-down dismissal) */}
+      <BottomSheet
+        open={Boolean(activeHistoryGroup && selectedDay)}
+        onClose={() => {
+          void flushAllPending().then(() => setHistoryCategoryKey(null));
+        }}
+        ariaLabel={
+          activeHistoryGroup
+            ? `${activeHistoryGroup.categoryLabel} entry history`
+            : "Entry history"
+        }
+        maxWidthClass="sm:max-w-md"
+        backdropClassName="bg-black/75 backdrop-blur-sm"
+        panelClassName="rounded-t-2xl sm:rounded-2xl bg-[#16161A] border border-white/15 p-4 sm:p-5 space-y-4 shadow-2xl flex flex-col"
+      >
+        {activeHistoryGroup && (
+          <>
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="h-9 w-9 rounded-xl flex items-center justify-center border shrink-0"
+                  style={{
+                    backgroundColor: `${activeHistoryGroup.colorHex}1F`,
+                    borderColor: `${activeHistoryGroup.colorHex}55`,
+                    color: activeHistoryGroup.colorHex,
+                  }}
+                >
+                  <CategoryIcon iconKey={activeHistoryGroup.iconKey} className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                    <span className="truncate">{activeHistoryGroup.categoryLabel}</span>
+                    <History className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                  </div>
+                  <div className="text-[11px] font-mono text-zinc-400">
+                    {selectedDayHeading} ·{" "}
+                    <span className="text-emerald-400 font-bold">
+                      {formatINR(activeHistoryGroup.total)}
+                    </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await flushAllPending();
-                    setHistoryCategoryKey(null);
-                  }}
-                  aria-label="Close entry history"
-                  className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-400 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void flushAllPending().then(() => setHistoryCategoryKey(null));
+                }}
+                aria-label="Close entry history"
+                className="cursor-pointer min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
-              <div className="overflow-y-auto space-y-2.5 pr-0.5 flex-1">
-                {activeHistoryGroup.entries.length === 0 ? (
-                  <div className="rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-5 text-center text-xs text-zinc-400">
-                    No saved entries for {activeHistoryGroup.categoryLabel} on this day yet.
-                  </div>
-                ) : (
-                  activeHistoryGroup.entries.map((entry, idx) => {
-                    const amtVal =
-                      historyDraftAmounts[entry.id] !== undefined
-                        ? historyDraftAmounts[entry.id]
-                        : entry.amount > 0
-                        ? String(entry.amount)
-                        : "";
-                    const noteVal =
-                      historyDraftNotes[entry.id] !== undefined
-                        ? historyDraftNotes[entry.id]
-                        : entry.note;
+            <div className="overflow-y-auto space-y-2.5 pr-0.5 flex-1">
+              {activeHistoryGroup.entries.length === 0 ? (
+                <div className="rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-5 text-center text-xs text-zinc-400">
+                  No saved entries for {activeHistoryGroup.categoryLabel} on this day yet.
+                </div>
+              ) : (
+                activeHistoryGroup.entries.map((entry, idx) => {
+                  const amtVal =
+                    historyDraftAmounts[entry.id] !== undefined
+                      ? historyDraftAmounts[entry.id]
+                      : entry.amount > 0
+                      ? String(entry.amount)
+                      : "";
+                  const noteVal =
+                    historyDraftNotes[entry.id] !== undefined
+                      ? historyDraftNotes[entry.id]
+                      : entry.note;
 
-                    return (
-                      <div
-                        key={entry.id}
-                        className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-2.5 flex items-center gap-2 min-w-0"
-                      >
-                        <span className="text-[10px] font-mono text-zinc-500 w-5 text-center shrink-0">
-                          #{idx + 1}
-                        </span>
-                        <div className="relative flex-1 min-w-[85px]">
-                          <IndianRupee className="h-3 w-3 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
-                            step="any"
-                            aria-label={`${activeHistoryGroup.categoryLabel} history amount ${idx + 1}`}
-                            value={amtVal}
-                            onChange={(e) => {
-                              const nextAmt = e.target.value;
-                              setHistoryDraftAmounts((prev) => ({ ...prev, [entry.id]: nextAmt }));
-                              scheduleHistoryEntrySave(entry, nextAmt, noteVal, false);
-                            }}
-                            onBlur={() => {
-                              if (
-                                pendingTimersRef.current.has(entry.id) ||
-                                historyDraftAmounts[entry.id] !== undefined ||
-                                historyDraftNotes[entry.id] !== undefined
-                              ) {
-                                scheduleHistoryEntrySave(entry, amtVal, noteVal, true);
-                              }
-                            }}
-                            className="w-full rounded-lg bg-[#16161A] border border-white/10 pl-7 pr-2 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-500/50"
-                          />
-                        </div>
+                  return (
+                    <div
+                      key={entry.id}
+                      className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-2.5 flex items-center gap-2 min-w-0"
+                    >
+                      <span className="text-[10px] font-mono text-zinc-500 w-5 text-center shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <div className="relative flex-1 min-w-[85px]">
+                        <IndianRupee className="h-3 w-3 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
-                          type="text"
-                          aria-label={`${activeHistoryGroup.categoryLabel} history note ${idx + 1}`}
-                          placeholder="Note"
-                          value={noteVal}
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          step="any"
+                          aria-label={`${activeHistoryGroup.categoryLabel} history amount ${idx + 1}`}
+                          value={amtVal}
                           onChange={(e) => {
-                            const nextNote = e.target.value;
-                            setHistoryDraftNotes((prev) => ({ ...prev, [entry.id]: nextNote }));
-                            scheduleHistoryEntrySave(entry, amtVal, nextNote, false);
+                            const nextAmt = e.target.value;
+                            setHistoryDraftAmounts((prev) => ({ ...prev, [entry.id]: nextAmt }));
+                            scheduleHistoryEntrySave(entry, nextAmt, noteVal, false);
                           }}
                           onBlur={() => {
                             if (
@@ -2226,48 +2210,66 @@ export function DailyLedgerTool({
                               scheduleHistoryEntrySave(entry, amtVal, noteVal, true);
                             }
                           }}
-                          className="w-28 sm:w-32 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
+                          className="w-full rounded-lg bg-[#16161A] border border-white/10 pl-7 pr-2 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-500/50"
                         />
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteHistoryEntry(entry)}
-                          aria-label={`Delete entry ${idx + 1}`}
-                          title="Delete entry"
-                          className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
-                    );
-                  })
-                )}
-              </div>
+                      <input
+                        type="text"
+                        aria-label={`${activeHistoryGroup.categoryLabel} history note ${idx + 1}`}
+                        placeholder="Note"
+                        value={noteVal}
+                        onChange={(e) => {
+                          const nextNote = e.target.value;
+                          setHistoryDraftNotes((prev) => ({ ...prev, [entry.id]: nextNote }));
+                          scheduleHistoryEntrySave(entry, amtVal, nextNote, false);
+                        }}
+                        onBlur={() => {
+                          if (
+                            pendingTimersRef.current.has(entry.id) ||
+                            historyDraftAmounts[entry.id] !== undefined ||
+                            historyDraftNotes[entry.id] !== undefined
+                          ) {
+                            scheduleHistoryEntrySave(entry, amtVal, noteVal, true);
+                          }
+                        }}
+                        className="w-28 sm:w-32 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteHistoryEntry(entry)}
+                        aria-label={`Delete entry ${idx + 1}`}
+                        title="Delete entry"
+                        className="cursor-pointer shrink-0 min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-white/[0.08]">
-                <span className="text-[11px] text-zinc-400">
-                  {saveState === "saving"
-                    ? "Saving changes..."
-                    : saveState === "saved"
-                    ? "All edits saved"
-                    : "Edits auto-save offline"}
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await flushAllPending();
-                    setHistoryCategoryKey(null);
-                  }}
-                  className="cursor-pointer rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
-                >
-                  Done
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
+            <div className="flex items-center justify-between pt-2 border-t border-white/[0.08]">
+              <span className="text-[11px] text-zinc-400">
+                {saveState === "saving"
+                  ? "Saving changes..."
+                  : saveState === "saved"
+                  ? "All edits saved"
+                  : "Edits auto-save offline"}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void flushAllPending().then(() => setHistoryCategoryKey(null));
+                }}
+                className="cursor-pointer min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2 transition"
+              >
+                Done
+              </button>
+            </div>
+          </>
         )}
-      </AnimatePresence>,
-          document.body
-        )}
+      </BottomSheet>
     </div>
   );
 }
