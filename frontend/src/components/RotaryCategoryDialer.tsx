@@ -15,7 +15,7 @@ import { buildTagColorMap, getTagColorHex, getTagPillStyle } from "@/lib/colors"
 import type { TagColorRecord } from "@/lib/db";
 import type { EffectiveMonthExpense } from "@/lib/finance";
 import { formatINR, getCategoryColor, parseRenewalCountdown } from "@/lib/format";
-import { useZeroTransitionSheen } from "./OdometerNumber";
+import { usePrefersReducedMotion, useZeroTransitionSheen } from "./OdometerNumber";
 
 export interface RotaryCategorySlot {
   id: string;
@@ -44,9 +44,13 @@ interface RotaryCategoryDialerProps {
 const STEP_DEG = 34;
 const DISC_SIZE = 320;
 const DISC_RADIUS = DISC_SIZE / 2;
+const HUB_SIZE = 128;
 const ITEM_ORBIT_RADIUS = 112;
-const WHEEL_VIEWPORT_HEIGHT = 166;
+const WHEEL_VIEWPORT_HEIGHT = 180;
 const WHEEL_CENTER_Y = 174;
+const VELOCITY_WINDOW_MS = 100;
+const FLICK_INERTIA_MS = 140;
+const MAX_FLICK_SLOTS = 3;
 
 const SHORT_CATEGORY_LABELS: Record<string, string> = {
   "Mandatory Bills": "Mandatory",
@@ -56,6 +60,33 @@ const SHORT_CATEGORY_LABELS: Record<string, string> = {
 
 export function getShortCategoryLabel(category: string): string {
   return SHORT_CATEGORY_LABELS[category] || category;
+}
+
+export function formatDialerCompact(amount: number): string {
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  if (abs >= 10000000) return `${sign}₹${Number((abs / 10000000).toFixed(1))}Cr`;
+  if (abs >= 100000) return `${sign}₹${Number((abs / 100000).toFixed(1))}L`;
+  if (abs >= 1000) {
+    const k = abs / 1000;
+    return `${sign}₹${k >= 100 ? Math.round(k) : Number(k.toFixed(1))}K`;
+  }
+  return formatINR(amount);
+}
+
+interface VelocitySample {
+  angle: number;
+  t: number;
+}
+
+function computeAngularVelocity(samples: VelocitySample[], now: number): number {
+  const recent = samples.filter((s) => now - s.t <= VELOCITY_WINDOW_MS);
+  if (recent.length < 2) return 0;
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const dt = last.t - first.t;
+  if (dt < 8) return 0;
+  return (last.angle - first.angle) / dt;
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -99,9 +130,15 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
 
   const opacity = useTransform(rotationMV, (rot) => {
     const dist = Math.abs(baseAngle + rot);
-    if (dist >= 84) return 0;
-    if (dist <= 40) return 1;
-    return Math.max(0, 1 - (dist - 40) / 44);
+    if (dist >= 86) return 0;
+    if (dist <= 12) return 1;
+    if (dist <= STEP_DEG) {
+      return 1 - ((dist - 12) / (STEP_DEG - 12)) * 0.14;
+    }
+    if (dist <= STEP_DEG * 2) {
+      return 0.86 - ((dist - STEP_DEG) / STEP_DEG) * 0.34;
+    }
+    return Math.max(0, 0.52 * (1 - (dist - STEP_DEG * 2) / (86 - STEP_DEG * 2)));
   });
 
   return (
@@ -127,7 +164,7 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
         translateX: "-50%",
         translateY: "-50%",
       }}
-      className={`absolute min-h-[40px] flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors select-none ${
+      className={`absolute min-h-[40px] before:content-[''] before:absolute before:-inset-1 flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-semibold border whitespace-nowrap transition-colors select-none ${
         isActive
           ? "z-20 bg-emerald-500/20 border-emerald-400/70 text-white shadow-[0_0_16px_rgba(16,185,129,0.28)]"
           : "z-10 bg-[#16161A] border-white/10 text-zinc-300 hover:border-white/25"
@@ -170,13 +207,16 @@ export function RotaryCategoryDialer({
   const rotationMV = useMotionValue(0);
   const animControlsRef = useRef<ReturnType<typeof animate> | null>(null);
   const isDraggingRef = useRef(false);
+  const isInertiaAnimatingRef = useRef(false);
+  const velocitySamplesRef = useRef<VelocitySample[]>([]);
+  const prefersReducedMotion = usePrefersReducedMotion();
   const dragStateRef = useRef({
     pointerId: -1,
     startX: 0,
     startY: 0,
     lastAngle: 0,
+    unwrappedAngle: 0,
     lastTime: 0,
-    velocityDegPerMs: 0,
     hasMoved: false,
     captured: false,
     pressedSlotId: null as string | null,
@@ -205,23 +245,59 @@ export function RotaryCategoryDialer({
   const minRot = -Math.max(0, slots.length - 1) * STEP_DEG;
   const maxRot = 0;
 
+  const triggerDetentTick = useCallback(() => {
+    if (prefersReducedMotion) return;
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try {
+        navigator.vibrate(8);
+      } catch {
+        // Ignore unsupported vibration errors
+      }
+    }
+  }, [prefersReducedMotion]);
+
   const tickLines = useMemo(() => {
-    return Array.from({ length: 72 }, (_, i) => {
-      const angleDeg = i * 5;
+    const lines: Array<{ key: string; isMajor: boolean; x1: number; y1: number; x2: number; y2: number }> = [];
+    const slotCount = Math.max(slots.length, 1);
+    const makeTick = (angleDeg: number, isMajor: boolean, key: string) => {
       const rad = (angleDeg * Math.PI) / 180;
-      const isMajor = i % 6 === 0;
-      const outerR = DISC_RADIUS - 6;
-      const innerR = isMajor ? DISC_RADIUS - 17 : DISC_RADIUS - 12;
+      const outerR = isMajor ? DISC_RADIUS - 5 : DISC_RADIUS - 6;
+      const innerR = isMajor ? DISC_RADIUS - 18 : DISC_RADIUS - 11;
       return {
-        key: i,
+        key,
         isMajor,
         x1: DISC_RADIUS + innerR * Math.sin(rad),
         y1: DISC_RADIUS - innerR * Math.cos(rad),
         x2: DISC_RADIUS + outerR * Math.sin(rad),
         y2: DISC_RADIUS - outerR * Math.cos(rad),
       };
-    });
-  }, []);
+    };
+
+    const minorStep = STEP_DEG / 4;
+    const minStepIdx = -3;
+    const maxStepIdx = slotCount + 2;
+    const seen = new Set<number>();
+
+    for (let s = minStepIdx; s <= maxStepIdx; s++) {
+      const baseAngle = s * STEP_DEG;
+      if (s >= 0 && s < slots.length) {
+        const keyDeg = Math.round(((baseAngle % 360) + 360) % 360 * 10);
+        if (!seen.has(keyDeg)) {
+          seen.add(keyDeg);
+          lines.push(makeTick(baseAngle, true, `M-${s}`));
+        }
+      }
+      for (let k = 1; k <= 3; k++) {
+        const a = baseAngle + k * minorStep;
+        const keyDeg = Math.round(((a % 360) + 360) % 360 * 10);
+        if (!seen.has(keyDeg)) {
+          seen.add(keyDeg);
+          lines.push(makeTick(a, false, `m-${s}-${k}`));
+        }
+      }
+    }
+    return lines;
+  }, [slots.length]);
 
   const scrollWorkspaceIntoView = useCallback(() => {
     const el = wheelRef.current;
@@ -229,42 +305,57 @@ export function RotaryCategoryDialer({
     const rect = el.getBoundingClientRect();
     const bottomNavClearance = 84;
     if (rect.bottom > window.innerHeight - bottomNavClearance) {
-      el.scrollIntoView({ behavior: "smooth", block: "end" });
+      el.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "end" });
     }
-  }, []);
+  }, [prefersReducedMotion]);
 
   const snapToIndex = useCallback(
-    (index: number, emitHaptic = true) => {
+    (index: number, emitHaptic = true, fromInertia = false) => {
       const clampedIdx = clamp(index, 0, Math.max(0, slots.length - 1));
       const targetRot = -clampedIdx * STEP_DEG;
 
       animTargetIdxRef.current = clampedIdx;
-      lastDetentRef.current = clampedIdx;
+      const crossingDuringInertia =
+        fromInertia && !prefersReducedMotion && clampedIdx !== lastDetentRef.current;
+      isInertiaAnimatingRef.current = crossingDuringInertia;
+
+      if (!crossingDuringInertia) {
+        lastDetentRef.current = clampedIdx;
+      }
 
       animControlsRef.current?.stop();
-      const controls = animate(rotationMV, targetRot, {
-        type: "spring",
-        stiffness: 380,
-        damping: 34,
-        mass: 0.75,
-        onComplete: () => {
-          if (animTargetIdxRef.current === clampedIdx) {
-            animTargetIdxRef.current = null;
-          }
-        },
-      });
-      animControlsRef.current = controls;
+      if (prefersReducedMotion) {
+        isInertiaAnimatingRef.current = false;
+        lastDetentRef.current = clampedIdx;
+        rotationMV.set(targetRot);
+        animTargetIdxRef.current = null;
+      } else {
+        const controls = animate(rotationMV, targetRot, {
+          type: "spring",
+          stiffness: fromInertia ? 280 : 380,
+          damping: fromInertia ? 30 : 34,
+          mass: fromInertia ? 0.85 : 0.75,
+          onComplete: () => {
+            isInertiaAnimatingRef.current = false;
+            lastDetentRef.current = clampedIdx;
+            if (animTargetIdxRef.current === clampedIdx) {
+              animTargetIdxRef.current = null;
+            }
+          },
+        });
+        animControlsRef.current = controls;
+      }
 
       const slot = slots[clampedIdx];
       if (slot && slot.id !== activeSlotId) {
         onSelectSlot(slot.id);
-        if (emitHaptic) onHaptic?.();
-      } else if (emitHaptic && slots.length > 1) {
+        if (!fromInertia && emitHaptic && !prefersReducedMotion) onHaptic?.();
+      } else if (!fromInertia && emitHaptic && !prefersReducedMotion && slots.length > 1) {
         onHaptic?.();
       }
       scrollWorkspaceIntoView();
     },
-    [slots, activeSlotId, onSelectSlot, onHaptic, rotationMV, scrollWorkspaceIntoView]
+    [slots, activeSlotId, onSelectSlot, onHaptic, rotationMV, scrollWorkspaceIntoView, prefersReducedMotion]
   );
 
   // Sync wheel position if activeSlotId changes externally (e.g., via Insights chart or filter reset)
@@ -275,30 +366,45 @@ export function RotaryCategoryDialer({
     const targetRot = -activeIndex * STEP_DEG;
     if (Math.abs(rotationMV.get() - targetRot) > 0.5) {
       lastDetentRef.current = activeIndex;
-      animTargetIdxRef.current = activeIndex;
+      isInertiaAnimatingRef.current = false;
       animControlsRef.current?.stop();
-      animControlsRef.current = animate(rotationMV, targetRot, {
-        type: "spring",
-        stiffness: 360,
-        damping: 32,
-        mass: 0.75,
-        onComplete: () => {
-          if (animTargetIdxRef.current === activeIndex) {
-            animTargetIdxRef.current = null;
-          }
-        },
-      });
+      if (prefersReducedMotion) {
+        rotationMV.set(targetRot);
+        animTargetIdxRef.current = null;
+      } else {
+        animTargetIdxRef.current = activeIndex;
+        animControlsRef.current = animate(rotationMV, targetRot, {
+          type: "spring",
+          stiffness: 360,
+          damping: 32,
+          mass: 0.75,
+          onComplete: () => {
+            if (animTargetIdxRef.current === activeIndex) {
+              animTargetIdxRef.current = null;
+            }
+          },
+        });
+      }
     }
-  }, [activeIndex, rotationMV]);
+  }, [activeIndex, rotationMV, prefersReducedMotion]);
 
-  // Emit haptic + live category switch ONLY while user is actively dragging the wheel
-  // (Programmatic snapToIndex animations must never overwrite the target slot mid-flight)
+  // Emit 8ms mechanical detent tick + live category switch ONLY while user is actively dragging
+  // (Programmatic snapToIndex / inertia animations must never overwrite activeSlotId mid-flight)
   useMotionValueEvent(rotationMV, "change", (latest) => {
-    if (!slots.length || !isDraggingRef.current || !dragStateRef.current.hasMoved) return;
+    if (!slots.length) return;
     const nearestIdx = clamp(Math.round(-latest / STEP_DEG), 0, slots.length - 1);
+
+    if (!isDraggingRef.current || !dragStateRef.current.hasMoved) {
+      if (isInertiaAnimatingRef.current && nearestIdx !== lastDetentRef.current) {
+        lastDetentRef.current = nearestIdx;
+        triggerDetentTick();
+      }
+      return;
+    }
+
     if (nearestIdx !== lastDetentRef.current) {
       lastDetentRef.current = nearestIdx;
-      onHaptic?.();
+      triggerDetentTick();
       const targetSlot = slots[nearestIdx];
       if (targetSlot && targetSlot.id !== activeSlotId) {
         onSelectSlot(targetSlot.id);
@@ -325,17 +431,21 @@ export function RotaryCategoryDialer({
     }
 
     animControlsRef.current?.stop();
+    isInertiaAnimatingRef.current = false;
     const targetEl = e.target as HTMLElement | null;
     const pressedSlotId = targetEl?.closest("[data-slot-id]")?.getAttribute("data-slot-id") || null;
+    const startAngle = getPointerAngle(e.clientX, e.clientY);
+    const now = performance.now();
 
+    velocitySamplesRef.current = [{ angle: 0, t: now }];
     isDraggingRef.current = true;
     dragStateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      lastAngle: getPointerAngle(e.clientX, e.clientY),
-      lastTime: performance.now(),
-      velocityDegPerMs: 0,
+      lastAngle: startAngle,
+      unwrappedAngle: 0,
+      lastTime: now,
       hasMoved: false,
       captured: false,
       pressedSlotId,
@@ -363,7 +473,6 @@ export function RotaryCategoryDialer({
     const currentAngle = getPointerAngle(e.clientX, e.clientY);
     const delta = normalizeAngleDelta(currentAngle - st.lastAngle);
     const now = performance.now();
-    const dt = Math.max(8, now - st.lastTime);
 
     const currentRot = rotationMV.get();
     let nextRot = currentRot + delta;
@@ -374,9 +483,16 @@ export function RotaryCategoryDialer({
     }
     rotationMV.set(nextRot);
 
-    st.velocityDegPerMs = st.velocityDegPerMs * 0.55 + (delta / dt) * 0.45;
+    st.unwrappedAngle += delta;
     st.lastAngle = currentAngle;
     st.lastTime = now;
+
+    const cutoff = now - VELOCITY_WINDOW_MS;
+    const samples = velocitySamplesRef.current;
+    samples.push({ angle: st.unwrappedAngle, t: now });
+    while (samples.length > 2 && samples[0].t < cutoff) {
+      samples.shift();
+    }
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -393,13 +509,14 @@ export function RotaryCategoryDialer({
     }
 
     if (!st.hasMoved) {
+      velocitySamplesRef.current = [];
       lastPointerTapAtRef.current = Date.now();
 
       if (st.pressedSlotId) {
         const idx = slots.findIndex((s) => s.id === st.pressedSlotId);
         if (idx >= 0) {
           if (idx === activeIndex) {
-            onHaptic?.();
+            if (!prefersReducedMotion) onHaptic?.();
           } else {
             snapToIndex(idx, true);
           }
@@ -415,7 +532,7 @@ export function RotaryCategoryDialer({
         if (isCenterHub) {
           const nextIdx = (activeIndex + 1) % slots.length;
           if (slots.length <= 1) {
-            onHaptic?.();
+            if (!prefersReducedMotion) onHaptic?.();
           } else {
             snapToIndex(nextIdx, true);
           }
@@ -424,15 +541,35 @@ export function RotaryCategoryDialer({
       return;
     }
 
-    const projected = clamp(rotationMV.get() + st.velocityDegPerMs * 130, minRot, maxRot);
-    const targetIdx = clamp(Math.round(-projected / STEP_DEG), 0, Math.max(0, slots.length - 1));
-    snapToIndex(targetIdx, true);
+    const maxIdx = Math.max(0, slots.length - 1);
+    const releaseIdx = clamp(Math.round(-rotationMV.get() / STEP_DEG), 0, maxIdx);
+
+    if (prefersReducedMotion) {
+      velocitySamplesRef.current = [];
+      animTargetIdxRef.current = releaseIdx;
+      snapToIndex(releaseIdx, false, false);
+      return;
+    }
+
+    const releaseVelocity = computeAngularVelocity(velocitySamplesRef.current, performance.now());
+    velocitySamplesRef.current = [];
+
+    const projectedRot = clamp(rotationMV.get() + releaseVelocity * FLICK_INERTIA_MS, minRot, maxRot);
+    const rawTargetIdx = clamp(Math.round(-projectedRot / STEP_DEG), 0, maxIdx);
+    const clampedOffset = clamp(rawTargetIdx - releaseIdx, -MAX_FLICK_SLOTS, MAX_FLICK_SLOTS);
+    const targetIdx = clamp(releaseIdx + clampedOffset, 0, maxIdx);
+
+    // Lock animTargetIdxRef before snapToIndex so useMotionValueEvent never bounces back mid-spring
+    animTargetIdxRef.current = targetIdx;
+    snapToIndex(targetIdx, true, true);
   };
 
   const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     const st = dragStateRef.current;
     if (!isDraggingRef.current || st.pointerId !== e.pointerId) return;
     isDraggingRef.current = false;
+    isInertiaAnimatingRef.current = false;
+    velocitySamplesRef.current = [];
 
     if (st.captured) {
       try {
@@ -446,7 +583,7 @@ export function RotaryCategoryDialer({
     st.pressedSlotId = null;
     st.pointerId = -1;
 
-    snapToIndex(activeIndex, false);
+    snapToIndex(activeIndex, false, false);
   };
 
   const handleWheelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -633,8 +770,13 @@ export function RotaryCategoryDialer({
       >
         {/* Stationary Emerald Active-Notch Indicator at 12 o'clock */}
         <div className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center">
-          <div className="h-1.5 w-8 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.75)]" />
-          <div className="w-0 h-0 border-l-[5px] border-r-[5px] border-t-[6px] border-l-transparent border-r-transparent border-t-emerald-400 mt-0.5" />
+          <div className="relative h-1.5 w-9 rounded-full bg-emerald-400 rotary-pointer-glow overflow-hidden">
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-1 top-[1px] h-[1.5px] rounded-full bg-white/65"
+            />
+          </div>
+          <div className="w-0 h-0 border-l-[5.5px] border-r-[5.5px] border-t-[7px] border-l-transparent border-r-transparent border-t-emerald-400 mt-0.5 rotary-pointer-tip" />
         </div>
 
         {/* Rotating Obsidian / Metallic Disc & Radial Tick Marks */}
@@ -658,7 +800,16 @@ export function RotaryCategoryDialer({
             <circle
               cx={DISC_RADIUS}
               cy={DISC_RADIUS}
-              r={DISC_RADIUS - 26}
+              r={DISC_RADIUS - 2}
+              fill="none"
+              stroke="currentColor"
+              className="text-zinc-500/20"
+              strokeWidth="1"
+            />
+            <circle
+              cx={DISC_RADIUS}
+              cy={DISC_RADIUS}
+              r={DISC_RADIUS - 24}
               fill="none"
               stroke="currentColor"
               className="text-zinc-500/15"
@@ -667,7 +818,7 @@ export function RotaryCategoryDialer({
             <circle
               cx={DISC_RADIUS}
               cy={DISC_RADIUS}
-              r={80}
+              r={76}
               fill="none"
               stroke="currentColor"
               className="text-zinc-500/20"
@@ -681,8 +832,9 @@ export function RotaryCategoryDialer({
                 x2={t.x2}
                 y2={t.y2}
                 stroke="currentColor"
-                strokeWidth={t.isMajor ? 1.5 : 1}
-                className={t.isMajor ? "text-emerald-400/55" : "text-zinc-500/35"}
+                strokeLinecap="round"
+                strokeWidth={t.isMajor ? 2 : 1}
+                className={t.isMajor ? "rotary-tick-major" : "rotary-tick-minor"}
               />
             ))}
           </svg>
@@ -703,22 +855,35 @@ export function RotaryCategoryDialer({
           />
         ))}
 
-        {/* Stationary Center Metallic Hub */}
+        {/* Stationary Center Metallic Hub with Live Telemetry */}
         <div
+          data-dialer-hub="true"
           style={{
-            width: 126,
-            height: 126,
+            width: HUB_SIZE,
+            height: HUB_SIZE,
             left: "50%",
-            top: WHEEL_CENTER_Y - 63,
-            marginLeft: -63,
+            top: WHEEL_CENTER_Y - HUB_SIZE / 2,
+            marginLeft: -HUB_SIZE / 2,
           }}
-          className="pointer-events-none absolute z-10 rounded-full rotary-hub-surface flex flex-col items-center justify-start pt-4 px-3 text-center"
+          className="pointer-events-none absolute z-10 rounded-full rotary-hub-surface flex flex-col items-center justify-start pt-2 px-2.5 text-center"
         >
-          <span className="text-[9px] font-bold uppercase tracking-[0.18em] text-emerald-400">
-            Spin · Tap
-          </span>
-          <span className="mt-0.5 text-xs font-bold text-white truncate max-w-[96px]">
+          <span className="text-[9px] font-semibold leading-tight text-zinc-300 truncate max-w-[72px]">
             {activeSlot?.label || "All"}
+          </span>
+          <span className="mt-0.5 text-[13px] font-bold font-mono tabular-nums leading-tight text-white truncate max-w-[88px]">
+            {formatDialerCompact(activeSlot?.total ?? 0)}
+          </span>
+          {activeSlot && activeSlot.count > 0 && activeSlot.unpaidCount === 0 ? (
+            <span className="mt-0.5 inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] font-mono font-bold leading-none text-emerald-400 whitespace-nowrap">
+              ✓ Cleared
+            </span>
+          ) : (
+            <span className="mt-0.5 text-[9px] font-mono font-medium leading-none tabular-nums text-zinc-400 whitespace-nowrap">
+              {activeSlot ? `${activeSlot.paidCount}/${activeSlot.count} paid` : "0/0 paid"}
+            </span>
+          )}
+          <span className="mt-1 text-[8px] font-bold uppercase leading-none tracking-[0.16em] text-emerald-400/90 whitespace-nowrap">
+            Spin · Tap
           </span>
         </div>
       </div>

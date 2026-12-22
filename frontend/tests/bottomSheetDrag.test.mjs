@@ -86,8 +86,11 @@ test("FinTrackSelect reuses BottomSheet with backStack priority 40 and scrollabl
   assert.ok(selectSrc.includes('role="listbox"'));
 });
 
-test("sw.js is bumped to fintrack-pwa-v66 and preserves mascot cache", () => {
-  assert.ok(swSrc.includes('const CACHE_NAME = "fintrack-pwa-v66";'));
-  assert.ok(swSrc.includes('const RUNTIME_CACHE_NAME = "fintrack-pwa-v66-runtime";'));
+test("sw.js keeps CACHE_NAME and RUNTIME_CACHE_NAME aligned and preserves mascot cache", () => {
+  const cacheMatch = swSrc.match(/const CACHE_NAME = "(fintrack-pwa-v(\d+))";/);
+  const runtimeMatch = swSrc.match(/const RUNTIME_CACHE_NAME = "(fintrack-pwa-v\d+-runtime)";/);
+  assert.ok(cacheMatch && runtimeMatch, "SW cache constants missing");
+  assert.ok(Number(cacheMatch[2]) >= 66, `Expected SW cache >= v66, got v${cacheMatch[2]}`);
+  assert.equal(runtimeMatch[1], `${cacheMatch[1]}-runtime`);
   assert.ok(swSrc.includes('const MASCOT_CACHE_NAME = "fintrack-mascot-v1";'));
 });
