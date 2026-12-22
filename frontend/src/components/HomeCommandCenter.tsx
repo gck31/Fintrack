@@ -95,6 +95,7 @@ import {
 } from "./ArthaMascot";
 import { PondRipple } from "./PondRipple";
 import { BottomSheet } from "./BottomSheet";
+import { OdometerNumber } from "./OdometerNumber";
 
 function triggerHaptic(ms = 10) {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -2267,19 +2268,36 @@ export function HomeCommandCenter() {
                   Strategy Ledger
                 </div>
                 <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5 truncate">
-                  {telemetry.inValue > 0
-                    ? formatStrategyCompact(telemetry.inValue, "INR")
-                    : telemetry.usValue > 0
-                    ? formatStrategyCompact(telemetry.usValue, "USD")
-                    : "₹0"}
+                  <OdometerNumber
+                    value={
+                      telemetry.inValue > 0
+                        ? telemetry.inValue
+                        : telemetry.usValue > 0
+                        ? telemetry.usValue
+                        : 0
+                    }
+                    format={(n) =>
+                      telemetry.inValue > 0
+                        ? formatStrategyCompact(n, "INR")
+                        : telemetry.usValue > 0
+                        ? formatStrategyCompact(n, "USD")
+                        : "₹0"
+                    }
+                    ready={!loading}
+                    scopeKey="home-strategy-value"
+                  />
                 </div>
                 <div
                   className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
                     telemetry.inNetPnl >= 0 ? "text-emerald-400" : "text-rose-400"
                   }`}
                 >
-                  {telemetry.inNetPnl >= 0 ? "+" : ""}
-                  {formatStrategyCompact(telemetry.inNetPnl, "INR")}
+                  <OdometerNumber
+                    value={telemetry.inNetPnl}
+                    format={(n) => `${n >= 0 ? "+" : ""}${formatStrategyCompact(n, "INR")}`}
+                    ready={!loading}
+                    scopeKey="home-strategy-pnl"
+                  />
                   {telemetry.usValue > 0
                     ? ` · ${formatStrategyCompact(telemetry.usValue, "USD")}`
                     : ""}
@@ -2294,10 +2312,20 @@ export function HomeCommandCenter() {
                   Unpaid Bills
                 </div>
                 <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5 truncate">
-                  {telemetry.unpaidCount} left
+                  <OdometerNumber
+                    value={telemetry.unpaidCount}
+                    format={(n) => `${Math.round(n)} left`}
+                    ready={!loading}
+                    scopeKey="home-unpaid-count"
+                  />
                 </div>
                 <div className="text-[10px] font-mono tabular-nums text-zinc-400 truncate mt-0.5">
-                  {formatIndianCompact(telemetry.unpaidAmount)}
+                  <OdometerNumber
+                    value={telemetry.unpaidAmount}
+                    format={(n) => formatIndianCompact(n)}
+                    ready={!loading}
+                    scopeKey="home-unpaid-amount"
+                  />
                 </div>
               </Link>
 
@@ -2313,7 +2341,12 @@ export function HomeCommandCenter() {
                     pendingCount > 0 ? "text-amber-400" : "text-emerald-400"
                   }`}
                 >
-                  {pendingCount} pending
+                  <OdometerNumber
+                    value={pendingCount}
+                    format={(n) => `${Math.round(n)} pending`}
+                    ready={!loading}
+                    scopeKey="home-sync-pending"
+                  />
                 </div>
                 <div className="text-[10px] text-zinc-400 truncate mt-0.5">
                   {online ? "Ready" : "Offline"}

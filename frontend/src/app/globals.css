@@ -834,3 +834,70 @@ html.light .ai-briefing-thoughts {
     box-shadow: 0 2px 8px rgba(5, 150, 105, 0.24);
   }
 }
+
+/* Odometer Inline Delta Pill & Emerald Completion Sheen (GPU-only) */
+@keyframes odometer-delta-fade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.95);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  75% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(0.97);
+  }
+}
+
+.odometer-delta-pill {
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .odometer-delta-pill {
+    animation: odometer-delta-fade 1600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+@keyframes emerald-completion-sheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-120%, 0, 0) skewX(-24deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(120%, 0, 0) skewX(-24deg);
+  }
+}
+
+.emerald-completion-sheen {
+  opacity: 0;
+  will-change: transform, opacity;
+  background: linear-gradient(
+    110deg,
+    transparent 12%,
+    rgba(16, 185, 129, 0.42) 38%,
+    rgba(255, 255, 255, 0.62) 50%,
+    rgba(16, 185, 129, 0.42) 62%,
+    transparent 88%
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .emerald-completion-sheen {
+    animation: emerald-completion-sheen 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+

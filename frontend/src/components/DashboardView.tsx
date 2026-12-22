@@ -68,12 +68,52 @@ import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./Hel
 import { BottomSheet } from "./BottomSheet";
 import { FinTrackSelect } from "./FinTrackSelect";
 import { LiquidPourOverlay } from "./LiquidPourOverlay";
+import { OdometerNumber, useZeroTransitionSheen } from "./OdometerNumber";
 import {
   RotaryCategoryDialer,
   getShortCategoryLabel,
   type RotaryCategorySlot,
 } from "./RotaryCategoryDialer";
 import { TagColorModal } from "./TagColorModal";
+
+function CategoryProgressTrack({
+  unpaidAmount,
+  widthPct,
+  color,
+  ready,
+  scopeKey,
+}: {
+  unpaidAmount: number;
+  widthPct: number;
+  color: string;
+  ready: boolean;
+  scopeKey: string;
+}) {
+  const sheenToken = useZeroTransitionSheen(unpaidAmount, ready, scopeKey);
+  return (
+    <div className="relative h-[2px] w-full bg-white/[0.04] overflow-hidden">
+      <motion.div
+        initial={{ scaleX: 0 }}
+        whileInView={{ scaleX: 1 }}
+        viewport={{ once: true, amount: 0.25 }}
+        transition={{ type: "spring", stiffness: 120, damping: 22 }}
+        className="h-full rounded-full"
+        style={{
+          width: `${widthPct}%`,
+          transformOrigin: "left",
+          backgroundColor: unpaidAmount <= 0 ? "#10B981" : color,
+        }}
+      />
+      {sheenToken > 0 && (
+        <span
+          key={sheenToken}
+          aria-hidden="true"
+          className="emerald-completion-sheen pointer-events-none absolute inset-0"
+        />
+      )}
+    </div>
+  );
+}
 
 const MODE_QUICK_FILTERS = [
   { key: "all", label: "All Modes" },
@@ -436,6 +476,12 @@ export function DashboardView() {
     };
   }, [nonArchivedItems]);
 
+  const monthClearSheenToken = useZeroTransitionSheen(
+    monthProgress.pendingAmount,
+    !loading && monthProgress.totalItems > 0,
+    selectedMonth
+  );
+
   const categorySlices: CategorySlice[] = useMemo(() => {
     const base =
       tierFilter === "all"
@@ -593,16 +639,22 @@ export function DashboardView() {
   };
 
   const groupedItems = useMemo(() => {
-    const map = new Map<string, { category: string; items: EffectiveMonthExpense[]; subtotal: number }>();
+    const map = new Map<
+      string,
+      { category: string; items: EffectiveMonthExpense[]; subtotal: number; unpaidAmount: number }
+    >();
     for (const item of filteredItems) {
       const cat = item.expense.category || "Other";
       let group = map.get(cat);
       if (!group) {
-        group = { category: cat, items: [], subtotal: 0 };
+        group = { category: cat, items: [], subtotal: 0, unpaidAmount: 0 };
         map.set(cat, group);
       }
       group.items.push(item);
       group.subtotal = Math.round((group.subtotal + item.effectiveAmount) * 100) / 100;
+      if (!item.isPaid) {
+        group.unpaidAmount = Math.round((group.unpaidAmount + item.effectiveAmount) * 100) / 100;
+      }
     }
     return Array.from(map.values()).sort((a, b) => b.subtotal - a.subtotal);
   }, [filteredItems]);
@@ -1163,9 +1215,17 @@ export function DashboardView() {
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
-                <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">
-                  {formatINR(monthProgress.paidAmount)}
-                </span>
+                <OdometerNumber
+                  value={monthProgress.paidAmount}
+                  format={(n) => formatINR(n)}
+                  formatDelta={(abs) => formatINR(abs)}
+                  ready={!loading}
+                  scopeKey={selectedMonth}
+                  showDelta
+                  deltaPolarity="wealth"
+                  hapticOnChange
+                  className="text-2xl sm:text-3xl font-bold text-white"
+                />
                 <span className="text-xs sm:text-sm font-mono tabular-nums text-zinc-400">
                   / {formatINR(monthProgress.totalActiveAmount)}
                 </span>
@@ -1176,13 +1236,29 @@ export function DashboardView() {
               <div className="text-xs font-mono font-bold tabular-nums text-emerald-400">
                 {monthProgress.pct}%
               </div>
-              <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
-                {monthProgress.paidCount}/{monthProgress.totalItems} paid
+              <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center justify-end gap-1">
+                <span>{monthProgress.paidCount}/{monthProgress.totalItems} paid</span>
+              </div>
+              <div
+                className={`text-[10px] font-mono tabular-nums mt-0.5 ${
+                  monthProgress.pendingAmount <= 0 ? "text-emerald-400 font-semibold" : "text-amber-400"
+                }`}
+              >
+                <OdometerNumber
+                  value={monthProgress.pendingAmount}
+                  format={(n) => (n <= 0 ? "₹0 due" : `${formatINR(n)} left`)}
+                  formatDelta={(abs) => formatINR(abs)}
+                  ready={!loading}
+                  scopeKey={selectedMonth}
+                  showDelta
+                  deltaPolarity="debt"
+                  deltaAlign="right"
+                />
               </div>
             </div>
           </div>
 
-          <div className="h-2.5 w-full rounded-full sunset-horizon-track overflow-hidden">
+          <div className="relative h-2.5 w-full rounded-full sunset-horizon-track overflow-hidden">
             <motion.div
               initial={{ width: 0 }}
               whileInView={{ width: `${monthProgress.pct}%` }}
@@ -1190,6 +1266,13 @@ export function DashboardView() {
               transition={{ type: "spring", stiffness: 140, damping: 24 }}
               className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-teal-400"
             />
+            {monthClearSheenToken > 0 && (
+              <span
+                key={monthClearSheenToken}
+                aria-hidden="true"
+                className="emerald-completion-sheen pointer-events-none absolute inset-0 rounded-full"
+              />
+            )}
           </div>
         </div>
       </div>
@@ -1404,20 +1487,17 @@ export function DashboardView() {
                           />
                         </div>
                       </button>
-                      <div className="h-[2px] w-full bg-white/[0.04] overflow-hidden">
-                        <motion.div
-                          initial={{ scaleX: 0 }}
-                          whileInView={{ scaleX: 1 }}
-                          viewport={{ once: true, amount: 0.25 }}
-                          transition={{ type: "spring", stiffness: 120, damping: 22 }}
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${totals.grand > 0 ? Math.min(100, Math.max(4, (group.subtotal / totals.grand) * 100)) : 0}%`,
-                            transformOrigin: "left",
-                            backgroundColor: catColor,
-                          }}
-                        />
-                      </div>
+                      <CategoryProgressTrack
+                        unpaidAmount={group.unpaidAmount}
+                        widthPct={
+                          totals.grand > 0
+                            ? Math.min(100, Math.max(4, (group.subtotal / totals.grand) * 100))
+                            : 0
+                        }
+                        color={catColor}
+                        ready={!loading && group.items.length > 0}
+                        scopeKey={`${selectedMonth}:${group.category}`}
+                      />
                       {!collapsed && (
                         <div className="p-2 space-y-2">{group.items.map(renderExpenseRow)}</div>
                       )}
@@ -1514,20 +1594,17 @@ export function DashboardView() {
                       />
                     </div>
                   </button>
-                  <div className="h-[2px] w-full bg-white/[0.04] overflow-hidden">
-                    <motion.div
-                      initial={{ scaleX: 0 }}
-                      whileInView={{ scaleX: 1 }}
-                      viewport={{ once: true, amount: 0.25 }}
-                      transition={{ type: "spring", stiffness: 120, damping: 22 }}
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${totals.grand > 0 ? Math.min(100, Math.max(4, (group.subtotal / totals.grand) * 100)) : 0}%`,
-                        transformOrigin: "left",
-                        backgroundColor: catColor,
-                      }}
-                    />
-                  </div>
+                  <CategoryProgressTrack
+                    unpaidAmount={group.unpaidAmount}
+                    widthPct={
+                      totals.grand > 0
+                        ? Math.min(100, Math.max(4, (group.subtotal / totals.grand) * 100))
+                        : 0
+                    }
+                    color={catColor}
+                    ready={!loading && group.items.length > 0}
+                    scopeKey={`${selectedMonth}:${group.category}`}
+                  />
                   {!collapsed && (
                     <div className="p-3 space-y-1">{group.items.map(renderExpenseRow)}</div>
                   )}

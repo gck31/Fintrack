@@ -45,7 +45,41 @@ import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./Hel
 import { BottomSheet } from "./BottomSheet";
 import { FinTrackSelect } from "./FinTrackSelect";
 import { ModesOptimizerView } from "./ModesOptimizerView";
+import { OdometerNumber, useZeroTransitionSheen } from "./OdometerNumber";
 import { PondRipple } from "./PondRipple";
+
+function CardUtilizationBar({
+  effectiveDue,
+  utilPct,
+  ready,
+  scopeKey,
+  className = "h-2 w-full rounded-full bg-black/40",
+}: {
+  effectiveDue: number;
+  utilPct: number;
+  ready: boolean;
+  scopeKey: string;
+  className?: string;
+}) {
+  const sheenToken = useZeroTransitionSheen(effectiveDue, ready, scopeKey);
+  return (
+    <div className={`relative overflow-hidden ${className}`}>
+      <div
+        className={`h-full rounded-full transition-all duration-300 ${
+          utilPct > 30 ? "bg-amber-500" : "bg-emerald-500"
+        }`}
+        style={{ width: `${effectiveDue > 0 ? Math.max(3, Math.min(100, utilPct)) : 0}%` }}
+      />
+      {sheenToken > 0 && (
+        <span
+          key={sheenToken}
+          aria-hidden="true"
+          className="emerald-completion-sheen pointer-events-none absolute inset-0 rounded-full"
+        />
+      )}
+    </div>
+  );
+}
 
 type WalletTab = "cards" | "vault";
 
@@ -282,6 +316,7 @@ function StackCardReorderItem({
 
 export function CardsVaultView() {
   const [walletTab, setWalletTab] = useState<WalletTab>("cards");
+  const [vaultLoaded, setVaultLoaded] = useState(false);
   const [cards, setCards] = useState<CreditCardRecord[]>([]);
   const [paymentLogs, setPaymentLogs] = useState<CardPaymentLogRecord[]>([]);
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
@@ -369,6 +404,7 @@ export function CardsVaultView() {
       }
       return next;
     });
+    setVaultLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -499,6 +535,18 @@ export function CardsVaultView() {
 
   const safeStackIndex = cards.length > 0 ? Math.min(activeStackIndex, cards.length - 1) : 0;
   const activeCard = cards[safeStackIndex] ?? null;
+  const activeCardEffectiveDue = activeCard
+    ? Math.max(0, parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) || 0)
+    : 0;
+  const activeCardUtilPct =
+    activeCard && activeCard.card_limit > 0
+      ? Math.min(100, (activeCardEffectiveDue / activeCard.card_limit) * 100)
+      : 0;
+  const totalDueClearSheenToken = useZeroTransitionSheen(
+    stats.totalDue,
+    vaultLoaded && cards.length > 0,
+    "wallet-total-due"
+  );
 
   const activeDetailCard = useMemo(() => {
     if (detailCardId) {
@@ -847,10 +895,20 @@ export function CardsVaultView() {
             <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white truncate">
               {formatLakhs(stats.totalLimit)}
             </div>
-            <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
-              Due{" "}
-              <span className="text-amber-400 font-semibold">{formatINR(stats.totalDue)}</span> ·{" "}
-              {stats.utilization.toFixed(1)}%
+            <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 flex flex-wrap items-center gap-x-1">
+              <span>Due</span>
+              <OdometerNumber
+                value={stats.totalDue}
+                format={(n) => formatINR(n)}
+                formatDelta={(abs) => formatINR(abs)}
+                ready={vaultLoaded}
+                scopeKey="wallet-top-due"
+                showDelta
+                deltaPolarity="debt"
+                hapticOnChange
+                className="text-amber-400 font-semibold"
+              />
+              <span>· {stats.utilization.toFixed(1)}%</span>
             </div>
           </div>
 
@@ -1321,15 +1379,34 @@ export function CardsVaultView() {
                         <span className="text-[10px] uppercase tracking-widest text-zinc-400 block">
                           Current Due
                         </span>
-                        <span className="text-3xl font-bold font-mono tabular-nums text-white">
-                          {formatINR(
-                            Math.max(
-                              0,
-                              parseFloat(dueDrafts[activeCard.id] ?? String(activeCard.amount_due)) ||
-                                0
-                            )
-                          )}
-                        </span>
+                        <OdometerNumber
+                          value={activeCardEffectiveDue}
+                          format={(n) => formatINR(n)}
+                          formatDelta={(abs) => formatINR(abs)}
+                          ready={vaultLoaded}
+                          scopeKey={activeCard.id}
+                          showDelta
+                          deltaPolarity="debt"
+                          hapticOnChange
+                          className="text-3xl font-bold text-white"
+                        />
+                        <div className="mt-2.5 space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-300">
+                            <span>Utilization</span>
+                            <span>
+                              {activeCardEffectiveDue === 0
+                                ? "₹0 due · Cleared"
+                                : `${activeCardUtilPct.toFixed(1)}%`}
+                            </span>
+                          </div>
+                          <CardUtilizationBar
+                            effectiveDue={activeCardEffectiveDue}
+                            utilPct={activeCardUtilPct}
+                            ready={vaultLoaded}
+                            scopeKey={activeCard.id}
+                            className="h-1.5 w-full rounded-full bg-black/45"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1416,9 +1493,17 @@ export function CardsVaultView() {
               Total Amount Due
             </span>
             <div className="mt-2 flex items-baseline gap-2.5">
-              <span className="text-3xl font-bold font-mono tabular-nums text-amber-400">
-                {formatINR(stats.totalDue)}
-              </span>
+              <OdometerNumber
+                value={stats.totalDue}
+                format={(n) => formatINR(n)}
+                formatDelta={(abs) => formatINR(abs)}
+                ready={vaultLoaded}
+                scopeKey="wallet-desktop-total-due"
+                showDelta
+                deltaPolarity="debt"
+                hapticOnChange
+                className="text-3xl font-bold text-amber-400"
+              />
             </div>
             <p className="mt-1 text-xs text-zinc-400 tabular-nums">
               {stats.paidCount} of {cards.length} marked paid · {paymentLogs.length} payments logged
@@ -1434,7 +1519,7 @@ export function CardsVaultView() {
                 {stats.utilization.toFixed(1)}%
               </span>
             </div>
-            <div className="mt-3 h-3 w-full rounded-full bg-white/[0.06] overflow-hidden">
+            <div className="relative mt-3 h-3 w-full rounded-full bg-white/[0.06] overflow-hidden">
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${Math.min(100, stats.utilization)}%` }}
@@ -1442,6 +1527,13 @@ export function CardsVaultView() {
                   stats.utilization > 30 ? "bg-amber-500" : "bg-emerald-500"
                 }`}
               />
+              {totalDueClearSheenToken > 0 && (
+                <span
+                  key={totalDueClearSheenToken}
+                  aria-hidden="true"
+                  className="emerald-completion-sheen pointer-events-none absolute inset-0 rounded-full"
+                />
+              )}
             </div>
             <p className="mt-2 text-xs text-zinc-500">Healthy target: under 30% utilization</p>
           </div>
@@ -1510,7 +1602,13 @@ export function CardsVaultView() {
                       Current Due
                     </div>
                     <div className="text-2xl font-bold font-mono tabular-nums text-white">
-                      {formatINR(activeCard.amount_due)}
+                      <OdometerNumber
+                        value={activeCardEffectiveDue}
+                        format={(n) => formatINR(n)}
+                        ready={vaultLoaded}
+                        scopeKey={`stack-${activeCard.id}`}
+                        className="text-2xl font-bold text-white"
+                      />
                     </div>
                     <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 mt-1">
                       <Info className="h-3 w-3" /> Tap for Card Intel
@@ -1629,14 +1727,13 @@ export function CardsVaultView() {
                       <span>Utilization</span>
                       <span className="font-mono tabular-nums">{util.toFixed(1)}%</span>
                     </div>
-                    <div className="h-2 w-full rounded-full bg-black/40 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          util > 30 ? "bg-amber-500" : "bg-emerald-500"
-                        }`}
-                        style={{ width: `${Math.max(effectiveDue > 0 ? 3 : 0, util)}%` }}
-                      />
-                    </div>
+                    <CardUtilizationBar
+                      effectiveDue={effectiveDue}
+                      utilPct={util}
+                      ready={vaultLoaded}
+                      scopeKey={`grid-${card.id}`}
+                      className="h-2 w-full rounded-full bg-black/40"
+                    />
                   </div>
                 </div>
 

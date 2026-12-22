@@ -15,6 +15,7 @@ import { buildTagColorMap, getTagColorHex, getTagPillStyle } from "@/lib/colors"
 import type { TagColorRecord } from "@/lib/db";
 import type { EffectiveMonthExpense } from "@/lib/finance";
 import { formatINR, getCategoryColor, parseRenewalCountdown } from "@/lib/format";
+import { useZeroTransitionSheen } from "./OdometerNumber";
 
 export interface RotaryCategorySlot {
   id: string;
@@ -187,6 +188,15 @@ export function RotaryCategoryDialer({
   }, [slots, activeSlotId]);
 
   const activeSlot = slots[activeIndex] || slots[0];
+  const activePaidPct =
+    activeSlot && activeSlot.count > 0
+      ? Math.round((activeSlot.paidCount / activeSlot.count) * 100)
+      : 0;
+  const activeSheenToken = useZeroTransitionSheen(
+    activeSlot ? activeSlot.unpaidCount : 0,
+    Boolean(activeSlot && activeSlot.count > 0),
+    activeSlot?.id
+  );
   const lastDetentRef = useRef(activeIndex);
   const animTargetIdxRef = useRef<number | null>(null);
   const lastPointerTapAtRef = useRef(0);
@@ -456,22 +466,43 @@ export function RotaryCategoryDialer({
     >
       {/* Focused Category Header */}
       {activeSlot && (
-        <div className="shrink-0 px-4 py-3 border-b border-white/[0.06] flex items-center justify-between gap-2 bg-white/[0.02] rounded-t-2xl">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className="h-2.5 w-2.5 rounded-full shrink-0 shadow-sm"
-              style={{ backgroundColor: activeSlot.color }}
-            />
-            <span className="text-sm font-bold text-white truncate">
-              {activeSlot.fullLabel}
-            </span>
-            <span className="rounded-full bg-white/[0.06] border border-white/[0.08] px-2 py-0.5 text-[10px] font-mono text-zinc-300 tabular-nums shrink-0">
-              {activeSlot.paidCount}/{activeSlot.count} paid
+        <div className="shrink-0 relative bg-white/[0.02] rounded-t-2xl border-b border-white/[0.06] overflow-hidden">
+          <div className="px-4 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="h-2.5 w-2.5 rounded-full shrink-0 shadow-sm"
+                style={{ backgroundColor: activeSlot.color }}
+              />
+              <span className="text-sm font-bold text-white truncate">
+                {activeSlot.fullLabel}
+              </span>
+              <span className="rounded-full bg-white/[0.06] border border-white/[0.08] px-2 py-0.5 text-[10px] font-mono text-zinc-300 tabular-nums shrink-0">
+                {activeSlot.paidCount}/{activeSlot.count} paid
+              </span>
+            </div>
+            <span className="text-sm font-mono font-bold tabular-nums text-emerald-400 shrink-0">
+              {formatINR(activeSlot.total)}
             </span>
           </div>
-          <span className="text-sm font-mono font-bold tabular-nums text-emerald-400 shrink-0">
-            {formatINR(activeSlot.total)}
-          </span>
+          {activeSlot.count > 0 && (
+            <div className="relative h-[2.5px] w-full bg-white/[0.05] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-[width] duration-300 ease-out"
+                style={{
+                  width: `${activePaidPct}%`,
+                  backgroundColor:
+                    activeSlot.unpaidCount === 0 ? "#10B981" : activeSlot.color,
+                }}
+              />
+              {activeSheenToken > 0 && (
+                <span
+                  key={activeSheenToken}
+                  aria-hidden="true"
+                  className="emerald-completion-sheen pointer-events-none absolute inset-0"
+                />
+              )}
+            </div>
+          )}
         </div>
       )}
 

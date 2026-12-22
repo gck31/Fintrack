@@ -64,6 +64,7 @@ import { BottomSheet } from "../BottomSheet";
 import { FinTrackSelect } from "../FinTrackSelect";
 import { HelpTip } from "../HelpUI";
 import { LiquidPourOverlay } from "../LiquidPourOverlay";
+import { OdometerNumber } from "../OdometerNumber";
 import { PondRipple } from "../PondRipple";
 
 type ViewMode = "overview" | "holdings" | "history" | "simulator";
@@ -1629,19 +1630,32 @@ export function StrategyLedgerTool({
                           <span>Current Value</span>
                           <HelpTip text="Sum of open positions valued at latest saved/fetched CMP (falls back to avg buy price until CMP is fetched)." />
                         </div>
-                        <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white truncate">
-                          {formatStrategyMoney(
-                            activeSummary.currentMarketValue,
-                            activeStrategy.currency
-                          )}
+                        <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">
+                          <OdometerNumber
+                            value={activeSummary.currentMarketValue}
+                            format={(n) => formatStrategyMoney(n, activeStrategy.currency)}
+                            formatDelta={(abs) => formatStrategyCompact(abs, activeStrategy.currency)}
+                            ready={!loading}
+                            scopeKey={activeStrategy.id}
+                            showDelta
+                            deltaPolarity="wealth"
+                            hapticOnChange
+                          />
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-400">
-                          <span>
-                            Deployed:{" "}
-                            {formatStrategyCompact(
-                              activeSummary.activeCostBasis,
-                              activeStrategy.currency
-                            )}
+                          <span className="inline-flex items-center gap-1">
+                            <span>Deployed:</span>
+                            <OdometerNumber
+                              value={activeSummary.activeCostBasis}
+                              format={(n) => formatStrategyCompact(n, activeStrategy.currency)}
+                              formatDelta={(abs) =>
+                                formatStrategyCompact(abs, activeStrategy.currency)
+                              }
+                              ready={!loading}
+                              scopeKey={activeStrategy.id}
+                              deltaPolarity="wealth"
+                              hapticOnChange
+                            />
                           </span>
                           {activeStrategy.market === "US" &&
                             effectiveUsdInr &&
@@ -1656,14 +1670,25 @@ export function StrategyLedgerTool({
                       <div className="space-y-1 min-w-0 sm:text-right">
                         <div className="text-[11px] font-medium text-zinc-400">Net P&amp;L</div>
                         <div
-                          className={`text-2xl sm:text-3xl font-bold font-mono tabular-nums flex sm:justify-end items-baseline gap-2 ${
+                          className={`text-2xl sm:text-3xl font-bold font-mono tabular-nums flex sm:justify-end items-baseline gap-2 flex-wrap ${
                             activeSummary.netPnl >= 0 ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          <span>
-                            {activeSummary.netPnl >= 0 ? "+" : ""}
-                            {formatStrategyMoney(activeSummary.netPnl, activeStrategy.currency)}
-                          </span>
+                          <OdometerNumber
+                            value={activeSummary.netPnl}
+                            format={(n) =>
+                              `${n >= 0 ? "+" : ""}${formatStrategyMoney(n, activeStrategy.currency)}`
+                            }
+                            formatDelta={(abs) =>
+                              formatStrategyCompact(abs, activeStrategy.currency)
+                            }
+                            ready={!loading}
+                            scopeKey={activeStrategy.id}
+                            showDelta
+                            deltaPolarity="wealth"
+                            deltaAlign="right"
+                            hapticOnChange
+                          />
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
                             {activeSummary.returnPct >= 0 ? "+" : ""}
                             {activeSummary.returnPct.toFixed(1)}%
@@ -1686,30 +1711,49 @@ export function StrategyLedgerTool({
                       <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-3 min-w-0">
                         <div className="text-[11px] text-zinc-400">Unrealized</div>
                         <div
-                          className={`text-base font-bold font-mono tabular-nums mt-0.5 truncate ${
+                          className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
                             activeSummary.unrealizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          {activeSummary.unrealizedPnl >= 0 ? "+" : ""}
-                          {formatStrategyMoney(
-                            activeSummary.unrealizedPnl,
-                            activeStrategy.currency
-                          )}
+                          <OdometerNumber
+                            value={activeSummary.unrealizedPnl}
+                            format={(n) =>
+                              `${n >= 0 ? "+" : ""}${formatStrategyMoney(n, activeStrategy.currency)}`
+                            }
+                            formatDelta={(abs) =>
+                              formatStrategyCompact(abs, activeStrategy.currency)
+                            }
+                            ready={!loading}
+                            scopeKey={activeStrategy.id}
+                            showDelta
+                            deltaPolarity="wealth"
+                            hapticOnChange
+                          />
                         </div>
                       </div>
 
                       <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-3 min-w-0">
                         <div className="text-[11px] text-zinc-400">Realized &amp; Div</div>
                         <div
-                          className={`text-base font-bold font-mono tabular-nums mt-0.5 truncate ${
+                          className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
                             activeSummary.realizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"
                           }`}
                         >
-                          {activeSummary.realizedPnl >= 0 ? "+" : ""}
-                          {formatStrategyMoney(
-                            activeSummary.realizedPnl,
-                            activeStrategy.currency
-                          )}
+                          <OdometerNumber
+                            value={activeSummary.realizedPnl}
+                            format={(n) =>
+                              `${n >= 0 ? "+" : ""}${formatStrategyMoney(n, activeStrategy.currency)}`
+                            }
+                            formatDelta={(abs) =>
+                              formatStrategyCompact(abs, activeStrategy.currency)
+                            }
+                            ready={!loading}
+                            scopeKey={activeStrategy.id}
+                            showDelta
+                            deltaPolarity="wealth"
+                            deltaAlign="right"
+                            hapticOnChange
+                          />
                         </div>
                       </div>
                     </div>
