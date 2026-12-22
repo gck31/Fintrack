@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRightLeft,
   Check,
@@ -61,6 +61,16 @@ function parseNum(raw: string): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
+function triggerHaptic(ms = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
+
 export function LoanProfilesSection({
   currentEmiPrincipal,
   currentEmiRate,
@@ -88,6 +98,14 @@ export function LoanProfilesSection({
   const [newPrepayMonth, setNewPrepayMonth] = useState(12);
   const [newPrepayAmount, setNewPrepayAmount] = useState(100000);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const confirmDeleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmDeleteTimerRef.current) clearTimeout(confirmDeleteTimerRef.current);
+    };
+  }, []);
 
   const loadProfiles = useCallback(async () => {
     const list = await db.loan_profiles.where("is_deleted").equals(0).sortBy("row_order");
@@ -173,6 +191,7 @@ export function LoanProfilesSection({
     };
 
     await saveLoanProfileLocal(record);
+    triggerHaptic(10);
     setSelectedId(record.id);
     setEditing(false);
     await loadProfiles();
@@ -183,6 +202,18 @@ export function LoanProfilesSection({
   };
 
   const handleDeleteProfile = async (profile: LoanProfileRecord) => {
+    if (confirmDeleteId !== profile.id) {
+      triggerHaptic(10);
+      setConfirmDeleteId(profile.id);
+      if (confirmDeleteTimerRef.current) clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = setTimeout(() => {
+        setConfirmDeleteId((prev) => (prev === profile.id ? null : prev));
+      }, 4000);
+      return;
+    }
+    if (confirmDeleteTimerRef.current) clearTimeout(confirmDeleteTimerRef.current);
+    setConfirmDeleteId(null);
+    triggerHaptic(10);
     await deleteLoanProfileLocal(profile);
     if (selectedId === profile.id) setSelectedId(null);
     await loadProfiles();
@@ -255,11 +286,12 @@ export function LoanProfilesSection({
     if (!tradeoff || tradeoff.yearlyBalanceComparison.length < 2) return null;
     const pts = tradeoff.yearlyBalanceComparison;
     const width = 560;
-    const height = 190;
-    const padX = 14;
-    const padY = 14;
+    const height = 210;
+    const padX = 16;
+    const padTop = 14;
+    const padBottom = 30;
     const innerW = width - padX * 2;
-    const innerH = height - padY * 2;
+    const innerH = height - padTop - padBottom;
     const maxVal = Math.max(1, pts[0].baselineBalance);
     const maxYr = Math.max(1, pts[pts.length - 1].year);
 
@@ -267,7 +299,7 @@ export function LoanProfilesSection({
       pts
         .map((p, idx) => {
           const x = padX + (p.year / maxYr) * innerW;
-          const y = padY + innerH - (getter(p) / maxVal) * innerH;
+          const y = padTop + innerH - (getter(p) / maxVal) * innerH;
           return `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
         })
         .join(" ");
@@ -275,10 +307,13 @@ export function LoanProfilesSection({
     return {
       width,
       height,
+      padX,
+      axisY: height - padBottom,
       baselinePath: toPath((p) => p.baselineBalance),
       customPath: toPath((p) => p.customPrepayBalance),
       poolPath: toPath((p) => p.poolPrepayBalance),
       maxYr,
+      midYr: Math.round(maxYr / 2),
     };
   }, [tradeoff]);
 
@@ -305,7 +340,7 @@ export function LoanProfilesSection({
           <button
             type="button"
             onClick={() => startNewProfile(true)}
-            className="cursor-pointer min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition"
+            className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition"
           >
             <Save className="h-3.5 w-3.5 text-amber-400" />
             <span>Save Current EMI</span>
@@ -313,7 +348,7 @@ export function LoanProfilesSection({
           <button
             type="button"
             onClick={() => startNewProfile(false)}
-            className="cursor-pointer min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-black transition"
+            className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-black transition"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New Profile</span>
@@ -326,10 +361,11 @@ export function LoanProfilesSection({
         <div className="flex flex-wrap gap-2">
           {profiles.map((p) => {
             const active = !editing && selectedId === p.id;
+            const confirmingDel = confirmDeleteId === p.id;
             return (
               <div
                 key={p.id}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition ${
+                className={`inline-flex items-center gap-1 rounded-xl border pl-3 pr-1 py-0.5 text-xs transition ${
                   active
                     ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
                     : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:border-white/20"
@@ -341,7 +377,7 @@ export function LoanProfilesSection({
                     setEditing(false);
                     setSelectedId(p.id);
                   }}
-                  className="cursor-pointer font-semibold text-left"
+                  className="cursor-pointer min-h-[40px] font-semibold text-left pr-1"
                 >
                   {p.name}{" "}
                   <span className="font-mono tabular-nums text-[11px] text-zinc-400">
@@ -352,17 +388,25 @@ export function LoanProfilesSection({
                   type="button"
                   aria-label={`Edit ${p.name}`}
                   onClick={() => startEditProfile(p)}
-                  className="cursor-pointer p-1 rounded-md hover:bg-white/10 text-zinc-400 hover:text-white"
+                  className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white transition"
                 >
-                  <Pencil className="h-3 w-3" />
+                  <Pencil className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  aria-label={`Delete ${p.name}`}
-                  onClick={() => handleDeleteProfile(p)}
-                  className="cursor-pointer p-1 rounded-md hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400"
+                  aria-label={confirmingDel ? `Confirm delete ${p.name}` : `Delete ${p.name}`}
+                  onClick={() => void handleDeleteProfile(p)}
+                  className={`cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg transition ${
+                    confirmingDel
+                      ? "bg-rose-500/20 border border-rose-500/40 text-rose-300 px-2"
+                      : "hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400"
+                  }`}
                 >
-                  <Trash2 className="h-3 w-3" />
+                  {confirmingDel ? (
+                    <span className="text-[10px] font-bold">Confirm</span>
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
                 </button>
               </div>
             );
@@ -383,7 +427,8 @@ export function LoanProfilesSection({
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="cursor-pointer rounded-lg p-1 text-zinc-400 hover:text-white"
+              aria-label="Close loan editor"
+              className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -407,7 +452,7 @@ export function LoanProfilesSection({
                 min={1}
                 value={draftPrincipal || ""}
                 onChange={(e) => setDraftPrincipal(parseNum(e.target.value))}
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
             <div className="space-y-1">
@@ -419,7 +464,7 @@ export function LoanProfilesSection({
                 step={0.05}
                 value={draftRate}
                 onChange={(e) => setDraftRate(parseNum(e.target.value))}
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
             <div className="space-y-1">
@@ -430,7 +475,7 @@ export function LoanProfilesSection({
                 max={480}
                 value={draftTenureMonths || ""}
                 onChange={(e) => setDraftTenureMonths(Math.max(1, Math.round(parseNum(e.target.value))))}
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
           </div>
@@ -461,7 +506,7 @@ export function LoanProfilesSection({
                 value={draftParkedPool || ""}
                 onChange={(e) => setDraftParkedPool(parseNum(e.target.value))}
                 placeholder="1300000"
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
             <div className="space-y-1">
@@ -475,7 +520,7 @@ export function LoanProfilesSection({
                 step={0.1}
                 value={draftParkReturn}
                 onChange={(e) => setDraftParkReturn(parseNum(e.target.value))}
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
           </div>
@@ -487,7 +532,7 @@ export function LoanProfilesSection({
                 Custom Month-Specific Prepayments
                 <HelpTip text="Schedule irregular lump prepayments at exact months (e.g., Month 18 bonus or Month 36 maturity)." />
               </span>
-              <span className="text-[11px] font-mono text-zinc-500">
+              <span className="text-[11px] font-mono tabular-nums text-zinc-500">
                 {draftPrepayments.length} scheduled
               </span>
             </div>
@@ -497,7 +542,7 @@ export function LoanProfilesSection({
                 {draftPrepayments.map((item, idx) => (
                   <div
                     key={`${item.month}-${idx}`}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1 text-xs font-mono"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#16161A] border border-white/10 pl-2.5 pr-0.5 text-xs font-mono tabular-nums"
                   >
                     <span className="text-amber-300">M{item.month}:</span>
                     <span className="text-white">{formatINR(item.amount)}</span>
@@ -507,9 +552,9 @@ export function LoanProfilesSection({
                       onClick={() =>
                         setDraftPrepayments((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      className="cursor-pointer text-zinc-500 hover:text-rose-400"
+                      className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-md text-zinc-500 hover:text-rose-400"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
@@ -525,7 +570,7 @@ export function LoanProfilesSection({
                 onChange={(e) => setNewPrepayMonth(Math.max(1, Math.round(parseNum(e.target.value))))}
                 placeholder="Month #"
                 aria-label="Prepayment month number"
-                className="w-24 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono text-white"
+                className="w-24 min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white"
               />
               <input
                 type="number"
@@ -535,12 +580,12 @@ export function LoanProfilesSection({
                 onChange={(e) => setNewPrepayAmount(parseNum(e.target.value))}
                 placeholder="Amount ₹"
                 aria-label="Prepayment amount"
-                className="w-36 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono text-white"
+                className="w-36 min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white"
               />
               <button
                 type="button"
                 onClick={handleAddCustomPrepay}
-                className="cursor-pointer inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-semibold text-white"
+                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Prepay
               </button>
@@ -591,7 +636,7 @@ export function LoanProfilesSection({
                   customPrepayments: simSource.customPrepayments,
                 })
               }
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1.5 text-[11px] font-semibold text-emerald-300"
+              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1.5 text-[11px] font-semibold text-emerald-300"
             >
               <ArrowRightLeft className="h-3 w-3" />
               Load into EMI Calculator
@@ -715,17 +760,17 @@ export function LoanProfilesSection({
               </div>
               <svg
                 viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-                className="w-full h-44 overflow-visible"
+                className="w-full h-48 overflow-visible"
                 role="img"
                 aria-label="Remaining loan balance comparison chart"
               >
                 <line
-                  x1="14"
-                  y1={chartGeometry.height - 14}
-                  x2={chartGeometry.width - 14}
-                  y2={chartGeometry.height - 14}
+                  x1={chartGeometry.padX}
+                  y1={chartGeometry.axisY}
+                  x2={chartGeometry.width - chartGeometry.padX}
+                  y2={chartGeometry.axisY}
                   stroke="currentColor"
-                  className="text-zinc-500/25"
+                  className="text-zinc-500/60"
                   strokeWidth="1"
                 />
                 <path
@@ -749,6 +794,38 @@ export function LoanProfilesSection({
                     strokeWidth="2"
                   />
                 )}
+                <text
+                  x={chartGeometry.padX}
+                  y={chartGeometry.height - 6}
+                  textAnchor="start"
+                  fill="currentColor"
+                  fontSize="16"
+                  className="font-mono tabular-nums text-zinc-500"
+                >
+                  Yr 0
+                </text>
+                {chartGeometry.maxYr >= 2 && (
+                  <text
+                    x={chartGeometry.width / 2}
+                    y={chartGeometry.height - 6}
+                    textAnchor="middle"
+                    fill="currentColor"
+                    fontSize="16"
+                    className="font-mono tabular-nums text-zinc-500"
+                  >
+                    Yr {chartGeometry.midYr}
+                  </text>
+                )}
+                <text
+                  x={chartGeometry.width - chartGeometry.padX}
+                  y={chartGeometry.height - 6}
+                  textAnchor="end"
+                  fill="currentColor"
+                  fontSize="16"
+                  className="font-mono tabular-nums text-zinc-500"
+                >
+                  Yr {chartGeometry.maxYr}
+                </text>
               </svg>
             </div>
           )}

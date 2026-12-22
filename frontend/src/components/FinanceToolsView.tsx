@@ -454,7 +454,6 @@ export function FinanceToolsView() {
     const absX = Math.abs(info.offset.x);
     const absY = Math.abs(info.offset.y);
     const velX = Math.abs(info.velocity.x);
-    const velY = Math.abs(info.velocity.y);
 
     if (absX >= absY && (absX > 50 || velX > 280)) {
       triggerHaptic(10);
@@ -467,18 +466,15 @@ export function FinanceToolsView() {
         setMobileStage("right");
       }
       scrollWorkspaceTop();
-      return;
     }
+  };
 
-    if (absY > absX && (absY > 48 || velY > 260)) {
-      if (info.offset.y > 0 || info.velocity.y > 260) {
-        triggerHaptic(10);
-        setMobileStage("params");
-        scrollWorkspaceTop();
-      } else {
-        triggerHaptic(10);
-        setMobileStage("slider");
-      }
+  const handleParamEnterKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    e.currentTarget.blur();
+    if (isMobileScreen && mobileStage === "params") {
+      handleCalculateMobile();
     }
   };
 
@@ -1006,7 +1002,7 @@ export function FinanceToolsView() {
                     key={tab.id}
                     type="button"
                     onClick={() => openToolFromSlider(tab.id, idx)}
-                    className={`shrink-0 min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
+                    className={`shrink-0 min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold border transition ${
                       active
                         ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300 liquid-glass-pill"
                         : "bg-[#16161A] border-white/[0.07] text-zinc-400 hover:text-white"
@@ -1093,7 +1089,7 @@ export function FinanceToolsView() {
                 <ChevronLeft className="h-4 w-4" />
               </button>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-0">
                 {orderedTools.map((tab, idx) => (
                   <button
                     key={tab.id}
@@ -1104,12 +1100,16 @@ export function FinanceToolsView() {
                       setSliderDir(idx >= sliderIndex ? 1 : -1);
                       setSliderIndex(idx);
                     }}
-                    className={`h-2 rounded-full transition-all ${
-                      idx === sliderIndex
-                        ? "w-6 bg-emerald-400"
-                        : "w-2 bg-white/20 hover:bg-white/40"
-                    }`}
-                  />
+                    className="cursor-pointer min-h-[40px] px-1.5 flex items-center justify-center"
+                  >
+                    <span
+                      className={`block h-2 rounded-full transition-all ${
+                        idx === sliderIndex
+                          ? "w-6 bg-emerald-400"
+                          : "w-2 bg-white/20 hover:bg-white/40"
+                      }`}
+                    />
+                  </button>
                 ))}
               </div>
 
@@ -1218,7 +1218,7 @@ export function FinanceToolsView() {
                   triggerHaptic(10);
                   selectActiveTool(tab.id, idx);
                 }}
-                className={`relative min-h-[38px] cursor-pointer inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
+                className={`relative min-h-[40px] cursor-pointer inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
                   active
                     ? "text-black"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
@@ -1321,9 +1321,11 @@ export function FinanceToolsView() {
                     type="number"
                     min={0}
                     step={10000}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={principal || ""}
                     onChange={(e) => setPrincipal(parsePositiveNumber(e.target.value))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1332,7 +1334,7 @@ export function FinanceToolsView() {
                       key={preset.label}
                       type="button"
                       onClick={() => setPrincipal(preset.value)}
-                      className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-mono font-semibold border transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums font-semibold border transition ${
                         principal === preset.value
                           ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
                           : "bg-white/[0.04] border-white/[0.07] text-zinc-400 hover:text-white"
@@ -1363,9 +1365,11 @@ export function FinanceToolsView() {
                     min={0}
                     max={40}
                     step={0.05}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={annualRate}
                     onChange={(e) => setAnnualRate(Math.min(40, parsePositiveNumber(e.target.value)))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
                 <input
@@ -1391,7 +1395,7 @@ export function FinanceToolsView() {
                     <button
                       type="button"
                       onClick={() => handleToggleTenureUnit("years")}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
                         tenureUnit === "years"
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "text-zinc-400 hover:text-white"
@@ -1402,7 +1406,7 @@ export function FinanceToolsView() {
                     <button
                       type="button"
                       onClick={() => handleToggleTenureUnit("months")}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
                         tenureUnit === "months"
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "text-zinc-400 hover:text-white"
@@ -1420,12 +1424,14 @@ export function FinanceToolsView() {
                     min={1}
                     max={tenureUnit === "years" ? 40 : 480}
                     step={1}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={tenureValue || ""}
                     onChange={(e) => {
                       const maxVal = tenureUnit === "years" ? 40 : 480;
                       setTenureValue(Math.min(maxVal, Math.round(parsePositiveNumber(e.target.value))));
                     }}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-16 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-16 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono text-zinc-500">
                     {tenureMonths}m
@@ -1458,10 +1464,12 @@ export function FinanceToolsView() {
                       type="number"
                       min={0}
                       step={1000}
+                      enterKeyHint="done"
+                      onKeyDown={handleParamEnterKey}
                       value={monthlyPrepayment || ""}
                       placeholder="0"
                       onChange={(e) => setMonthlyPrepayment(parsePositiveNumber(e.target.value))}
-                      className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                      className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                     />
                   </div>
                 </div>
@@ -1489,10 +1497,12 @@ export function FinanceToolsView() {
                       type="number"
                       min={0}
                       step={10000}
+                      enterKeyHint="done"
+                      onKeyDown={handleParamEnterKey}
                       value={annualPrepayment || ""}
                       placeholder="0"
                       onChange={(e) => setAnnualPrepayment(parsePositiveNumber(e.target.value))}
-                      className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                      className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                     />
                   </div>
                 </div>
@@ -1530,8 +1540,8 @@ export function FinanceToolsView() {
             >
               <motion.div
                 data-no-tab-swipe="true"
-                drag={isMobileScreen && mobileStage === "output"}
-                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                drag={isMobileScreen && mobileStage === "output" ? "x" : false}
+                dragConstraints={{ left: 0, right: 0 }}
                 dragElastic={0.4}
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
@@ -1539,7 +1549,7 @@ export function FinanceToolsView() {
                   mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
-                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    ? "touch-pan-y select-none cursor-grab active:cursor-grabbing"
                     : ""
                 }`}
               >
@@ -1671,11 +1681,22 @@ export function FinanceToolsView() {
                       setShowAmortization(true);
                       setMobileStage("left");
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-emerald-400"
                   >
                     ← Breakup
                   </button>
-                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("params");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[40px] rounded-lg bg-white/[0.04] px-2.5 py-1.5 font-medium text-zinc-400"
+                  >
+                    Params
+                  </button>
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
@@ -1683,7 +1704,7 @@ export function FinanceToolsView() {
                       triggerHaptic(10);
                       setMobileStage("right");
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-amber-300"
                   >
                     Profiles →
                   </button>
@@ -1739,7 +1760,7 @@ export function FinanceToolsView() {
                           setScheduleView("yearly");
                           setShowAmortization(true);
                         }}
-                        className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        className={`cursor-pointer min-h-[40px] rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
                           scheduleView === "yearly"
                             ? "bg-emerald-500/20 text-emerald-300"
                             : "text-zinc-400 hover:text-white"
@@ -1753,7 +1774,7 @@ export function FinanceToolsView() {
                           setScheduleView("monthly");
                           setShowAmortization(true);
                         }}
-                        className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        className={`cursor-pointer min-h-[40px] rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
                           scheduleView === "monthly"
                             ? "bg-emerald-500/20 text-emerald-300"
                             : "text-zinc-400 hover:text-white"
@@ -1767,7 +1788,7 @@ export function FinanceToolsView() {
                       type="button"
                       onClick={() => setShowAmortization((v) => !v)}
                       aria-expanded={showAmortization}
-                      className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] px-3 py-1.5 text-xs font-semibold text-zinc-200"
+                      className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] px-3 py-1.5 text-xs font-semibold text-zinc-200"
                     >
                       {showAmortization ? "Hide" : "Expand"}
                       {showAmortization ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -1957,7 +1978,7 @@ export function FinanceToolsView() {
                       role="tab"
                       aria-selected={invMode === tab.id}
                       onClick={() => setInvMode(tab.id)}
-                      className={`min-h-[38px] cursor-pointer rounded-lg px-2 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
+                      className={`min-h-[40px] cursor-pointer rounded-lg px-2 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
                         invMode === tab.id
                           ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
                           : "border border-transparent text-zinc-400 hover:text-white"
@@ -1986,13 +2007,15 @@ export function FinanceToolsView() {
                     type="number"
                     min={0}
                     step={invMode === "lumpsum" ? 10000 : 500}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={activeInvAmount || ""}
                     onChange={(e) => {
                       const val = parsePositiveNumber(e.target.value);
                       if (invMode === "lumpsum") setLumpsumAmount(val);
                       else setSipMonthlyAmount(val);
                     }}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -2005,7 +2028,7 @@ export function FinanceToolsView() {
                           ? setLumpsumAmount(preset.value)
                           : setSipMonthlyAmount(preset.value)
                       }
-                      className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-mono font-semibold border transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums font-semibold border transition ${
                         activeInvAmount === preset.value
                           ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
                           : "bg-white/[0.04] border-white/[0.07] text-zinc-400 hover:text-white"
@@ -2037,9 +2060,11 @@ export function FinanceToolsView() {
                       min={0}
                       max={100}
                       step={1}
+                      enterKeyHint="done"
+                      onKeyDown={handleParamEnterKey}
                       value={annualStepUpPct}
                       onChange={(e) => setAnnualStepUpPct(Math.min(100, parsePositiveNumber(e.target.value)))}
-                      className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                      className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                     />
                   </div>
                   <input
@@ -2073,9 +2098,11 @@ export function FinanceToolsView() {
                     min={0}
                     max={40}
                     step={0.5}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={expectedReturnPct}
                     onChange={(e) => setExpectedReturnPct(Math.min(40, parsePositiveNumber(e.target.value)))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
                 <input
@@ -2106,11 +2133,13 @@ export function FinanceToolsView() {
                   min={1}
                   max={50}
                   step={1}
+                  enterKeyHint="done"
+                  onKeyDown={handleParamEnterKey}
                   value={horizonYears || ""}
                   onChange={(e) =>
                     setHorizonYears(Math.min(50, Math.round(parsePositiveNumber(e.target.value))))
                   }
-                  className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                  className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                 />
                 <input
                   aria-label="Time Horizon slider"
@@ -2166,9 +2195,11 @@ export function FinanceToolsView() {
                       min={0}
                       max={20}
                       step={0.5}
+                      enterKeyHint="done"
+                      onKeyDown={handleParamEnterKey}
                       value={inflationRatePct}
                       onChange={(e) => setInflationRatePct(Math.min(20, parsePositiveNumber(e.target.value)))}
-                      className="w-20 rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1 text-xs font-mono text-right text-amber-300 focus:outline-none focus:border-amber-500/50"
+                      className="w-20 min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-right text-amber-300 focus:outline-none focus:border-amber-500/50"
                     />
                   </div>
                 )}
@@ -2191,8 +2222,8 @@ export function FinanceToolsView() {
             >
               <motion.div
                 data-no-tab-swipe="true"
-                drag={isMobileScreen && mobileStage === "output"}
-                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                drag={isMobileScreen && mobileStage === "output" ? "x" : false}
+                dragConstraints={{ left: 0, right: 0 }}
                 dragElastic={0.4}
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
@@ -2200,7 +2231,7 @@ export function FinanceToolsView() {
                   mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
-                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    ? "touch-pan-y select-none cursor-grab active:cursor-grabbing"
                     : ""
                 }`}
               >
@@ -2312,11 +2343,22 @@ export function FinanceToolsView() {
                       setShowProjectionTable(true);
                       setMobileStage("left");
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-emerald-400"
                   >
                     ← Projection
                   </button>
-                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("params");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[40px] rounded-lg bg-white/[0.04] px-2.5 py-1.5 font-medium text-zinc-400"
+                  >
+                    Params
+                  </button>
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
@@ -2325,7 +2367,7 @@ export function FinanceToolsView() {
                       setMobileStage("right");
                       scrollWorkspaceTop();
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-amber-300"
                   >
                     Compare →
                   </button>
@@ -2560,9 +2602,11 @@ export function FinanceToolsView() {
                     type="number"
                     min={0}
                     step={50000}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={swpCorpus || ""}
                     onChange={(e) => setSwpCorpus(parsePositiveNumber(e.target.value))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -2571,7 +2615,7 @@ export function FinanceToolsView() {
                       key={preset.label}
                       type="button"
                       onClick={() => setSwpCorpus(preset.value)}
-                      className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-mono font-semibold border transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums font-semibold border transition ${
                         swpCorpus === preset.value
                           ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
                           : "bg-white/[0.04] border-white/[0.07] text-zinc-400 hover:text-white"
@@ -2601,9 +2645,11 @@ export function FinanceToolsView() {
                     type="number"
                     min={0}
                     step={1000}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={swpMonthlyWithdrawal || ""}
                     onChange={(e) => setSwpMonthlyWithdrawal(parsePositiveNumber(e.target.value))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
               </div>
@@ -2626,9 +2672,11 @@ export function FinanceToolsView() {
                     min={0}
                     max={30}
                     step={0.25}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={swpReturnPct}
                     onChange={(e) => setSwpReturnPct(Math.min(30, parsePositiveNumber(e.target.value)))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
                 <input
@@ -2659,11 +2707,13 @@ export function FinanceToolsView() {
                   min={1}
                   max={50}
                   step={1}
+                  enterKeyHint="done"
+                  onKeyDown={handleParamEnterKey}
                   value={swpYears || ""}
                   onChange={(e) =>
                     setSwpYears(Math.min(50, Math.round(parsePositiveNumber(e.target.value))))
                   }
-                  className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                  className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                 />
                 <input
                   aria-label="SWP Horizon slider"
@@ -2693,8 +2743,8 @@ export function FinanceToolsView() {
             >
               <motion.div
                 data-no-tab-swipe="true"
-                drag={isMobileScreen && mobileStage === "output"}
-                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                drag={isMobileScreen && mobileStage === "output" ? "x" : false}
+                dragConstraints={{ left: 0, right: 0 }}
                 dragElastic={0.4}
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
@@ -2702,7 +2752,7 @@ export function FinanceToolsView() {
                   mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
-                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    ? "touch-pan-y select-none cursor-grab active:cursor-grabbing"
                     : ""
                 }`}
               >
@@ -2781,11 +2831,22 @@ export function FinanceToolsView() {
                       setShowSwpTable(true);
                       setMobileStage("left");
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-emerald-400"
                   >
                     ← Schedule
                   </button>
-                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("params");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[40px] rounded-lg bg-white/[0.04] px-2.5 py-1.5 font-medium text-zinc-400"
+                  >
+                    Params
+                  </button>
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
@@ -2794,7 +2855,7 @@ export function FinanceToolsView() {
                       setMobileStage("right");
                       scrollWorkspaceTop();
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-amber-300"
                   >
                     Stress Test →
                   </button>
@@ -2997,9 +3058,11 @@ export function FinanceToolsView() {
                     type="number"
                     min={0}
                     step={500}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={cmpExtraCash || ""}
                     onChange={(e) => setCmpExtraCash(parsePositiveNumber(e.target.value))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
               </div>
@@ -3015,7 +3078,7 @@ export function FinanceToolsView() {
                     <button
                       type="button"
                       onClick={() => handleToggleCmpHorizonUnit("years")}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
                         cmpHorizonUnit === "years"
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "text-zinc-400 hover:text-white"
@@ -3026,7 +3089,7 @@ export function FinanceToolsView() {
                     <button
                       type="button"
                       onClick={() => handleToggleCmpHorizonUnit("months")}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`cursor-pointer min-h-[40px] rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition ${
                         cmpHorizonUnit === "months"
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "text-zinc-400 hover:text-white"
@@ -3044,12 +3107,14 @@ export function FinanceToolsView() {
                     min={1}
                     max={cmpHorizonUnit === "years" ? 40 : 480}
                     step={1}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={cmpHorizonValue || ""}
                     onChange={(e) => {
                       const maxVal = cmpHorizonUnit === "years" ? 40 : 480;
                       setCmpHorizonValue(Math.min(maxVal, Math.round(parsePositiveNumber(e.target.value))));
                     }}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-16 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-16 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono text-zinc-500">
                     {cmpHorizonMonths}m
@@ -3076,9 +3141,11 @@ export function FinanceToolsView() {
                     min={0}
                     max={36}
                     step={0.1}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={cmpLoanRate}
                     onChange={(e) => setCmpLoanRate(Math.min(36, parsePositiveNumber(e.target.value)))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
               </div>
@@ -3102,9 +3169,11 @@ export function FinanceToolsView() {
                     min={0}
                     max={36}
                     step={0.1}
+                    enterKeyHint="done"
+                    onKeyDown={handleParamEnterKey}
                     value={cmpInvestReturn}
                     onChange={(e) => setCmpInvestReturn(Math.min(36, parsePositiveNumber(e.target.value)))}
-                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+                    className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
                   />
                 </div>
               </div>
@@ -3126,8 +3195,8 @@ export function FinanceToolsView() {
               {/* Verdict Banner + Desktop Comparison Cards */}
               <motion.div
                 data-no-tab-swipe="true"
-                drag={isMobileScreen && mobileStage === "output"}
-                dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                drag={isMobileScreen && mobileStage === "output" ? "x" : false}
+                dragConstraints={{ left: 0, right: 0 }}
                 dragElastic={0.4}
                 dragSnapToOrigin
                 onDragEnd={handleOutputSwipe}
@@ -3135,7 +3204,7 @@ export function FinanceToolsView() {
                   mobileStage === "output" ? "block silk-stage-enter" : "hidden lg:block"
                 } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
                   isMobileScreen && mobileStage === "output"
-                    ? "touch-none select-none cursor-grab active:cursor-grabbing"
+                    ? "touch-pan-y select-none cursor-grab active:cursor-grabbing"
                     : ""
                 }`}
               >
@@ -3244,11 +3313,22 @@ export function FinanceToolsView() {
                       triggerHaptic(10);
                       setMobileStage("left");
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-emerald-400"
                   >
                     ← Breakdown
                   </button>
-                  <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setMobileStage("params");
+                      scrollWorkspaceTop();
+                    }}
+                    className="min-h-[40px] rounded-lg bg-white/[0.04] px-2.5 py-1.5 font-medium text-zinc-400"
+                  >
+                    Params
+                  </button>
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
@@ -3257,7 +3337,7 @@ export function FinanceToolsView() {
                       setMobileStage("right");
                       scrollWorkspaceTop();
                     }}
-                    className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                    className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-amber-300"
                   >
                     Sensitivity →
                   </button>
@@ -3443,11 +3523,21 @@ export function FinanceToolsView() {
                   setMobileStage("left");
                   scrollWorkspaceTop();
                 }}
-                className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-emerald-400"
+                className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-emerald-400"
               >
                 ← Chart &amp; Table
               </button>
-              <span className="text-zinc-500">↑ Tools · ↓ Params</span>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setMobileStage("params");
+                  scrollWorkspaceTop();
+                }}
+                className="min-h-[40px] rounded-lg bg-white/[0.04] px-2.5 py-1.5 font-medium text-zinc-400"
+              >
+                Params
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -3455,7 +3545,7 @@ export function FinanceToolsView() {
                   setMobileStage("right");
                   scrollWorkspaceTop();
                 }}
-                className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 font-semibold text-amber-300"
+                className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 font-semibold text-amber-300"
               >
                 Cross-Asset →
               </button>

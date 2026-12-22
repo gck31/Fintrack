@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarCheck,
   Check,
@@ -44,6 +44,16 @@ function parseValueLogs(raw: string | undefined): GoalValueLogItem[] {
   }
 }
 
+function triggerHaptic(ms = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
+
 export function GoalProfilesView() {
   const [profiles, setProfiles] = useState<GoalProfileRecord[]>([]);
   const [goals, setGoals] = useState<GoalRecord[]>([]);
@@ -75,6 +85,19 @@ export function GoalProfilesView() {
   const [plannerYears, setPlannerYears] = useState(10);
   const [plannerReturn, setPlannerReturn] = useState(12);
   const [toast, setToast] = useState<string | null>(null);
+
+  // 2-tap delete confirmation state
+  const [confirmDeleteProfileId, setConfirmDeleteProfileId] = useState<string | null>(null);
+  const [confirmDeleteGoalId, setConfirmDeleteGoalId] = useState<string | null>(null);
+  const confirmDeleteProfileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmDeleteGoalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmDeleteProfileTimerRef.current) clearTimeout(confirmDeleteProfileTimerRef.current);
+      if (confirmDeleteGoalTimerRef.current) clearTimeout(confirmDeleteGoalTimerRef.current);
+    };
+  }, []);
 
   const notifySaved = (msg: string) => {
     setToast(msg);
@@ -165,6 +188,7 @@ export function GoalProfilesView() {
           is_deleted: 0,
         };
     await saveGoalProfileLocal(record);
+    triggerHaptic(10);
     setSelectedProfileId(record.id);
     setShowProfileForm(false);
     setEditingProfile(null);
@@ -174,6 +198,18 @@ export function GoalProfilesView() {
   };
 
   const handleDeleteProfile = async (profile: GoalProfileRecord) => {
+    if (confirmDeleteProfileId !== profile.id) {
+      triggerHaptic(10);
+      setConfirmDeleteProfileId(profile.id);
+      if (confirmDeleteProfileTimerRef.current) clearTimeout(confirmDeleteProfileTimerRef.current);
+      confirmDeleteProfileTimerRef.current = setTimeout(() => {
+        setConfirmDeleteProfileId((prev) => (prev === profile.id ? null : prev));
+      }, 4000);
+      return;
+    }
+    if (confirmDeleteProfileTimerRef.current) clearTimeout(confirmDeleteProfileTimerRef.current);
+    setConfirmDeleteProfileId(null);
+    triggerHaptic(10);
     await deleteGoalProfileLocal(profile);
     if (selectedProfileId === profile.id) setSelectedProfileId(null);
     await triggerSyncAndReload();
@@ -235,6 +271,7 @@ export function GoalProfilesView() {
         };
 
     await saveGoalLocal(record);
+    triggerHaptic(10);
     setShowGoalForm(false);
     setEditingGoal(null);
     await triggerSyncAndReload();
@@ -242,6 +279,18 @@ export function GoalProfilesView() {
   };
 
   const handleDeleteGoal = async (goal: GoalRecord) => {
+    if (confirmDeleteGoalId !== goal.id) {
+      triggerHaptic(10);
+      setConfirmDeleteGoalId(goal.id);
+      if (confirmDeleteGoalTimerRef.current) clearTimeout(confirmDeleteGoalTimerRef.current);
+      confirmDeleteGoalTimerRef.current = setTimeout(() => {
+        setConfirmDeleteGoalId((prev) => (prev === goal.id ? null : prev));
+      }, 4000);
+      return;
+    }
+    if (confirmDeleteGoalTimerRef.current) clearTimeout(confirmDeleteGoalTimerRef.current);
+    setConfirmDeleteGoalId(null);
+    triggerHaptic(10);
     await deleteGoalLocal(goal);
     await triggerSyncAndReload();
     notifySaved(`Removed "${goal.title}"`);
@@ -264,6 +313,7 @@ export function GoalProfilesView() {
       current_value: newVal,
       value_logs: JSON.stringify(nextLogs),
     });
+    triggerHaptic(10);
     setCheckinGoalId(null);
     await triggerSyncAndReload();
     notifySaved(`Updated ${goal.title} value`);
@@ -298,7 +348,7 @@ export function GoalProfilesView() {
                 setProfileNameDraft("");
                 setShowProfileForm(true);
               }}
-              className="cursor-pointer min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition"
+              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition"
             >
               <FolderPlus className="h-3.5 w-3.5 text-amber-400" />
               <span>New Profile</span>
@@ -307,7 +357,7 @@ export function GoalProfilesView() {
               <button
                 type="button"
                 onClick={() => openNewGoalForm(false)}
-                className="cursor-pointer min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-black transition"
+                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-black transition"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Goal</span>
@@ -321,10 +371,11 @@ export function GoalProfilesView() {
           {profiles.map((p) => {
             const active = p.id === selectedProfileId;
             const count = goals.filter((g) => g.profile_id === p.id).length;
+            const confirmingDel = confirmDeleteProfileId === p.id;
             return (
               <div
                 key={p.id}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition ${
+                className={`inline-flex items-center gap-1 rounded-xl border pl-3 pr-1 py-0.5 text-xs transition ${
                   active
                     ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
                     : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:border-white/20"
@@ -333,9 +384,9 @@ export function GoalProfilesView() {
                 <button
                   type="button"
                   onClick={() => setSelectedProfileId(p.id)}
-                  className="cursor-pointer font-semibold"
+                  className="cursor-pointer min-h-[40px] font-semibold pr-1"
                 >
-                  {p.name} <span className="font-mono text-[11px] text-zinc-500">({count})</span>
+                  {p.name} <span className="font-mono tabular-nums text-[11px] text-zinc-500">({count})</span>
                 </button>
                 <button
                   type="button"
@@ -345,17 +396,25 @@ export function GoalProfilesView() {
                     setProfileNameDraft(p.name);
                     setShowProfileForm(true);
                   }}
-                  className="cursor-pointer p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
+                  className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white transition"
                 >
-                  <Pencil className="h-3 w-3" />
+                  <Pencil className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  aria-label={`Delete ${p.name}`}
-                  onClick={() => handleDeleteProfile(p)}
-                  className="cursor-pointer p-1 rounded hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400"
+                  aria-label={confirmingDel ? `Confirm delete ${p.name}` : `Delete ${p.name}`}
+                  onClick={() => void handleDeleteProfile(p)}
+                  className={`cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg transition ${
+                    confirmingDel
+                      ? "bg-rose-500/20 border border-rose-500/40 text-rose-300 px-2"
+                      : "hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400"
+                  }`}
                 >
-                  <Trash2 className="h-3 w-3" />
+                  {confirmingDel ? (
+                    <span className="text-[10px] font-bold">Confirm</span>
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
                 </button>
               </div>
             );
@@ -377,14 +436,14 @@ export function GoalProfilesView() {
             />
             <button
               type="submit"
-              className="cursor-pointer rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-black"
+              className="cursor-pointer min-h-[40px] rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-black"
             >
               {editingProfile ? "Rename" : "Create"}
             </button>
             <button
               type="button"
               onClick={() => setShowProfileForm(false)}
-              className="cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-xs text-zinc-300"
+              className="cursor-pointer min-h-[40px] rounded-lg bg-white/10 px-3 py-2 text-xs text-zinc-300"
             >
               Cancel
             </button>
@@ -465,7 +524,7 @@ export function GoalProfilesView() {
                 min={1}
                 value={goalTargetAmt || ""}
                 onChange={(e) => setGoalTargetAmt(parsePositive(e.target.value))}
-                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
             <div className="space-y-1">
@@ -475,7 +534,7 @@ export function GoalProfilesView() {
                 min={0}
                 value={goalCurrentVal || ""}
                 onChange={(e) => setGoalCurrentVal(parsePositive(e.target.value))}
-                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
             <div className="space-y-1">
@@ -486,7 +545,7 @@ export function GoalProfilesView() {
                 max={50}
                 value={goalYears || ""}
                 onChange={(e) => setGoalYears(Math.max(1, Math.round(parsePositive(e.target.value))))}
-                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+                className="w-full min-h-[42px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
               />
             </div>
           </div>
@@ -511,7 +570,7 @@ export function GoalProfilesView() {
                     step={500}
                     value={goalMonthlySip || ""}
                     onChange={(e) => setGoalMonthlySip(parsePositive(e.target.value))}
-                    className="w-28 min-h-[40px] rounded-lg bg-[#0D0D0F] border border-white/10 px-2.5 py-1.5 text-xs font-mono text-white"
+                    className="w-28 min-h-[40px] rounded-lg bg-[#0D0D0F] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white"
                   />
                 </div>
               )}
@@ -561,6 +620,7 @@ export function GoalProfilesView() {
               const logs = parseValueLogs(goal.value_logs);
               const isCheckinOpen = checkinGoalId === goal.id;
               const showLogs = Boolean(expandedLogs[goal.id]);
+              const confirmingGoalDel = confirmDeleteGoalId === goal.id;
 
               return (
                 <div
@@ -595,17 +655,25 @@ export function GoalProfilesView() {
                           type="button"
                           aria-label={`Edit ${goal.title}`}
                           onClick={() => openEditGoalForm(goal)}
-                          className="cursor-pointer p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white"
+                          className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white transition"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          aria-label={`Delete ${goal.title}`}
-                          onClick={() => handleDeleteGoal(goal)}
-                          className="cursor-pointer p-1.5 rounded-lg hover:bg-rose-500/15 text-zinc-400 hover:text-rose-400"
+                          aria-label={confirmingGoalDel ? `Confirm delete ${goal.title}` : `Delete ${goal.title}`}
+                          onClick={() => void handleDeleteGoal(goal)}
+                          className={`cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg transition ${
+                            confirmingGoalDel
+                              ? "bg-rose-500/20 border border-rose-500/40 text-rose-300 px-2"
+                              : "hover:bg-rose-500/15 text-zinc-400 hover:text-rose-400"
+                          }`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          {confirmingGoalDel ? (
+                            <span className="text-[10px] font-bold">Confirm</span>
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -649,7 +717,7 @@ export function GoalProfilesView() {
                             setCheckinYearDraft(String(new Date().getFullYear()));
                           }
                         }}
-                        className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300"
+                        className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300"
                       >
                         <CalendarCheck className="h-3.5 w-3.5" />
                         <span>Yearly Value Update</span>
@@ -662,7 +730,7 @@ export function GoalProfilesView() {
                           onClick={() =>
                             setExpandedLogs((prev) => ({ ...prev, [goal.id]: !prev[goal.id] }))
                           }
-                          className="cursor-pointer inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                          className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 px-2 text-[11px] text-zinc-400 hover:text-zinc-200"
                         >
                           <History className="h-3 w-3" />
                           <span>{logs.length} check-in{logs.length === 1 ? "" : "s"}</span>
@@ -678,7 +746,7 @@ export function GoalProfilesView() {
                           onChange={(e) => setCheckinYearDraft(e.target.value)}
                           placeholder="Year"
                           aria-label="Check-in year label"
-                          className="w-16 rounded-lg bg-[#0D0D0F] border border-white/10 px-2 py-1.5 text-xs font-mono text-white"
+                          className="w-16 min-h-[40px] rounded-lg bg-[#0D0D0F] border border-white/10 px-2 py-1.5 text-xs font-mono tabular-nums text-white"
                         />
                         <input
                           type="number"
@@ -688,12 +756,12 @@ export function GoalProfilesView() {
                           onChange={(e) => setCheckinValueDraft(e.target.value)}
                           placeholder="New value ₹"
                           aria-label="Check-in current value"
-                          className="flex-1 min-w-[110px] rounded-lg bg-[#0D0D0F] border border-white/10 px-2.5 py-1.5 text-xs font-mono text-white"
+                          className="flex-1 min-w-[110px] min-h-[40px] rounded-lg bg-[#0D0D0F] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white"
                         />
                         <button
                           type="button"
                           onClick={() => handleLogYearlyCheckin(goal)}
-                          className="cursor-pointer rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-bold text-black"
+                          className="cursor-pointer min-h-[40px] rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-bold text-black"
                         >
                           Log
                         </button>
@@ -701,7 +769,7 @@ export function GoalProfilesView() {
                     )}
 
                     {showLogs && logs.length > 0 && (
-                      <div className="space-y-1 max-h-28 overflow-y-auto text-[11px] font-mono bg-[#16161A] rounded-lg p-2">
+                      <div className="space-y-1 max-h-28 overflow-y-auto text-[11px] font-mono tabular-nums bg-[#16161A] rounded-lg p-2">
                         {logs.map((entry, idx) => (
                           <div key={`${entry.updatedAt}-${idx}`} className="flex justify-between text-zinc-400">
                             <span>{entry.yearLabel}</span>
@@ -734,7 +802,7 @@ export function GoalProfilesView() {
             <button
               type="button"
               onClick={() => openNewGoalForm(true)}
-              className="cursor-pointer self-start sm:self-auto inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 px-3 py-1.5 text-xs font-semibold text-emerald-300"
+              className="cursor-pointer self-start sm:self-auto min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 px-3 py-1.5 text-xs font-semibold text-emerald-300"
             >
               <Plus className="h-3.5 w-3.5" />
               Save to {activeProfile.name}
@@ -751,7 +819,7 @@ export function GoalProfilesView() {
               step={50000}
               value={plannerTarget || ""}
               onChange={(e) => setPlannerTarget(parsePositive(e.target.value))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+              className="w-full min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
             />
           </div>
           <div className="space-y-1">
@@ -762,7 +830,7 @@ export function GoalProfilesView() {
               max={50}
               value={plannerYears || ""}
               onChange={(e) => setPlannerYears(Math.max(1, Math.round(parsePositive(e.target.value))))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+              className="w-full min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
             />
           </div>
           <div className="space-y-1">
@@ -774,7 +842,7 @@ export function GoalProfilesView() {
               step={0.5}
               value={plannerReturn}
               onChange={(e) => setPlannerReturn(Math.min(40, parsePositive(e.target.value)))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono text-white"
+              className="w-full min-h-[40px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
             />
           </div>
         </div>

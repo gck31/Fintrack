@@ -166,6 +166,18 @@ function triggerHaptic(ms = 10) {
   }
 }
 
+function formatCalendarCompact(amount: number): string {
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  if (abs >= 10000000) return `${sign}₹${Number((abs / 10000000).toFixed(1))}Cr`;
+  if (abs >= 100000) return `${sign}₹${Number((abs / 100000).toFixed(1))}L`;
+  if (abs >= 1000) {
+    const k = abs / 1000;
+    return `${sign}₹${k >= 100 ? Math.round(k) : Number(k.toFixed(1))}K`;
+  }
+  return formatINR(amount);
+}
+
 function dispatchLocalChange() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
@@ -425,7 +437,8 @@ function CalendarDayCell({
 
           {dayTotal > 0 && (
             <div className="text-[10px] sm:text-xs font-mono font-bold tabular-nums text-emerald-400 truncate">
-              {formatINR(dayTotal)}
+              <span className="sm:hidden">{formatCalendarCompact(dayTotal)}</span>
+              <span className="hidden sm:inline">{formatINR(dayTotal)}</span>
             </div>
           )}
         </div>
@@ -1267,7 +1280,7 @@ export function DailyLedgerTool({
             type="button"
             onClick={() => switchMonth(prevYm.year, prevYm.monthNum)}
             aria-label="Previous month"
-            className="cursor-pointer h-9 w-9 shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+            className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -1317,16 +1330,16 @@ export function DailyLedgerTool({
                       type="button"
                       onClick={() => setPickerYear((y) => y - 1)}
                       aria-label="Previous year"
-                      className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+                      className="cursor-pointer min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
-                    <span className="text-sm font-mono font-bold text-white">{pickerYear}</span>
+                    <span className="text-sm font-mono tabular-nums font-bold text-white">{pickerYear}</span>
                     <button
                       type="button"
                       onClick={() => setPickerYear((y) => y + 1)}
                       aria-label="Next year"
-                      className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+                      className="cursor-pointer min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -1389,7 +1402,7 @@ export function DailyLedgerTool({
               void switchMonth(nxt.year, nxt.monthNum);
             }}
             aria-label="Next month"
-            className="cursor-pointer h-9 w-9 shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
+            className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 flex items-center justify-center text-zinc-300"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -1664,7 +1677,7 @@ export function DailyLedgerTool({
               setSelectedDay(null);
             }}
             aria-label={`Back to ${activeMonthLabel} calendar`}
-            className="cursor-pointer lg:hidden shrink-0 inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-200"
+            className="cursor-pointer lg:hidden min-h-[40px] shrink-0 inline-flex items-center gap-1 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-200"
           >
             <ArrowLeft className="h-3.5 w-3.5 text-emerald-400" />
             <span className="font-mono">{activeMonthLabel}</span>
@@ -1677,7 +1690,7 @@ export function DailyLedgerTool({
               disabled={selectedDay <= 1}
               onClick={() => void stepSelectedDay(-1)}
               aria-label="Previous day"
-              className="cursor-pointer disabled:opacity-30 h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
+              className="cursor-pointer disabled:opacity-30 min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -1690,7 +1703,7 @@ export function DailyLedgerTool({
               disabled={selectedDay >= totalDaysInMonth}
               onClick={() => void stepSelectedDay(1)}
               aria-label="Next day"
-              className="cursor-pointer disabled:opacity-30 h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
+              className="cursor-pointer disabled:opacity-30 min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 shrink-0"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -1726,7 +1739,7 @@ export function DailyLedgerTool({
                 setSelectedDay(null);
               }}
               aria-label="Close day editor"
-              className="cursor-pointer hidden lg:flex shrink-0 h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] items-center justify-center text-zinc-400 hover:text-white"
+              className="cursor-pointer hidden lg:flex shrink-0 min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.05] hover:bg-white/[0.1] items-center justify-center text-zinc-400 hover:text-white"
                   >
               <X className="h-4 w-4" />
             </button>
@@ -1809,7 +1822,7 @@ export function DailyLedgerTool({
                             }}
                             title={`Add ${group.categoryLabel} amount`}
                             aria-label={`Add ${group.categoryLabel} amount`}
-                            className={`cursor-pointer h-8 w-8 rounded-lg border flex items-center justify-center transition ${
+                            className={`cursor-pointer min-h-[40px] min-w-[40px] rounded-lg border flex items-center justify-center transition ${
                               openQuickAddKey === group.categoryKey
                                 ? "bg-emerald-500 text-black border-emerald-400"
                                 : "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-300"
@@ -1827,16 +1840,16 @@ export function DailyLedgerTool({
                                 ? `Unpin ${group.categoryLabel} from month`
                                 : `Pin ${group.categoryLabel} to every day of ${activeMonthLabel}`
                             }
-                            className={`cursor-pointer h-8 px-2 rounded-lg border inline-flex items-center gap-1 text-[11px] font-medium transition ${
+                            className={`cursor-pointer min-h-[40px] min-w-[40px] px-2.5 rounded-lg border inline-flex items-center justify-center gap-1 text-[11px] font-medium transition ${
                               group.isPinned
                                 ? "bg-amber-500/20 border-amber-500/45 text-amber-300"
                                 : "bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white"
                             }`}
                           >
                             {group.isPinned ? (
-                              <Pin className="h-3 w-3" />
+                              <Pin className="h-3.5 w-3.5" />
                             ) : (
-                              <PinOff className="h-3 w-3" />
+                              <PinOff className="h-3.5 w-3.5" />
                             )}
                             <span className="hidden sm:inline">
                               {group.isPinned ? "Pinned" : "Pin"}
@@ -1849,7 +1862,7 @@ export function DailyLedgerTool({
                               onClick={() => handleRemoveTransientCategory(group.categoryKey)}
                               aria-label={`Remove ${group.categoryLabel} field`}
                               title="Remove field"
-                              className="cursor-pointer h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition"
+                              className="cursor-pointer min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.04] hover:bg-rose-500/20 border border-white/10 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -1918,7 +1931,7 @@ export function DailyLedgerTool({
                               <button
                                 type="submit"
                                 aria-label={`Save ${group.categoryLabel} entry`}
-                                className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center transition"
+                                className="cursor-pointer shrink-0 min-h-[40px] min-w-[40px] rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center transition"
                               >
                                 <Check className="h-4 w-4" />
                               </button>
@@ -1928,7 +1941,7 @@ export function DailyLedgerTool({
                                   type="button"
                                   onClick={() => setOpenQuickAddKey(null)}
                                   aria-label="Cancel quick add"
-                                  className="cursor-pointer shrink-0 h-8 w-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-400 flex items-center justify-center"
+                                  className="cursor-pointer shrink-0 min-h-[40px] min-w-[40px] rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-400 flex items-center justify-center"
                                 >
                                   <X className="h-3.5 w-3.5" />
                                 </button>
@@ -2024,31 +2037,31 @@ export function DailyLedgerTool({
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {CUSTOM_ICON_KEYS.map((ik) => (
                         <button
                           key={ik}
                           type="button"
                           onClick={() => setCustomIconKey(ik)}
                           aria-label={`Choose ${ik} icon`}
-                          className={`cursor-pointer h-7 w-7 rounded-lg border flex items-center justify-center ${
+                          className={`cursor-pointer min-h-[40px] min-w-[40px] rounded-lg border flex items-center justify-center ${
                             customIconKey === ik
                               ? "bg-white/15 border-emerald-400 text-white"
                               : "bg-white/[0.03] border-white/10 text-zinc-400"
                           }`}
                         >
-                          <CategoryIcon iconKey={ik} className="h-3.5 w-3.5" />
+                          <CategoryIcon iconKey={ik} className="h-4 w-4" />
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-3">
                       {CUSTOM_COLOR_SWATCHES.map((hex) => (
                         <button
                           key={hex}
                           type="button"
                           onClick={() => setCustomColorHex(hex)}
                           aria-label={`Choose color ${hex}`}
-                          className={`cursor-pointer h-5 w-5 rounded-full border-2 ${
+                          className={`relative cursor-pointer h-6 w-6 rounded-full border-2 before:absolute before:-inset-2 before:content-[''] ${
                             customColorHex === hex ? "border-white scale-110" : "border-transparent"
                           }`}
                           style={{ backgroundColor: hex }}

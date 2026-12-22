@@ -27,7 +27,7 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { hasActiveBackLayer, useBackLayer } from "@/lib/backStack";
+import { useBackLayer } from "@/lib/backStack";
 import {
   db,
   deleteInvestmentStrategyLocal,
@@ -61,7 +61,7 @@ import {
 } from "@/lib/strategyLedger";
 import { syncWithServer } from "@/lib/sync";
 import { BottomSheet } from "../BottomSheet";
-import { FinTrackSelect, isFinTrackSelectOpen } from "../FinTrackSelect";
+import { FinTrackSelect } from "../FinTrackSelect";
 import { HelpTip } from "../HelpUI";
 import { LiquidPourOverlay } from "../LiquidPourOverlay";
 import { PondRipple } from "../PondRipple";
@@ -428,24 +428,6 @@ export function StrategyLedgerTool({
     "strategy-picker",
     35
   );
-
-  // Capture-phase guard so any direct Escape/android-back event still cooperates with backStack
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (e.defaultPrevented || isFinTrackSelectOpen() || hasActiveBackLayer()) return;
-    };
-    const onAndroidBack = (e: Event) => {
-      if (e.defaultPrevented || isFinTrackSelectOpen() || hasActiveBackLayer()) return;
-    };
-
-    document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("fintrack:android-back", onAndroidBack, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("fintrack:android-back", onAndroidBack, true);
-    };
-  }, []);
 
   const sourceGroups = useMemo(() => {
     const base = new Set<string>(["All", "7 Bar", "InvestingPro"]);
@@ -1908,19 +1890,23 @@ export function StrategyLedgerTool({
 
               {/* Minimal Centered Pagination Indicator */}
               {filteredStrategies.length > 1 && (
-                <div className="flex items-center justify-center gap-1.5 pt-1">
+                <div className="flex items-center justify-center gap-0 pt-1">
                   {filteredStrategies.map((s, idx) => (
                     <button
                       key={s.id}
                       type="button"
                       aria-label={`Select ${s.name}`}
                       onClick={() => selectStrategyDirect(s.id, idx)}
-                      className={`cursor-pointer h-2 rounded-full transition-all ${
-                        idx === activeIndex
-                          ? "w-6 bg-emerald-400"
-                          : "w-2 bg-zinc-500/35 hover:bg-zinc-400/60"
-                      }`}
-                    />
+                      className="cursor-pointer min-h-[40px] px-1.5 flex items-center justify-center"
+                    >
+                      <span
+                        className={`block h-2 rounded-full transition-all ${
+                          idx === activeIndex
+                            ? "w-6 bg-emerald-400"
+                            : "w-2 bg-zinc-500/35 hover:bg-zinc-400/60"
+                        }`}
+                      />
+                    </button>
                   ))}
                   <span className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
                     {activeIndex + 1}/{filteredStrategies.length}
@@ -2933,11 +2919,11 @@ export function StrategyLedgerTool({
                               100
                           : 0
                       );
-                      const rowH = 22;
-                      const h = Math.max(44, rows.length * rowH + 8);
+                      const rowH = 26;
+                      const h = Math.max(48, rows.length * rowH + 8);
                       const w = 320;
-                      const labelW = 76;
-                      const valW = 46;
+                      const labelW = 82;
+                      const valW = 50;
                       const barAreaW = w - labelW - valW - 8;
                       const targetPct =
                         activeStrategy.per_stock_allocation && simulatorChartsData.totalValue > 0
@@ -2992,37 +2978,37 @@ export function StrategyLedgerTool({
                               >
                                 <text
                                   x={0}
-                                  y={y + 13}
+                                  y={y + 15}
                                   fill="currentColor"
-                                  fontSize="9.5"
+                                  fontSize="11"
                                   fontWeight={isSpot ? "800" : "600"}
                                   className="font-mono"
                                 >
-                                  {r.ticker.slice(0, 10)}
+                                  {r.ticker.slice(0, 9)}
                                 </text>
                                 <rect
                                   x={labelW}
-                                  y={y + 4}
+                                  y={y + 5}
                                   width={barAreaW}
-                                  height={11}
+                                  height={12}
                                   rx={4}
                                   fill="currentColor"
                                   fillOpacity={isSpot ? "0.18" : "0.09"}
                                 />
                                 <rect
                                   x={labelW}
-                                  y={y + 4}
+                                  y={y + 5}
                                   width={bw}
-                                  height={11}
+                                  height={12}
                                   rx={4}
                                   fill={overTarget ? "#F59E0B" : "#10B981"}
                                 />
                                 <text
                                   x={w - 2}
-                                  y={y + 13}
+                                  y={y + 15}
                                   textAnchor="end"
                                   fill="currentColor"
-                                  fontSize="9.5"
+                                  fontSize="11"
                                   fontWeight={isSpot ? "700" : "400"}
                                   className="font-mono tabular-nums"
                                 >
@@ -3050,12 +3036,12 @@ export function StrategyLedgerTool({
                     {(() => {
                       const rows = simulatorChartsData.divergingPnl;
                       const maxAbs = simulatorChartsData.maxAbsPnl;
-                      const rowH = 22;
-                      const h = Math.max(44, rows.length * rowH + 8);
-                      const w = 440;
-                      const labelW = 78;
-                      const valW = 74;
-                      const chartW = w - labelW - valW - 12;
+                      const rowH = 26;
+                      const h = Math.max(48, rows.length * rowH + 8);
+                      const w = 320;
+                      const labelW = 80;
+                      const valW = 68;
+                      const chartW = w - labelW - valW - 10;
                       const zeroX = labelW + chartW / 2;
                       const halfW = chartW / 2;
 
@@ -3100,28 +3086,28 @@ export function StrategyLedgerTool({
                               >
                                 <text
                                   x={0}
-                                  y={y + 13}
+                                  y={y + 15}
                                   fill="currentColor"
-                                  fontSize="9.5"
+                                  fontSize="11"
                                   fontWeight={isSpot ? "800" : "600"}
                                   className="font-mono"
                                 >
-                                  {r.ticker.slice(0, 10)}
+                                  {r.ticker.slice(0, 9)}
                                 </text>
                                 <rect
                                   x={barX}
-                                  y={y + 4}
+                                  y={y + 5}
                                   width={magW}
-                                  height={11}
+                                  height={12}
                                   rx={3}
                                   fill={isGain ? "#10B981" : "#F43F5E"}
                                 />
                                 <text
                                   x={w - 2}
-                                  y={y + 13}
+                                  y={y + 15}
                                   textAnchor="end"
                                   fill={isGain ? "#10B981" : "#F43F5E"}
-                                  fontSize="9.5"
+                                  fontSize="11"
                                   fontWeight={isSpot ? "800" : "600"}
                                   className="font-mono tabular-nums"
                                 >
@@ -3154,7 +3140,7 @@ export function StrategyLedgerTool({
                           triggerHaptic(10);
                           setSimYears(yr);
                         }}
-                        className={`cursor-pointer min-h-[34px] px-2.5 rounded-lg text-[11px] font-mono font-bold transition ${
+                        className={`cursor-pointer min-h-[40px] min-w-[40px] px-2.5 rounded-lg text-[11px] font-mono tabular-nums font-bold transition ${
                           simYears === yr
                             ? "bg-emerald-500 text-black"
                             : "text-zinc-400 hover:text-white"
@@ -3172,12 +3158,12 @@ export function StrategyLedgerTool({
                   const minV = Math.min(...allVals) * 0.92;
                   const maxV = Math.max(...allVals, minV + 1) * 1.06;
                   const spanV = Math.max(1, maxV - minV);
-                  const w = 360;
-                  const h = 165;
-                  const padL = 56;
-                  const padR = 16;
+                  const w = 320;
+                  const h = 175;
+                  const padL = 62;
+                  const padR = 14;
                   const padT = 14;
-                  const padB = 26;
+                  const padB = 30;
                   const plotW = w - padL - padR;
                   const plotH = h - padT - padB;
                   const toX = (idx: number) =>
@@ -3225,10 +3211,10 @@ export function StrategyLedgerTool({
                             />
                             <text
                               x={padL - 6}
-                              y={y + 3}
+                              y={y + 4}
                               textAnchor="end"
                               fill="currentColor"
-                              fontSize="9"
+                              fontSize="11"
                               className="font-mono tabular-nums"
                             >
                               {formatStrategyCompact(tickVal, activeStrategy.currency)}
@@ -3275,12 +3261,12 @@ export function StrategyLedgerTool({
                         <text
                           key={p.label}
                           x={toX(idx)}
-                          y={h - 6}
+                          y={h - 8}
                           textAnchor={
                             idx === 0 ? "start" : idx === pts.length - 1 ? "end" : "middle"
                           }
                           fill="currentColor"
-                          fontSize="9"
+                          fontSize="11"
                           className="font-mono tabular-nums"
                         >
                           {p.label}
@@ -3634,7 +3620,7 @@ export function StrategyLedgerTool({
                         setActionSheetOpen(false);
                       }
                     }}
-                    className="flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-4"
+                    className="flex-1 overflow-y-auto overscroll-contain px-5 pt-4 sm:px-6 space-y-4"
                   >
                 {/* Action Type Pills */}
                 <div className="space-y-1.5">
@@ -4099,7 +4085,7 @@ export function StrategyLedgerTool({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
+                <div className="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-[#16161A] backdrop-blur-md border-t border-white/[0.08] flex items-center gap-2 z-10">
                   <button
                     type="button"
                     onClick={() => setActionSheetOpen(false)}

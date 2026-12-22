@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Palette, X } from "lucide-react";
 import { useBackLayer } from "@/lib/backStack";
 import {
@@ -32,6 +32,16 @@ interface TagDescriptor {
   tagType: "mode" | "remark";
 }
 
+function triggerHaptic(ms = 10) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(ms);
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  }
+}
+
 export function TagColorModal({
   open,
   onClose,
@@ -40,9 +50,37 @@ export function TagColorModal({
   tagColors,
   onUpdated,
 }: TagColorModalProps) {
-  useBackLayer(open, onClose, "tag-color-modal", 30);
-
   const tagMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
+  const [draftColors, setDraftColors] = useState<Record<string, string>>({});
+  const pendingColorTimersRef = useRef<
+    Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => Promise<void> }>
+  >(new Map());
+
+  const flushPendingColors = useCallback(async () => {
+    const pending = Array.from(pendingColorTimersRef.current.values());
+    pendingColorTimersRef.current.clear();
+    for (const item of pending) {
+      clearTimeout(item.timer);
+    }
+    if (pending.length > 0) {
+      await Promise.all(pending.map((p) => p.flush()));
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      void flushPendingColors();
+    };
+  }, [flushPendingColors]);
+
+  const handleClose = useCallback(() => {
+    void flushPendingColors().then(() => {
+      setDraftColors({});
+      onClose();
+    });
+  }, [flushPendingColors, onClose]);
+
+  useBackLayer(open, handleClose, "tag-color-modal", 30);
 
   const { modeTags, remarkTags } = useMemo(() => {
     const modeSeen = new Map<string, TagDescriptor>();
@@ -83,13 +121,68 @@ export function TagColorModal({
     };
   }, [paymentModes, expenses, tagColors]);
 
+  const commitColor = useCallback(
+    async (tag: TagDescriptor, hex: string) => {
+      const existing = tagMap.get(tag.tagName.toLowerCase());
+      await saveTagColorLocal(tag.tagName, tag.tagType, hex, existing);
+      await onUpdated();
+      window.dispatchEvent(new CustomEvent("fintrack:local-change"));
+      if (navigator.onLine) {
+        syncWithServer(false).catch(() => {});
+      }
+    },
+    [tagMap, onUpdated]
+  );
+
   const handleSelectColor = async (tag: TagDescriptor, hex: string) => {
-    const existing = tagMap.get(tag.tagName.toLowerCase());
-    await saveTagColorLocal(tag.tagName, tag.tagType, hex, existing);
-    await onUpdated();
-    window.dispatchEvent(new CustomEvent("fintrack:local-change"));
-    if (navigator.onLine) {
-      syncWithServer(false).catch(() => {});
+    const key = `${tag.tagType}:${tag.tagName.toLowerCase()}`;
+    const existingTimer = pendingColorTimersRef.current.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer.timer);
+      pendingColorTimersRef.current.delete(key);
+    }
+    setDraftColors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    triggerHaptic(10);
+    await commitColor(tag, hex);
+  };
+
+  const handleColorPickerInput = (tag: TagDescriptor, rawHex: string) => {
+    const hex = rawHex.toUpperCase();
+    const key = `${tag.tagType}:${tag.tagName.toLowerCase()}`;
+    setDraftColors((prev) => ({ ...prev, [key]: hex }));
+
+    const existingTimer = pendingColorTimersRef.current.get(key);
+    if (existingTimer) clearTimeout(existingTimer.timer);
+
+    const doFlush = async () => {
+      pendingColorTimersRef.current.delete(key);
+      await commitColor(tag, hex);
+      setDraftColors((prev) => {
+        if (prev[key] !== hex) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    };
+
+    const timer = setTimeout(() => {
+      void doFlush();
+    }, 300);
+    pendingColorTimersRef.current.set(key, { timer, flush: doFlush });
+  };
+
+  const handleColorPickerBlur = (tag: TagDescriptor) => {
+    const key = `${tag.tagType}:${tag.tagName.toLowerCase()}`;
+    const pending = pendingColorTimersRef.current.get(key);
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingColorTimersRef.current.delete(key);
+      void pending.flush();
     }
   };
 
@@ -98,7 +191,8 @@ export function TagColorModal({
       <h4 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">{title}</h4>
       <div className="space-y-2">
         {items.map((tag) => {
-          const currentHex = getTagColorHex(tagMap, tag.tagName);
+          const draftKey = `${tag.tagType}:${tag.tagName.toLowerCase()}`;
+          const currentHex = draftColors[draftKey] ?? getTagColorHex(tagMap, tag.tagName);
           const pillStyle = getTagPillStyle(currentHex);
 
           return (
@@ -117,12 +211,12 @@ export function TagColorModal({
                   />
                   {tag.tagName}
                 </span>
-                <span className="text-[10px] font-mono text-zinc-500 uppercase">
+                <span className="text-[10px] font-mono tabular-nums text-zinc-500 uppercase">
                   {currentHex}
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-3.5 flex-wrap py-1">
                 {TAG_COLOR_SWATCHES.map((sw) => {
                   const selected = currentHex.toLowerCase() === sw.hex.toLowerCase();
                   return (
@@ -130,9 +224,10 @@ export function TagColorModal({
                       key={sw.hex}
                       type="button"
                       title={sw.name}
-                      onClick={() => handleSelectColor(tag, sw.hex)}
+                      aria-label={`Set ${tag.tagName} color to ${sw.name}`}
+                      onClick={() => void handleSelectColor(tag, sw.hex)}
                       style={{ backgroundColor: sw.hex }}
-                      className={`h-6 w-6 rounded-full flex items-center justify-center transition ${
+                      className={`relative cursor-pointer h-6 w-6 rounded-full flex items-center justify-center transition before:absolute before:-inset-2 before:content-[''] ${
                         selected
                           ? "ring-2 ring-white ring-offset-2 ring-offset-[#0D0D0F] scale-110"
                           : "opacity-80 hover:opacity-100 hover:scale-105"
@@ -145,12 +240,13 @@ export function TagColorModal({
 
                 <label
                   title="Pick custom hex color"
-                  className="relative h-6 w-6 rounded-full border border-white/25 bg-gradient-to-tr from-emerald-400 via-amber-400 to-rose-400 cursor-pointer overflow-hidden flex items-center justify-center ml-0.5"
+                  className="relative h-6 w-6 rounded-full border border-white/25 bg-gradient-to-tr from-emerald-400 via-amber-400 to-rose-400 cursor-pointer flex items-center justify-center before:absolute before:-inset-2 before:content-['']"
                 >
                   <input
                     type="color"
                     value={currentHex}
-                    onChange={(e) => handleSelectColor(tag, e.target.value.toUpperCase())}
+                    onChange={(e) => handleColorPickerInput(tag, e.target.value)}
+                    onBlur={() => handleColorPickerBlur(tag)}
                     className="absolute inset-0 opacity-0 cursor-pointer"
                     aria-label={`Custom color for ${tag.tagName}`}
                   />
@@ -166,7 +262,7 @@ export function TagColorModal({
   return (
     <BottomSheet
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       ariaLabel="Customize Tag Colors"
       maxWidthClass="max-w-2xl"
       backdropClassName="bg-black/80 backdrop-blur-sm"
@@ -186,7 +282,7 @@ export function TagColorModal({
         </div>
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Close tag colors"
           className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300"
         >
@@ -200,7 +296,7 @@ export function TagColorModal({
       <div className="flex justify-end pt-2 border-t border-white/[0.06]">
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           className="cursor-pointer min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-5 py-2.5 transition"
         >
           Done

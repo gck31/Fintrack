@@ -121,11 +121,12 @@ export function RealValueProjectorView({
     const rows = result.yearlyProjection;
     if (rows.length === 0) return null;
     const width = 560;
-    const height = 200;
-    const padX = 16;
-    const padY = 16;
+    const height = 216;
+    const padX = 18;
+    const padTop = 16;
+    const padBottom = 30;
     const innerW = width - padX * 2;
-    const innerH = height - padY * 2;
+    const innerH = height - padTop - padBottom;
     const allVals = [currentValue, ...rows.flatMap((r) => [r.nominalValue, r.realValue])];
     const maxVal = Math.max(1, ...allVals);
     const maxYr = Math.max(1, rows.length);
@@ -135,7 +136,7 @@ export function RealValueProjectorView({
       points
         .map((p, idx) => {
           const x = padX + (p.year / maxYr) * innerW;
-          const y = padY + innerH - (getter(p) / maxVal) * innerH;
+          const y = padTop + innerH - (getter(p) / maxVal) * innerH;
           return `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
         })
         .join(" ");
@@ -143,9 +144,12 @@ export function RealValueProjectorView({
     return {
       width,
       height,
+      padX,
+      axisY: height - padBottom,
       nominalPath: toPath((p) => p.nominalValue),
       realPath: toPath((p) => p.realValue),
       maxYr,
+      midYr: Math.round(maxYr / 2),
     };
   }, [result.yearlyProjection, currentValue]);
 
@@ -178,21 +182,21 @@ export function RealValueProjectorView({
     const absX = Math.abs(info.offset.x);
     const absY = Math.abs(info.offset.y);
     const velX = Math.abs(info.velocity.x);
-    const velY = Math.abs(info.velocity.y);
     if (absX >= absY && (absX > 50 || velX > 280)) {
       if (info.offset.x < 0 || info.velocity.x < -280) {
         onSwipeStage("left");
       } else {
         onSwipeStage("right");
       }
-      return;
     }
-    if (absY > absX && (absY > 48 || velY > 260)) {
-      if (info.offset.y > 0 || info.velocity.y > 260) {
-        onSwipeStage("down");
-      } else {
-        onSwipeStage("up");
-      }
+  };
+
+  const handleParamEnterKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    e.currentTarget.blur();
+    if (onCalculate && mobileStage === "params") {
+      onCalculate();
     }
   };
 
@@ -252,7 +256,7 @@ export function RealValueProjectorView({
                   key={preset.id}
                   type="button"
                   onClick={() => handleSelectAsset(preset.id)}
-                  className={`cursor-pointer flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+                  className={`cursor-pointer min-h-[40px] flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
                     active
                       ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
                       : "bg-[#0D0D0F] border-white/[0.08] text-zinc-400 hover:text-white"
@@ -272,7 +276,7 @@ export function RealValueProjectorView({
             <label htmlFor="rv-value" className="text-xs font-medium text-zinc-300">
               Current Value (₹)
             </label>
-            <span className="text-xs font-mono font-semibold text-emerald-400">
+            <span className="text-xs font-mono tabular-nums font-semibold text-emerald-400">
               {formatIndianCompact(currentValue)}
             </span>
           </div>
@@ -283,9 +287,11 @@ export function RealValueProjectorView({
               type="number"
               min={0}
               step={25000}
+              enterKeyHint="done"
+              onKeyDown={handleParamEnterKey}
               value={currentValue || ""}
               onChange={(e) => setCurrentValue(parsePositive(e.target.value))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
             />
           </div>
         </div>
@@ -296,7 +302,7 @@ export function RealValueProjectorView({
             <label htmlFor="rv-years" className="text-xs font-medium text-zinc-300">
               Projection Horizon (Years)
             </label>
-            <span className="text-xs font-mono font-semibold text-white">
+            <span className="text-xs font-mono tabular-nums font-semibold text-white">
               {years} yr{years === 1 ? "" : "s"}
             </span>
           </div>
@@ -305,9 +311,11 @@ export function RealValueProjectorView({
             type="number"
             min={1}
             max={50}
+            enterKeyHint="done"
+            onKeyDown={handleParamEnterKey}
             value={years || ""}
             onChange={(e) => setYears(Math.min(50, Math.round(parsePositive(e.target.value))))}
-            className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+            className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
           />
           <input
             aria-label="Real value horizon slider"
@@ -327,7 +335,7 @@ export function RealValueProjectorView({
               Annual Inflation Rate (%)
               <HelpTip text="Rate at which purchasing power erodes each year (India long-term CPI averages ~5.5–6.5%)." />
             </label>
-            <span className="text-xs font-mono font-semibold text-amber-400">
+            <span className="text-xs font-mono tabular-nums font-semibold text-amber-400">
               {inflationRate}% p.a.
             </span>
           </div>
@@ -339,9 +347,11 @@ export function RealValueProjectorView({
               min={0}
               max={25}
               step={0.25}
+              enterKeyHint="done"
+              onKeyDown={handleParamEnterKey}
               value={inflationRate}
               onChange={(e) => setInflationRate(Math.min(25, parsePositive(e.target.value)))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/50"
+              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
             />
           </div>
         </div>
@@ -366,7 +376,7 @@ export function RealValueProjectorView({
               />
             </label>
             <span
-              className={`text-xs font-mono font-semibold ${
+              className={`text-xs font-mono tabular-nums font-semibold ${
                 isDepreciating ? "text-rose-400" : isCash ? "text-zinc-400" : "text-emerald-400"
               }`}
             >
@@ -386,11 +396,13 @@ export function RealValueProjectorView({
               max={isDepreciating ? 90 : 40}
               step={0.5}
               disabled={isCash}
+              enterKeyHint="done"
+              onKeyDown={handleParamEnterKey}
               value={isCash ? 0 : annualRate}
               onChange={(e) =>
                 setAnnualRate(Math.min(isDepreciating ? 90 : 40, parsePositive(e.target.value)))
               }
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono text-white disabled:opacity-50 focus:outline-none focus:border-emerald-500/50"
+              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white disabled:opacity-50 focus:outline-none focus:border-emerald-500/50"
             />
           </div>
         </div>
@@ -410,15 +422,15 @@ export function RealValueProjectorView({
       <div className={`${showOutput || showLeft || showRight ? "block" : "hidden lg:block"} lg:col-span-7 min-w-0 max-w-full space-y-5`}>
         <motion.div
           data-no-tab-swipe="true"
-          drag={mobileStage === "output"}
-          dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+          drag={mobileStage === "output" ? "x" : false}
+          dragConstraints={{ left: 0, right: 0 }}
           dragElastic={0.4}
           dragSnapToOrigin
           onDragEnd={handleOutputDragEnd}
           className={`${
             showOutput ? "block" : "hidden lg:block"
           } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
-            mobileStage === "output" ? "touch-none select-none cursor-grab active:cursor-grabbing" : ""
+            mobileStage === "output" ? "touch-pan-y select-none cursor-grab active:cursor-grabbing" : ""
           }`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -430,7 +442,7 @@ export function RealValueProjectorView({
               <div className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-emerald-400 mt-1">
                 {formatIndianCompact(result.finalRealValue)}
               </div>
-              <div className="text-xs font-mono text-zinc-400 mt-1">
+              <div className="text-xs font-mono tabular-nums text-zinc-400 mt-1">
                 Today&apos;s ₹: <span className="text-zinc-200">{formatINR(result.finalRealValue)}</span>
               </div>
             </div>
@@ -502,17 +514,17 @@ export function RealValueProjectorView({
               </div>
               <svg
                 viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-                className="w-full h-44 overflow-visible"
+                className="w-full h-48 overflow-visible"
                 role="img"
                 aria-label="Nominal vs inflation-adjusted real value chart"
               >
                 <line
-                  x1="16"
-                  y1={chartGeometry.height - 16}
-                  x2={chartGeometry.width - 16}
-                  y2={chartGeometry.height - 16}
+                  x1={chartGeometry.padX}
+                  y1={chartGeometry.axisY}
+                  x2={chartGeometry.width - chartGeometry.padX}
+                  y2={chartGeometry.axisY}
                   stroke="currentColor"
-                  className="text-zinc-500/25"
+                  className="text-zinc-500/60"
                   strokeWidth="1"
                 />
                 <path
@@ -528,6 +540,38 @@ export function RealValueProjectorView({
                   stroke="#10B981"
                   strokeWidth="2.8"
                 />
+                <text
+                  x={chartGeometry.padX}
+                  y={chartGeometry.height - 6}
+                  textAnchor="start"
+                  fill="currentColor"
+                  fontSize="12"
+                  className="font-mono tabular-nums text-zinc-500"
+                >
+                  Yr 0
+                </text>
+                {chartGeometry.maxYr >= 2 && (
+                  <text
+                    x={chartGeometry.width / 2}
+                    y={chartGeometry.height - 6}
+                    textAnchor="middle"
+                    fill="currentColor"
+                    fontSize="12"
+                    className="font-mono tabular-nums text-zinc-500"
+                  >
+                    Yr {chartGeometry.midYr}
+                  </text>
+                )}
+                <text
+                  x={chartGeometry.width - chartGeometry.padX}
+                  y={chartGeometry.height - 6}
+                  textAnchor="end"
+                  fill="currentColor"
+                  fontSize="12"
+                  className="font-mono tabular-nums text-zinc-500"
+                >
+                  Yr {chartGeometry.maxYr}
+                </text>
               </svg>
             </div>
           )}
@@ -557,17 +601,17 @@ export function RealValueProjectorView({
                 </div>
                 <svg
                   viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-                  className="w-full h-44 overflow-visible"
+                  className="w-full h-48 overflow-visible"
                   role="img"
                   aria-label="Nominal vs inflation-adjusted real value chart"
                 >
                   <line
-                    x1="16"
-                    y1={chartGeometry.height - 16}
-                    x2={chartGeometry.width - 16}
-                    y2={chartGeometry.height - 16}
+                    x1={chartGeometry.padX}
+                    y1={chartGeometry.axisY}
+                    x2={chartGeometry.width - chartGeometry.padX}
+                    y2={chartGeometry.axisY}
                     stroke="currentColor"
-                    className="text-zinc-500/25"
+                    className="text-zinc-500/60"
                     strokeWidth="1"
                   />
                   <path
@@ -583,6 +627,38 @@ export function RealValueProjectorView({
                     stroke="#10B981"
                     strokeWidth="2.8"
                   />
+                  <text
+                    x={chartGeometry.padX}
+                    y={chartGeometry.height - 6}
+                    textAnchor="start"
+                    fill="currentColor"
+                    fontSize="16"
+                    className="font-mono tabular-nums text-zinc-500"
+                  >
+                    Yr 0
+                  </text>
+                  {chartGeometry.maxYr >= 2 && (
+                    <text
+                      x={chartGeometry.width / 2}
+                      y={chartGeometry.height - 6}
+                      textAnchor="middle"
+                      fill="currentColor"
+                      fontSize="16"
+                      className="font-mono tabular-nums text-zinc-500"
+                    >
+                      Yr {chartGeometry.midYr}
+                    </text>
+                  )}
+                  <text
+                    x={chartGeometry.width - chartGeometry.padX}
+                    y={chartGeometry.height - 6}
+                    textAnchor="end"
+                    fill="currentColor"
+                    fontSize="16"
+                    className="font-mono tabular-nums text-zinc-500"
+                  >
+                    Yr {chartGeometry.maxYr}
+                  </text>
                 </svg>
               </div>
             )}
@@ -607,7 +683,7 @@ export function RealValueProjectorView({
                 <button
                   type="button"
                   onClick={() => onSwipeStage("output")}
-                  className="min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-emerald-400"
+                  className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400"
                 >
                   ← Output
                 </button>
@@ -694,7 +770,7 @@ export function RealValueProjectorView({
               <button
                 type="button"
                 onClick={() => onSwipeStage("output")}
-                className="lg:hidden shrink-0 min-h-[34px] rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-emerald-400"
+                className="lg:hidden shrink-0 min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400"
               >
                 Output →
               </button>
