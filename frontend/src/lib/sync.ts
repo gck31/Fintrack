@@ -21,6 +21,23 @@ import {
   type WalletHistoryLogRecord,
 } from "./db";
 
+export const AMBIENT_ACTIVITY_EVENT = "fintrack:ambient-activity";
+
+export type AmbientActivitySource = "lan-sync" | "cmp-refresh";
+export type AmbientActivityStatus = "start" | "done" | "error";
+
+export interface AmbientActivityDetail {
+  source: AmbientActivitySource;
+  status: AmbientActivityStatus;
+  count?: number;
+  manual?: boolean;
+}
+
+export function emitAmbientActivity(detail: AmbientActivityDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<AmbientActivityDetail>(AMBIENT_ACTIVITY_EVENT, { detail }));
+}
+
 export interface SyncResult {
   ok: boolean;
   server_time?: string;
@@ -98,7 +115,14 @@ async function mergeIncomingByTimestamp<T extends { id: string; updated_at: stri
   }
 }
 
-export async function syncWithServer(fullSync = false): Promise<SyncResult> {
+export async function syncWithServer(
+  fullSync = false,
+  options?: { manual?: boolean }
+): Promise<SyncResult> {
+  const manual = Boolean(options?.manual);
+  let activityStatus: AmbientActivityStatus = "error";
+  let activityCount = 0;
+  emitAmbientActivity({ source: "lan-sync", status: "start", manual });
   try {
     const rawBaseUrl = resolveApiUrl("");
     const displayUrl =
@@ -290,12 +314,22 @@ export async function syncWithServer(fullSync = false): Promise<SyncResult> {
       window.dispatchEvent(new CustomEvent("fintrack:synced", { detail: data }));
     }
 
+    activityStatus = "done";
+    activityCount = (data.stats?.pushed_total ?? 0) + (data.stats?.pulled_total ?? 0);
+
     return { ok: true, server_time: data.server_time, stats: data.stats };
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "Network error",
     };
+  } finally {
+    emitAmbientActivity({
+      source: "lan-sync",
+      status: activityStatus,
+      count: activityCount,
+      manual,
+    });
   }
 }
 

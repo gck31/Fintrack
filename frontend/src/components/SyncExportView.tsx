@@ -788,7 +788,7 @@ export function SyncExportView() {
   const handleManualSync = async (full = false) => {
     setConfirmForceSync(null);
     setSyncing(true);
-    const [res] = await Promise.all([syncWithServer(full), fetchAppVersion()]);
+    const [res] = await Promise.all([syncWithServer(full, { manual: true }), fetchAppVersion()]);
     setSyncing(false);
     setLastResult(res);
     await loadMeta();

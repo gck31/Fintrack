@@ -96,6 +96,7 @@ import {
 } from "./ArthaMascot";
 import { PondRipple } from "./PondRipple";
 import { BottomSheet } from "./BottomSheet";
+import { SkeletonBlock } from "./FinTrackSkeleton";
 import { OdometerNumber, usePrefersReducedMotion } from "./OdometerNumber";
 
 function subscribeSmViewport(callback: () => void): () => void {
@@ -462,13 +463,13 @@ export function HomeCommandCenter() {
     if (syncing) return;
     triggerHaptic(10);
     setSyncing(true);
-    const res = await syncWithServer(false);
+    const res = await syncWithServer(false, { manual: true });
     setSyncing(false);
     await loadSnapshot();
-    setSyncToast(
-      res.ok ? "Synced with laptop SQLite" : `Sync paused (${res.error || "offline"})`
-    );
-    setTimeout(() => setSyncToast(null), 3000);
+    if (!res.ok) {
+      setSyncToast(`Sync paused (${res.error || "offline"})`);
+      setTimeout(() => setSyncToast(null), 3000);
+    }
   };
 
   // Compute live telemetry across all modules
@@ -2357,41 +2358,50 @@ export function HomeCommandCenter() {
                 <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
                   Strategy Ledger
                 </div>
-                <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5 truncate">
-                  <OdometerNumber
-                    value={
-                      telemetry.inValue > 0
-                        ? telemetry.inValue
-                        : telemetry.usValue > 0
-                        ? telemetry.usValue
-                        : 0
-                    }
-                    format={(n) =>
-                      telemetry.inValue > 0
-                        ? formatStrategyCompact(n, "INR")
-                        : telemetry.usValue > 0
-                        ? formatStrategyCompact(n, "USD")
-                        : "₹0"
-                    }
-                    ready={!loading}
-                    scopeKey="home-strategy-value"
-                  />
-                </div>
-                <div
-                  className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
-                    telemetry.inNetPnl >= 0 ? "text-emerald-400" : "text-rose-400"
-                  }`}
-                >
-                  <OdometerNumber
-                    value={telemetry.inNetPnl}
-                    format={(n) => `${n >= 0 ? "+" : ""}${formatStrategyCompact(n, "INR")}`}
-                    ready={!loading}
-                    scopeKey="home-strategy-pnl"
-                  />
-                  {telemetry.usValue > 0
-                    ? ` · ${formatStrategyCompact(telemetry.usValue, "USD")}`
-                    : ""}
-                </div>
+                {loading ? (
+                  <div className="mt-1 space-y-1.5" aria-busy="true">
+                    <SkeletonBlock className="h-5 w-24 rounded-md" />
+                    <SkeletonBlock className="h-3 w-20 rounded" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5 truncate">
+                      <OdometerNumber
+                        value={
+                          telemetry.inValue > 0
+                            ? telemetry.inValue
+                            : telemetry.usValue > 0
+                            ? telemetry.usValue
+                            : 0
+                        }
+                        format={(n) =>
+                          telemetry.inValue > 0
+                            ? formatStrategyCompact(n, "INR")
+                            : telemetry.usValue > 0
+                            ? formatStrategyCompact(n, "USD")
+                            : "₹0"
+                        }
+                        ready={!loading}
+                        scopeKey="home-strategy-value"
+                      />
+                    </div>
+                    <div
+                      className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
+                        telemetry.inNetPnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      <OdometerNumber
+                        value={telemetry.inNetPnl}
+                        format={(n) => `${n >= 0 ? "+" : ""}${formatStrategyCompact(n, "INR")}`}
+                        ready={!loading}
+                        scopeKey="home-strategy-pnl"
+                      />
+                      {telemetry.usValue > 0
+                        ? ` · ${formatStrategyCompact(telemetry.usValue, "USD")}`
+                        : ""}
+                    </div>
+                  </>
+                )}
               </Link>
 
               <Link
@@ -2401,22 +2411,31 @@ export function HomeCommandCenter() {
                 <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
                   Unpaid Bills
                 </div>
-                <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5 truncate">
-                  <OdometerNumber
-                    value={telemetry.unpaidCount}
-                    format={(n) => `${Math.round(n)} left`}
-                    ready={!loading}
-                    scopeKey="home-unpaid-count"
-                  />
-                </div>
-                <div className="text-[10px] font-mono tabular-nums text-zinc-400 truncate mt-0.5">
-                  <OdometerNumber
-                    value={telemetry.unpaidAmount}
-                    format={(n) => formatIndianCompact(n)}
-                    ready={!loading}
-                    scopeKey="home-unpaid-amount"
-                  />
-                </div>
+                {loading ? (
+                  <div className="mt-1 space-y-1.5" aria-busy="true">
+                    <SkeletonBlock className="h-5 w-16 rounded-md" />
+                    <SkeletonBlock className="h-3 w-14 rounded" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5 truncate">
+                      <OdometerNumber
+                        value={telemetry.unpaidCount}
+                        format={(n) => `${Math.round(n)} left`}
+                        ready={!loading}
+                        scopeKey="home-unpaid-count"
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono tabular-nums text-zinc-400 truncate mt-0.5">
+                      <OdometerNumber
+                        value={telemetry.unpaidAmount}
+                        format={(n) => formatIndianCompact(n)}
+                        ready={!loading}
+                        scopeKey="home-unpaid-amount"
+                      />
+                    </div>
+                  </>
+                )}
               </Link>
 
               <Link
@@ -2426,21 +2445,30 @@ export function HomeCommandCenter() {
                 <div className="text-[10px] uppercase tracking-wider text-zinc-400 truncate">
                   Sync Queue
                 </div>
-                <div
-                  className={`text-sm sm:text-base font-bold font-mono tabular-nums mt-0.5 truncate ${
-                    pendingCount > 0 ? "text-amber-400" : "text-emerald-400"
-                  }`}
-                >
-                  <OdometerNumber
-                    value={pendingCount}
-                    format={(n) => `${Math.round(n)} pending`}
-                    ready={!loading}
-                    scopeKey="home-sync-pending"
-                  />
-                </div>
-                <div className="text-[10px] text-zinc-400 truncate mt-0.5">
-                  {online ? "Ready" : "Offline"}
-                </div>
+                {loading ? (
+                  <div className="mt-1 space-y-1.5" aria-busy="true">
+                    <SkeletonBlock className="h-5 w-20 rounded-md" />
+                    <SkeletonBlock className="h-3 w-12 rounded" />
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className={`text-sm sm:text-base font-bold font-mono tabular-nums mt-0.5 truncate ${
+                        pendingCount > 0 ? "text-amber-400" : "text-emerald-400"
+                      }`}
+                    >
+                      <OdometerNumber
+                        value={pendingCount}
+                        format={(n) => `${Math.round(n)} pending`}
+                        ready={!loading}
+                        scopeKey="home-sync-pending"
+                      />
+                    </div>
+                    <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                      {online ? "Ready" : "Offline"}
+                    </div>
+                  </>
+                )}
               </Link>
             </div>
 

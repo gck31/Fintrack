@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { MotionConfig, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   Calculator,
   Flame,
@@ -31,7 +31,14 @@ import {
   type BudgetStreakInfo,
 } from "@/lib/finance";
 import { formatINR } from "@/lib/format";
-import { ensureLocalBootstrapped, getLastSyncedAt, getPendingDirtyCount, syncWithServer } from "@/lib/sync";
+import {
+  AMBIENT_ACTIVITY_EVENT,
+  ensureLocalBootstrapped,
+  getLastSyncedAt,
+  getPendingDirtyCount,
+  syncWithServer,
+  type AmbientActivityDetail,
+} from "@/lib/sync";
 import {
   applyThemeToDom,
   fetchThemeFromServer,
@@ -43,6 +50,7 @@ import {
 import { useArthaPersona } from "./ArthaMascot";
 import { CelestialBackdrop } from "./CelestialBackdrop";
 import { GlassShatterOverlay, type GlassShatterBurst } from "./GlassShatterOverlay";
+import { usePrefersReducedMotion } from "./OdometerNumber";
 import { PondRipple, triggerPondHaptic } from "./PondRipple";
 
 const NAV_ITEMS = [
@@ -66,6 +74,7 @@ const DESKTOP_NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const prefersReducedMotion = usePrefersReducedMotion();
   const { persona: arthaPersona } = useArthaPersona();
   const arthaIconSrc = getPersonaIconSrc(arthaPersona);
   const bottomNavSwipeRef = useRef<{ x: number; y: number } | null>(null);
@@ -74,12 +83,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [ambientToast, setAmbientToast] = useState<string | null>(null);
+  const [activeOpsCount, setActiveOpsCount] = useState(0);
+  const [settingsPulse, setSettingsPulse] = useState(false);
   const [updateReady, setUpdateReady] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [theme, setTheme] = useState<FinTrackTheme>("dark");
   const [shatterBurst, setShatterBurst] = useState<GlassShatterBurst | null>(null);
   const shatterTimerRef = useRef<number | null>(null);
   const localChangeTimerRef = useRef<number | null>(null);
+  const syncToastTimerRef = useRef<number | null>(null);
+  const ambientToastTimerRef = useRef<number | null>(null);
+  const settingsPulseTimerRef = useRef<number | null>(null);
+  const activeOpsRef = useRef(0);
   const [streak, setStreak] = useState<BudgetStreakInfo>({
     streakMonths: 0,
     currentMonthSpend: 0,
@@ -108,12 +124,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     async (silent = false) => {
       if (syncing) return;
       setSyncing(true);
-      const res = await syncWithServer(false);
+      const res = await syncWithServer(false, { manual: !silent });
       setSyncing(false);
       await refreshMeta();
-      if (!silent) {
-        setToast(res.ok ? "Synced with laptop SQLite" : `Offline / Sync paused (${res.error || "unreachable"})`);
-        setTimeout(() => setToast(null), 3000);
+      if (!silent && !res.ok) {
+        setToast(`Offline / Sync paused (${res.error || "unreachable"})`);
+        if (syncToastTimerRef.current !== null) {
+          window.clearTimeout(syncToastTimerRef.current);
+        }
+        syncToastTimerRef.current = window.setTimeout(() => {
+          syncToastTimerRef.current = null;
+          setToast(null);
+        }, 3000);
       }
     },
     [refreshMeta, syncing]
@@ -164,6 +186,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       if (shatterTimerRef.current !== null) {
         window.clearTimeout(shatterTimerRef.current);
+      }
+      if (syncToastTimerRef.current !== null) {
+        window.clearTimeout(syncToastTimerRef.current);
+      }
+      if (ambientToastTimerRef.current !== null) {
+        window.clearTimeout(ambientToastTimerRef.current);
+      }
+      if (settingsPulseTimerRef.current !== null) {
+        window.clearTimeout(settingsPulseTimerRef.current);
       }
     };
   }, []);
@@ -232,10 +263,61 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const showAmbientToast = (message: string) => {
+      setAmbientToast(message);
+      if (ambientToastTimerRef.current !== null) {
+        window.clearTimeout(ambientToastTimerRef.current);
+      }
+      ambientToastTimerRef.current = window.setTimeout(() => {
+        ambientToastTimerRef.current = null;
+        setAmbientToast(null);
+      }, 2800);
+    };
+
+    const handleAmbientActivity = (e: Event) => {
+      const detail = (e as CustomEvent<AmbientActivityDetail>).detail;
+      if (!detail) return;
+
+      if (detail.status === "start") {
+        activeOpsRef.current += 1;
+        setActiveOpsCount(activeOpsRef.current);
+        return;
+      }
+
+      activeOpsRef.current = Math.max(0, activeOpsRef.current - 1);
+      setActiveOpsCount(activeOpsRef.current);
+
+      if (detail.status !== "done") return;
+
+      const count = typeof detail.count === "number" ? detail.count : 0;
+      if (detail.source === "lan-sync") {
+        setSettingsPulse(true);
+        if (settingsPulseTimerRef.current !== null) {
+          window.clearTimeout(settingsPulseTimerRef.current);
+        }
+        settingsPulseTimerRef.current = window.setTimeout(() => {
+          settingsPulseTimerRef.current = null;
+          setSettingsPulse(false);
+        }, 1800);
+
+        const currentPath = pathnameRef.current?.replace(/\/+$/, "") || "/";
+        if (currentPath !== "/sync") {
+          if (count > 0) {
+            showAmbientToast(`Synced ${count} ${count === 1 ? "edit" : "edits"} · LAN`);
+          } else if (detail.manual) {
+            showAmbientToast("Vault synced · LAN");
+          }
+        }
+      } else if (detail.source === "cmp-refresh" && count > 0) {
+        showAmbientToast(`Updated ${count} ${count === 1 ? "CMP" : "CMPs"}`);
+      }
+    };
+
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("fintrack:synced", handleDataChanged);
     window.addEventListener("fintrack:local-change", handleLocalChange);
+    window.addEventListener(AMBIENT_ACTIVITY_EVENT, handleAmbientActivity);
     window.addEventListener("keydown", handleEscapeCapture, true);
     window.addEventListener("fintrack:android-back", handleAndroidBackCapture, true);
 
@@ -272,6 +354,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("fintrack:synced", handleDataChanged);
       window.removeEventListener("fintrack:local-change", handleLocalChange);
+      window.removeEventListener(AMBIENT_ACTIVITY_EVENT, handleAmbientActivity);
       window.removeEventListener("keydown", handleEscapeCapture, true);
       window.removeEventListener("fintrack:android-back", handleAndroidBackCapture, true);
       if (localChangeTimerRef.current !== null) {
@@ -350,6 +433,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <MotionConfig reducedMotion="user">
       <div className="fintrack-shell relative isolate flex min-h-screen w-full max-w-full overflow-x-clip bg-[#0D0D0F] text-zinc-100">
+        {activeOpsCount > 0 && (
+          <div
+            data-ambient-ribbon="true"
+            aria-hidden="true"
+            className="pointer-events-none fixed top-0 inset-x-0 z-[65] h-[2px] overflow-hidden"
+          >
+            <div className="ambient-ribbon-bar" />
+          </div>
+        )}
         <CelestialBackdrop theme={theme} />
         <GlassShatterOverlay burst={shatterBurst} />
 
@@ -394,11 +486,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border-transparent"
                 }`}
               >
-                <Icon
-                  className={`h-4 w-4 transition-colors ${
-                    active ? "text-emerald-400" : "text-zinc-500 group-hover:text-zinc-300"
-                  }`}
-                />
+                <span className="relative flex items-center justify-center shrink-0">
+                  <Icon
+                    className={`h-4 w-4 transition-colors ${
+                      active ? "text-emerald-400" : "text-zinc-500 group-hover:text-zinc-300"
+                    }`}
+                  />
+                  {item.href === "/sync" && settingsPulse && (
+                    <span
+                      data-settings-sync-pulse="true"
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#111114] shadow-[0_0_8px_rgba(16,185,129,0.75)] ${
+                        prefersReducedMotion ? "" : "animate-pulse"
+                      }`}
+                    />
+                  )}
+                </span>
                 <span>{item.label}</span>
                 {item.href === "/sync" && pendingCount > 0 && (
                   <span className="ml-auto rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-mono font-bold tabular-nums text-black">
@@ -598,7 +701,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
                 <div className="relative flex items-center justify-center">
                   <Icon className={`h-5 w-5 ${active ? "text-emerald-400" : "text-zinc-500"}`} />
-                  {item.href === "/sync" && pendingCount > 0 && (
+                  {item.href === "/sync" && settingsPulse && (
+                    <span
+                      data-settings-sync-pulse="true"
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#141418] shadow-[0_0_8px_rgba(16,185,129,0.75)] ${
+                        prefersReducedMotion ? "" : "animate-pulse"
+                      }`}
+                    />
+                  )}
+                  {item.href === "/sync" && pendingCount > 0 && !settingsPulse && (
                     <span className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-amber-400" />
                   )}
                 </div>
@@ -611,7 +723,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Shell Toasts (Sync status & SW Update Ready) */}
+      {/* Ambient Sync / CMP Completion Toast Pill (centered, bottom-safe above 5-tab bar) */}
+      <AnimatePresence>
+        {ambientToast && (
+          <div
+            data-ambient-toast="true"
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-[65] bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-6 max-w-[calc(100vw-2rem)]"
+          >
+            <motion.div
+              key="ambient-toast-pill"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.12 }
+                  : { type: "spring", stiffness: 420, damping: 32 }
+              }
+              className="inline-flex items-center gap-2 rounded-full liquid-glass border-emerald-500/35 px-4 py-2 text-xs font-mono font-semibold tabular-nums text-emerald-200 shadow-2xl whitespace-nowrap"
+            >
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <span>{ambientToast}</span>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Shell Toasts (Sync errors & SW Update Ready) */}
       {(toast || updateReady) && (
         <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 lg:right-6 z-40 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)]">
           {updateReady && (

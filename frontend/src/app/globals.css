@@ -1022,3 +1022,88 @@ html.light .ai-briefing-thoughts {
   }
 }
 
+/* Hydration Skeleton Shimmer & Ambient 2px Top Sync Ribbon (GPU-only) */
+@layer components {
+  .skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    background-color: rgba(255, 255, 255, 0.06);
+  }
+
+  html.light .skeleton-shimmer {
+    background-color: rgba(228, 228, 231, 0.8);
+  }
+
+  .skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(-100%, 0, 0);
+    background: linear-gradient(
+      105deg,
+      transparent 15%,
+      rgba(255, 255, 255, 0.09) 48%,
+      rgba(255, 255, 255, 0.14) 52%,
+      transparent 85%
+    );
+  }
+
+  html.light .skeleton-shimmer::after {
+    background: linear-gradient(
+      105deg,
+      transparent 15%,
+      rgba(255, 255, 255, 0.55) 48%,
+      rgba(255, 255, 255, 0.72) 52%,
+      transparent 85%
+    );
+  }
+
+  .ambient-ribbon-bar {
+    position: absolute;
+    inset: 0;
+    will-change: transform;
+    background-color: rgba(52, 211, 153, 0.75);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes skeleton-shimmer {
+    0% {
+      transform: translate3d(-100%, 0, 0);
+    }
+    100% {
+      transform: translate3d(100%, 0, 0);
+    }
+  }
+
+  @keyframes ambient-ribbon-sweep {
+    0% {
+      transform: translate3d(-100%, 0, 0);
+    }
+    100% {
+      transform: translate3d(100%, 0, 0);
+    }
+  }
+
+  .skeleton-shimmer::after {
+    opacity: 1;
+    will-change: transform;
+    animation: skeleton-shimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .ambient-ribbon-bar {
+    background-color: transparent;
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(16, 185, 129, 0.35) 22%,
+      rgba(52, 211, 153, 0.95) 50%,
+      rgba(16, 185, 129, 0.35) 78%,
+      transparent 100%
+    );
+    animation: ambient-ribbon-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+

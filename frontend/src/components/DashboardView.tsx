@@ -67,6 +67,7 @@ import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 import { BottomSheet } from "./BottomSheet";
 import { FinTrackSelect } from "./FinTrackSelect";
+import { SkeletonBlock } from "./FinTrackSkeleton";
 import { LiquidPourOverlay } from "./LiquidPourOverlay";
 import { OdometerNumber, useZeroTransitionSheen } from "./OdometerNumber";
 import {
@@ -1214,66 +1215,87 @@ export function DashboardView() {
                   </span>
                 )}
               </div>
-              <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
-                <OdometerNumber
-                  value={monthProgress.paidAmount}
-                  format={(n) => formatINR(n)}
-                  formatDelta={(abs) => formatINR(abs)}
-                  ready={!loading}
-                  scopeKey={selectedMonth}
-                  showDelta
-                  deltaPolarity="wealth"
-                  hapticOnChange
-                  className="text-2xl sm:text-3xl font-bold text-white"
-                />
-                <span className="text-xs sm:text-sm font-mono tabular-nums text-zinc-400">
-                  / {formatINR(monthProgress.totalActiveAmount)}
-                </span>
-              </div>
+              {loading ? (
+                <div className="mt-1.5 flex items-baseline gap-2" aria-busy="true">
+                  <SkeletonBlock className="h-8 sm:h-9 w-36 rounded-lg" />
+                  <SkeletonBlock className="h-4 w-20 rounded" />
+                </div>
+              ) : (
+                <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+                  <OdometerNumber
+                    value={monthProgress.paidAmount}
+                    format={(n) => formatINR(n)}
+                    formatDelta={(abs) => formatINR(abs)}
+                    ready={!loading}
+                    scopeKey={selectedMonth}
+                    showDelta
+                    deltaPolarity="wealth"
+                    hapticOnChange
+                    className="text-2xl sm:text-3xl font-bold text-white"
+                  />
+                  <span className="text-xs sm:text-sm font-mono tabular-nums text-zinc-400">
+                    / {formatINR(monthProgress.totalActiveAmount)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="text-right shrink-0">
-              <div className="text-xs font-mono font-bold tabular-nums text-emerald-400">
-                {monthProgress.pct}%
-              </div>
-              <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center justify-end gap-1">
-                <span>{monthProgress.paidCount}/{monthProgress.totalItems} paid</span>
-              </div>
-              <div
-                className={`text-[10px] font-mono tabular-nums mt-0.5 ${
-                  monthProgress.pendingAmount <= 0 ? "text-emerald-400 font-semibold" : "text-amber-400"
-                }`}
-              >
-                <OdometerNumber
-                  value={monthProgress.pendingAmount}
-                  format={(n) => (n <= 0 ? "₹0 due" : `${formatINR(n)} left`)}
-                  formatDelta={(abs) => formatINR(abs)}
-                  ready={!loading}
-                  scopeKey={selectedMonth}
-                  showDelta
-                  deltaPolarity="debt"
-                  deltaAlign="right"
-                />
-              </div>
+              {loading ? (
+                <div className="flex flex-col items-end gap-1.5" aria-busy="true">
+                  <SkeletonBlock className="h-3.5 w-9 rounded" />
+                  <SkeletonBlock className="h-3 w-14 rounded" />
+                  <SkeletonBlock className="h-3 w-16 rounded" />
+                </div>
+              ) : (
+                <>
+                  <div className="text-xs font-mono font-bold tabular-nums text-emerald-400">
+                    {monthProgress.pct}%
+                  </div>
+                  <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center justify-end gap-1">
+                    <span>{monthProgress.paidCount}/{monthProgress.totalItems} paid</span>
+                  </div>
+                  <div
+                    className={`text-[10px] font-mono tabular-nums mt-0.5 ${
+                      monthProgress.pendingAmount <= 0 ? "text-emerald-400 font-semibold" : "text-amber-400"
+                    }`}
+                  >
+                    <OdometerNumber
+                      value={monthProgress.pendingAmount}
+                      format={(n) => (n <= 0 ? "₹0 due" : `${formatINR(n)} left`)}
+                      formatDelta={(abs) => formatINR(abs)}
+                      ready={!loading}
+                      scopeKey={selectedMonth}
+                      showDelta
+                      deltaPolarity="debt"
+                      deltaAlign="right"
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="relative h-2.5 w-full rounded-full sunset-horizon-track overflow-hidden">
-            <motion.div
-              initial={{ width: 0 }}
-              whileInView={{ width: `${monthProgress.pct}%` }}
-              viewport={{ once: true, amount: 0.25 }}
-              transition={{ type: "spring", stiffness: 140, damping: 24 }}
-              className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-teal-400"
-            />
-            {monthClearSheenToken > 0 && (
-              <span
-                key={monthClearSheenToken}
-                aria-hidden="true"
-                className="emerald-completion-sheen pointer-events-none absolute inset-0 rounded-full"
+          {loading ? (
+            <SkeletonBlock className="h-2.5 w-full rounded-full" />
+          ) : (
+            <div className="relative h-2.5 w-full rounded-full sunset-horizon-track overflow-hidden">
+              <motion.div
+                initial={{ width: 0 }}
+                whileInView={{ width: `${monthProgress.pct}%` }}
+                viewport={{ once: true, amount: 0.25 }}
+                transition={{ type: "spring", stiffness: 140, damping: 24 }}
+                className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-teal-400"
               />
-            )}
-          </div>
+              {monthClearSheenToken > 0 && (
+                <span
+                  key={monthClearSheenToken}
+                  aria-hidden="true"
+                  className="emerald-completion-sheen pointer-events-none absolute inset-0 rounded-full"
+                />
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1411,8 +1433,22 @@ export function DashboardView() {
       {/* Mobile (< 1024px): Signature Half-Wheel Rotary Dialer or All List */}
       <div className="lg:hidden">
         {loading ? (
-          <div className="obsidian-card rounded-2xl py-12 text-center text-sm text-zinc-500">
-            Loading local ledger...
+          <div className="obsidian-card rounded-2xl p-3.5 space-y-2.5" aria-busy="true">
+            {[0, 1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0D0D0F]/55 px-3 py-3"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <SkeletonBlock className="h-8 w-8 rounded-full shrink-0" />
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <SkeletonBlock className="h-3.5 w-3/5 max-w-[160px] rounded" />
+                    <SkeletonBlock className="h-2.5 w-2/5 max-w-[110px] rounded" />
+                  </div>
+                </div>
+                <SkeletonBlock className="h-5 w-16 rounded-md shrink-0" />
+              </div>
+            ))}
           </div>
         ) : mobileViewMode === "dialer" ? (
           <div className="relative overflow-x-clip rounded-2xl">
@@ -1549,7 +1585,23 @@ export function DashboardView() {
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-sm text-zinc-500">Loading local ledger...</div>
+          <div className="divide-y divide-white/[0.05]" aria-busy="true">
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <div key={idx} className="flex items-center justify-between gap-4 py-3.5">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <SkeletonBlock className="h-9 w-9 rounded-full shrink-0" />
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <SkeletonBlock className="h-4 w-48 max-w-full rounded" />
+                    <SkeletonBlock className="h-3 w-32 max-w-full rounded" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <SkeletonBlock className="h-5 w-20 rounded-md" />
+                  <SkeletonBlock className="h-6 w-16 rounded-full" />
+                </div>
+              </div>
+            ))}
+          </div>
         ) : filteredItems.length === 0 ? (
           <div className="py-12 text-center text-sm text-zinc-500">
             {statusFilter === "archived"

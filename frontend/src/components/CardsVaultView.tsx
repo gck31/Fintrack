@@ -52,6 +52,7 @@ import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
 import { BottomSheet } from "./BottomSheet";
 import { FinTrackSelect } from "./FinTrackSelect";
+import { SkeletonBlock } from "./FinTrackSkeleton";
 import { ModesOptimizerView } from "./ModesOptimizerView";
 import {
   OdometerNumber,
@@ -1146,36 +1147,54 @@ export function CardsVaultView() {
             <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
               Total Credit Limit
             </span>
-            <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white truncate">
-              {formatLakhs(stats.totalLimit)}
-            </div>
-            <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 flex flex-wrap items-center gap-x-1">
-              <span>Due</span>
-              <OdometerNumber
-                value={stats.totalDue}
-                format={(n) => formatINR(n)}
-                formatDelta={(abs) => formatINR(abs)}
-                ready={vaultLoaded}
-                scopeKey="wallet-top-due"
-                showDelta
-                deltaPolarity="debt"
-                hapticOnChange
-                className="text-amber-400 font-semibold"
-              />
-              <span>· {stats.utilization.toFixed(1)}%</span>
-            </div>
+            {!vaultLoaded ? (
+              <div className="mt-1.5 space-y-1.5" aria-busy="true">
+                <SkeletonBlock className="h-7 w-24 rounded-lg" />
+                <SkeletonBlock className="h-3.5 w-28 rounded" />
+              </div>
+            ) : (
+              <>
+                <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white truncate">
+                  {formatLakhs(stats.totalLimit)}
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 flex flex-wrap items-center gap-x-1">
+                  <span>Due</span>
+                  <OdometerNumber
+                    value={stats.totalDue}
+                    format={(n) => formatINR(n)}
+                    formatDelta={(abs) => formatINR(abs)}
+                    ready={vaultLoaded}
+                    scopeKey="wallet-top-due"
+                    showDelta
+                    deltaPolarity="debt"
+                    hapticOnChange
+                    className="text-amber-400 font-semibold"
+                  />
+                  <span>· {stats.utilization.toFixed(1)}%</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="min-w-0 text-right border-l border-white/[0.07] pl-3">
             <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
               Unused Voucher &amp; Cash
             </span>
-            <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-emerald-400 truncate">
-              {formatINR(stats.totalUnusedVault)}
-            </div>
-            <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
-              {stats.activeVaultCount} active {stats.activeVaultCount === 1 ? "wallet" : "wallets"}
-            </div>
+            {!vaultLoaded ? (
+              <div className="mt-1.5 flex flex-col items-end space-y-1.5" aria-busy="true">
+                <SkeletonBlock className="h-7 w-24 rounded-lg" />
+                <SkeletonBlock className="h-3.5 w-20 rounded" />
+              </div>
+            ) : (
+              <>
+                <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-emerald-400 truncate">
+                  {formatINR(stats.totalUnusedVault)}
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
+                  {stats.activeVaultCount} active {stats.activeVaultCount === 1 ? "wallet" : "wallets"}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1277,6 +1296,29 @@ export function CardsVaultView() {
 
           {/* ==================== MOBILE (< 1024px): 4-STAGE ROYAL VAULT JOURNEY ==================== */}
           <div className="lg:hidden space-y-4">
+            {!vaultLoaded ? (
+              <div className="space-y-4" aria-busy="true">
+                <div className="obsidian-card rounded-2xl px-4 py-3 flex items-center justify-between">
+                  <SkeletonBlock className="h-4 w-32 rounded" />
+                  <SkeletonBlock className="h-4 w-24 rounded" />
+                </div>
+                <div className="obsidian-card rounded-3xl p-6 min-h-[280px] flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <SkeletonBlock className="h-6 w-28 rounded-full" />
+                    <SkeletonBlock className="h-6 w-14 rounded-full" />
+                  </div>
+                  <div className="space-y-2.5">
+                    <SkeletonBlock className="h-7 w-44 rounded-lg" />
+                    <SkeletonBlock className="h-4 w-56 max-w-full rounded" />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <SkeletonBlock className="h-4 w-24 rounded" />
+                    <SkeletonBlock className="h-9 w-24 rounded-xl" />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
             {/* Cards Summary Strip (Paid count & Limit) */}
             <div className="obsidian-card rounded-2xl px-4 py-3 flex items-center justify-between text-xs font-mono tabular-nums">
               <span className="text-zinc-400">
@@ -1624,10 +1666,35 @@ export function CardsVaultView() {
             </motion.div>
           )}
         </AnimatePresence>
+              </>
+            )}
       </div>
 
       {/* ==================== DESKTOP (lg:): SPACIOUS VAULT EXPERIENCE ==================== */}
       <div className="hidden lg:block space-y-6">
+        {!vaultLoaded ? (
+          <div className="space-y-6" aria-busy="true">
+            <div className="grid grid-cols-3 gap-4">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="obsidian-card rounded-2xl p-5 space-y-2.5">
+                  <SkeletonBlock className="h-3.5 w-28 rounded" />
+                  <SkeletonBlock className="h-9 w-36 rounded-lg" />
+                  <SkeletonBlock className="h-3.5 w-44 max-w-full rounded" />
+                </div>
+              ))}
+            </div>
+            <div className="obsidian-card rounded-2xl p-5 space-y-4">
+              <SkeletonBlock className="h-4 w-40 rounded" />
+              <div className="flex gap-2">
+                <SkeletonBlock className="h-10 w-28 rounded-xl" />
+                <SkeletonBlock className="h-10 w-32 rounded-xl" />
+                <SkeletonBlock className="h-10 w-24 rounded-xl" />
+              </div>
+              <SkeletonBlock className="h-48 w-full rounded-2xl" />
+            </div>
+          </div>
+        ) : (
+          <>
         {/* Vault KPI Strip */}
         <div className="grid grid-cols-3 gap-4">
           <div className="obsidian-card rounded-2xl p-5">
@@ -2019,6 +2086,8 @@ export function CardsVaultView() {
             );
           })}
         </div>
+          </>
+        )}
       </div>
 
       {/* ==================== STAGE 3 & DESKTOP CARD INTELLIGENCE SHEET ==================== */}

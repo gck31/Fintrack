@@ -17,7 +17,6 @@ import {
   Globe,
   History,
   Layers,
-  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -59,9 +58,10 @@ import {
   type SortDirection,
   type StrategyHoldingSummary,
 } from "@/lib/strategyLedger";
-import { syncWithServer } from "@/lib/sync";
+import { emitAmbientActivity, syncWithServer } from "@/lib/sync";
 import { BottomSheet } from "../BottomSheet";
 import { FinTrackSelect } from "../FinTrackSelect";
+import { SkeletonBlock } from "../FinTrackSkeleton";
 import { HelpTip } from "../HelpUI";
 import { LiquidPourOverlay } from "../LiquidPourOverlay";
 import { OdometerNumber } from "../OdometerNumber";
@@ -686,6 +686,9 @@ export function StrategyLedgerTool({
 
     triggerHaptic(10);
     setFetchingQuotes(true);
+    let cmpActivityStatus: "done" | "error" = "error";
+    let cmpUpdatedCount = 0;
+    emitAmbientActivity({ source: "cmp-refresh", status: "start", manual: true });
     try {
       const market: "IN" | "US" = activeStrategy.market === "US" ? "US" : "IN";
       const items = activeSummary.holdings.map((h) => ({
@@ -748,6 +751,9 @@ export function StrategyLedgerTool({
         }
       }
 
+      cmpUpdatedCount = updatedCount;
+      cmpActivityStatus = "done";
+
       const viaSuffix = res.via === "direct" ? " (Direct)" : "";
       if (updatedCount > 0 && failedCount === 0) {
         showToast(
@@ -767,6 +773,12 @@ export function StrategyLedgerTool({
     } catch {
       showToast("Live quotes unreachable · using saved CMPs offline", "amber");
     } finally {
+      emitAmbientActivity({
+        source: "cmp-refresh",
+        status: cmpActivityStatus,
+        count: cmpUpdatedCount,
+        manual: true,
+      });
       setFetchingQuotes(false);
     }
   };
@@ -1359,9 +1371,51 @@ export function StrategyLedgerTool({
 
   if (loading) {
     return (
-      <div className="obsidian-card rounded-2xl p-8 flex items-center justify-center gap-2 text-xs text-zinc-400">
-        <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-        <span>Loading Strategy Ledger...</span>
+      <div className="space-y-4 w-full max-w-full min-w-0" aria-busy="true">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <SkeletonBlock className="h-10 w-16 rounded-xl" />
+            <SkeletonBlock className="h-10 w-20 rounded-xl" />
+            <SkeletonBlock className="h-10 w-24 rounded-xl" />
+          </div>
+          <SkeletonBlock className="h-10 w-24 rounded-xl" />
+        </div>
+        <div className="obsidian-card rounded-3xl p-4 sm:p-6 space-y-4 sm:space-y-5 border border-white/[0.09]">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <SkeletonBlock className="h-5 w-16 rounded-full" />
+                <SkeletonBlock className="h-5 w-24 rounded-full" />
+                <SkeletonBlock className="h-5 w-14 rounded-full" />
+              </div>
+              <SkeletonBlock className="h-7 w-48 max-w-full rounded-lg" />
+              <SkeletonBlock className="h-3.5 w-36 rounded" />
+            </div>
+            <SkeletonBlock className="h-10 w-10 rounded-xl shrink-0" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-2xl bg-[#0D0D0F] border border-white/[0.07] p-4">
+            <div className="space-y-2">
+              <SkeletonBlock className="h-3.5 w-24 rounded" />
+              <SkeletonBlock className="h-8 w-36 rounded-lg" />
+              <SkeletonBlock className="h-3.5 w-28 rounded" />
+            </div>
+            <div className="space-y-2 sm:flex sm:flex-col sm:items-end">
+              <SkeletonBlock className="h-3.5 w-16 rounded" />
+              <SkeletonBlock className="h-8 w-32 rounded-lg" />
+              <SkeletonBlock className="h-3.5 w-24 rounded" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-3 space-y-1.5">
+              <SkeletonBlock className="h-3 w-16 rounded" />
+              <SkeletonBlock className="h-5 w-24 rounded-md" />
+            </div>
+            <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.06] p-3 space-y-1.5">
+              <SkeletonBlock className="h-3 w-20 rounded" />
+              <SkeletonBlock className="h-5 w-24 rounded-md" />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
