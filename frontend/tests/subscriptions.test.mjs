@@ -208,7 +208,10 @@ test("Dexie v10, sync, AI context, 3-tab 360px switcher, backStack step IDs, and
   assert.ok(cardsSrc.includes(">Subscriptions</span>"));
   assert.ok(composerSrc.includes("`sub-composer:step-${step}`"));
 
-  assert.ok(swSrc.includes('const CACHE_NAME = "fintrack-pwa-v72";'));
-  assert.ok(swSrc.includes('const RUNTIME_CACHE_NAME = "fintrack-pwa-v72-runtime";'));
+  const cacheMatch = swSrc.match(/const CACHE_NAME = "(fintrack-pwa-v(\d+))";/);
+  const runtimeMatch = swSrc.match(/const RUNTIME_CACHE_NAME = "(fintrack-pwa-v\d+-runtime)";/);
+  assert.ok(cacheMatch && runtimeMatch, "SW cache constants missing");
+  assert.ok(Number(cacheMatch[2]) >= 72, `Expected SW cache >= v72, got v${cacheMatch[2]}`);
+  assert.equal(runtimeMatch[1], `${cacheMatch[1]}-runtime`);
   assert.ok(swSrc.includes('const MASCOT_CACHE_NAME = "fintrack-mascot-v1";'));
 });

@@ -75,6 +75,14 @@ const contextBuilder = loadTsModule("src/lib/aiContextBuilder.ts", {
     formatStrategyMoney: String,
     inferHoldingSector: () => "",
   },
+  "./subscriptions": {
+    computeSubscriptionsSummary: () => ({
+      activeCount: 0,
+      effectiveMonthlyInr: 0,
+      effectiveAnnualInr: 0,
+      nextRenewal: null,
+    }),
+  },
 });
 
 const advisor = loadTsModule("src/lib/aiAdvisor.ts", {

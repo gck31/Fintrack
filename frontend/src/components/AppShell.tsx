@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { App as CapacitorApp } from "@capacitor/app";
@@ -19,9 +20,10 @@ import {
   Wallet,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
 import { isNativeCapacitorApp } from "@/lib/api";
-import { popTopBackLayer } from "@/lib/backStack";
+import { popTopBackLayer, useBackLayer } from "@/lib/backStack";
 import { getPersonaIconSrc } from "@/lib/arthaAppIcon";
 import { db } from "@/lib/db";
 import {
@@ -96,12 +98,51 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const ambientToastTimerRef = useRef<number | null>(null);
   const settingsPulseTimerRef = useRef<number | null>(null);
   const activeOpsRef = useRef(0);
+  const [streakPopoverOpen, setStreakPopoverOpen] = useState(false);
+  const streakBtnRef = useRef<HTMLButtonElement | null>(null);
+  const streakPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [streakPopoverPos, setStreakPopoverPos] = useState<{ top: number; right: number } | null>(
+    null
+  );
   const [streak, setStreak] = useState<BudgetStreakInfo>({
     streakMonths: 0,
     currentMonthSpend: 0,
     isWithinBudget: true,
     cap: CORE_BUDGET_CAP,
   });
+
+  useBackLayer(
+    streakPopoverOpen,
+    () => setStreakPopoverOpen(false),
+    "mobile-streak-popover",
+    35
+  );
+
+  useEffect(() => {
+    if (!streakPopoverOpen) return;
+    const updatePos = () => {
+      const btn = streakBtnRef.current;
+      if (!btn || typeof window === "undefined") return;
+      const rect = btn.getBoundingClientRect();
+      setStreakPopoverPos({
+        top: rect.bottom + 8,
+        right: Math.max(12, window.innerWidth - rect.right),
+      });
+    };
+    updatePos();
+    const onOutsideClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (streakBtnRef.current?.contains(target)) return;
+      if (streakPopoverRef.current?.contains(target)) return;
+      setStreakPopoverOpen(false);
+    };
+    window.addEventListener("resize", updatePos);
+    document.addEventListener("mousedown", onOutsideClick);
+    return () => {
+      window.removeEventListener("resize", updatePos);
+      document.removeEventListener("mousedown", onOutsideClick);
+    };
+  }, [streakPopoverOpen]);
 
   const refreshMeta = useCallback(async () => {
     try {
@@ -466,7 +507,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={toggleTheme}
             title={theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
             aria-label={theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"}
-            className="cursor-pointer h-9 w-9 shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] flex items-center justify-center text-zinc-300 transition"
+            className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] flex items-center justify-center text-zinc-300 transition"
           >
             {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-zinc-700" />}
           </button>
@@ -592,7 +633,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
               <span className="text-lg font-bold tracking-tight text-white truncate">Artha</span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                ref={streakBtnRef}
+                type="button"
+                onClick={() => {
+                  triggerPondHaptic(10);
+                  setStreakPopoverOpen((v) => !v);
+                }}
+                aria-expanded={streakPopoverOpen}
+                aria-haspopup="dialog"
+                aria-label={`Budget streak ${streak.streakMonths} months. Tap for details.`}
+                className={`cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-mono font-bold tabular-nums border active:scale-95 transition ${
+                  streak.isWithinBudget
+                    ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                    : "bg-rose-500/15 border-rose-500/35 text-rose-300"
+                }`}
+              >
+                <Flame
+                  className={`h-3.5 w-3.5 ${
+                    streak.isWithinBudget
+                      ? "text-amber-400 fill-amber-400/30"
+                      : "text-rose-400"
+                  }`}
+                />
+                {streak.streakMonths}m
+              </button>
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -601,17 +667,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-zinc-700" />}
               </button>
-              <span
-                title={`Consecutive months Core Active ≤ ${CORE_BUDGET_CAP_LABEL}`}
-                className={`min-h-[40px] inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-mono font-bold border ${
-                  streak.isWithinBudget
-                    ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
-                    : "bg-rose-500/15 border-rose-500/35 text-rose-300"
-                }`}
-              >
-                <Flame className="h-3.5 w-3.5 text-amber-400 fill-amber-400/30" />
-                {streak.streakMonths}m
-              </span>
               <button
                 onClick={() => triggerSync(false)}
                 aria-label={
@@ -623,7 +678,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     ? "Sync now"
                     : "Offline — tap to retry sync"
                 }
-                className="relative overflow-hidden min-h-[40px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-100 active:scale-95 transition"
+                className="cursor-pointer relative overflow-hidden min-h-[40px] flex items-center gap-1.5 rounded-full bg-[#16161A] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold tabular-nums text-zinc-100 active:scale-95 transition"
               >
                 <PondRipple tone="emerald" />
                 {online ? (
@@ -723,58 +778,147 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Ambient Sync / CMP Completion Toast Pill (centered, bottom-safe above 5-tab bar) */}
-      <AnimatePresence>
-        {ambientToast && (
-          <div
-            data-ambient-toast="true"
-            role="status"
-            aria-live="polite"
-            className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-[65] bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-6 max-w-[calc(100vw-2rem)]"
-          >
-            <motion.div
-              key="ambient-toast-pill"
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
-              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0.12 }
-                  : { type: "spring", stiffness: 420, damping: 32 }
-              }
-              className="inline-flex items-center gap-2 rounded-full liquid-glass border-emerald-500/35 px-4 py-2 text-xs font-mono font-semibold tabular-nums text-emerald-200 shadow-2xl whitespace-nowrap"
-            >
-              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-              <span>{ambientToast}</span>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Shell Toasts (Sync errors & SW Update Ready) */}
-      {(toast || updateReady) && (
-        <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 lg:right-6 z-40 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)]">
-          {updateReady && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex items-center gap-3 rounded-xl liquid-glass border-amber-500/40 px-3.5 py-2 text-xs font-medium text-amber-100 shadow-2xl"
-            >
-              <span>Update ready —</span>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="min-h-[40px] rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-black transition hover:bg-emerald-400 active:scale-95"
+      {/* Accessible Mobile Streak Popover */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {streakPopoverOpen && streakPopoverPos && (
+              <motion.div
+                ref={streakPopoverRef}
+                role="dialog"
+                aria-label="Budget streak details"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.96 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.97 }}
+                transition={{ duration: prefersReducedMotion ? 0.1 : 0.16 }}
+                style={{ top: streakPopoverPos.top, right: streakPopoverPos.right }}
+                className="lg:hidden fixed z-[65] w-[264px] max-w-[calc(100vw-1.5rem)] liquid-glass rounded-2xl p-3.5 shadow-2xl space-y-2.5"
               >
-                Reload
-              </button>
-            </div>
-          )}
-          {toast && (
-            <div className="rounded-xl liquid-glass border-emerald-500/35 px-4 py-2.5 text-xs font-medium text-emerald-200 shadow-2xl">
-              {toast}
-            </div>
-          )}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Flame
+                      className={`h-4 w-4 shrink-0 ${
+                        streak.isWithinBudget
+                          ? "text-amber-400 fill-amber-400/25"
+                          : "text-rose-400"
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white">Budget Streak</div>
+                      <div className="text-[11px] font-mono tabular-nums text-zinc-400">
+                        {streak.streakMonths} consecutive month{streak.streakMonths === 1 ? "" : "s"}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStreakPopoverOpen(false)}
+                    aria-label="Close budget streak details"
+                    className="cursor-pointer min-h-[40px] min-w-[40px] -m-1.5 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="rounded-xl bg-[#0D0D0F]/80 border border-white/[0.08] px-3 py-2 text-[11px] space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">Current Core Spend</span>
+                    <span className="font-mono font-bold tabular-nums text-zinc-100">
+                      {formatINR(streak.currentMonthSpend, true)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">Monthly Cap</span>
+                    <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                      ≤ {CORE_BUDGET_CAP_LABEL}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      streak.isWithinBudget ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    {streak.isWithinBudget ? "Within budget target" : "Above monthly target"}
+                  </span>
+                  <Link
+                    href="/expenses"
+                    onClick={() => setStreakPopoverOpen(false)}
+                    className="min-h-[40px] inline-flex items-center rounded-xl bg-white/[0.06] hover:bg-white/[0.12] px-3 text-[11px] font-semibold text-zinc-100"
+                  >
+                    Expenses →
+                  </Link>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* Unified Bottom Toast Queue (Ambient sync/CMP + Sync errors + SW Update Ready) */}
+      {(ambientToast || toast || updateReady) && (
+        <div
+          role="region"
+          aria-label="Notifications"
+          className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-[65] bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-6 flex flex-col items-center gap-2 max-w-[calc(100vw-2rem)]"
+        >
+          <AnimatePresence>
+            {updateReady && (
+              <motion.div
+                key="update-ready-toast"
+                role="status"
+                aria-live="polite"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.96 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
+                transition={{ duration: prefersReducedMotion ? 0.12 : 0.2 }}
+                className="pointer-events-auto flex items-center gap-3 rounded-xl liquid-glass border-amber-500/40 px-3.5 py-2 text-xs font-medium text-amber-100 shadow-2xl"
+              >
+                <span>Update ready —</span>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="cursor-pointer min-h-[40px] rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-black transition hover:bg-emerald-400 active:scale-95"
+                >
+                  Reload
+                </button>
+              </motion.div>
+            )}
+            {toast && (
+              <motion.div
+                key="sync-error-toast"
+                role="status"
+                aria-live="polite"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.96 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
+                transition={{ duration: prefersReducedMotion ? 0.12 : 0.2 }}
+                className="pointer-events-auto rounded-xl liquid-glass border-amber-500/35 px-4 py-2.5 text-xs font-medium text-amber-200 shadow-2xl text-center"
+              >
+                {toast}
+              </motion.div>
+            )}
+            {ambientToast && (
+              <motion.div
+                key="ambient-toast-pill"
+                data-ambient-toast="true"
+                role="status"
+                aria-live="polite"
+                initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
+                animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0.12 }
+                    : { type: "spring", stiffness: 420, damping: 32 }
+                }
+                className="inline-flex items-center gap-2 rounded-full liquid-glass border-emerald-500/35 px-4 py-2 text-xs font-mono font-semibold tabular-nums text-emerald-200 shadow-2xl whitespace-nowrap"
+              >
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span>{ambientToast}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
       </div>

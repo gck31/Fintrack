@@ -14,6 +14,7 @@ const globalsSrc = read("src", "app", "globals.css");
 const syncSrc = read("src", "lib", "sync.ts");
 const appShellSrc = read("src", "components", "AppShell.tsx");
 const homeSrc = read("src", "components", "HomeCommandCenter.tsx");
+const homeStatusSrc = read("src", "components", "home", "HomeStatusStrip.tsx");
 const dashboardSrc = read("src", "components", "DashboardView.tsx");
 const cardsSrc = read("src", "components", "CardsVaultView.tsx");
 const strategySrc = read("src", "components", "tools", "StrategyLedgerTool.tsx");
@@ -71,12 +72,14 @@ test("sync.ts and StrategyLedgerTool emit fintrack:ambient-activity inside try/f
   );
 
   // Manual triggers opt into manual: true so 0-edit manual syncs announce cleanly
+  // (HomeCommandCenter removed duplicate Sync Now; manual sync lives in AppShell + /sync)
   assert.ok(appShellSrc.includes("syncWithServer(false, { manual: !silent })"));
-  assert.ok(homeSrc.includes("syncWithServer(false, { manual: true })"));
   assert.ok(syncExportSrc.includes("syncWithServer(full, { manual: true })"));
+  assert.ok(!homeSrc.includes("handleHomeSync"), "HomeCommandCenter must not duplicate Sync Now handler");
+  assert.ok(!homeSrc.includes(">Sync Now<"), "HomeCommandCenter must not duplicate Sync Now button");
 });
 
-test("AppShell renders non-blocking 2px ribbon, Settings tab pulse, and bottom-safe toast with /sync suppression", () => {
+test("AppShell renders non-blocking 2px ribbon, Settings tab pulse, interactive streak popover, and unified z-[65] toast queue with /sync suppression", () => {
   assert.ok(appShellSrc.includes("AMBIENT_ACTIVITY_EVENT"));
   assert.ok(appShellSrc.includes("activeOpsRef"));
   assert.ok(appShellSrc.includes('data-ambient-ribbon="true"'));
@@ -88,8 +91,12 @@ test("AppShell renders non-blocking 2px ribbon, Settings tab pulse, and bottom-s
   assert.equal(pulseCount, 2, "Settings sync pulse must appear on both desktop sidebar and mobile bottom tab");
   assert.ok(appShellSrc.includes("}, 1800);"), "Settings pulse timer must auto-fade after ~1.8s");
 
+  // Single unified z-[65] toast queue (no overlapping z-40 toast anchor)
   assert.ok(appShellSrc.includes('data-ambient-toast="true"'));
   assert.ok(appShellSrc.includes("bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-6"));
+  assert.ok(appShellSrc.includes('role="region"'));
+  assert.ok(appShellSrc.includes('aria-label="Notifications"'));
+  assert.ok(!appShellSrc.includes("z-40 flex flex-col items-end"), "Separate overlapping z-40 toast stack must stay removed");
   assert.ok(appShellSrc.includes('role="status"'));
   assert.ok(appShellSrc.includes('aria-live="polite"'));
   assert.ok(appShellSrc.includes("}, 2800);"), "Ambient toast timer must auto-dismiss after ~2.8s");
@@ -99,6 +106,11 @@ test("AppShell renders non-blocking 2px ribbon, Settings tab pulse, and bottom-s
   assert.ok(appShellSrc.includes("Vault synced · LAN"));
   assert.ok(appShellSrc.includes("Updated ${count} ${count === 1 ? \"CMP\" : \"CMPs\"}"));
 
+  // Mobile header streak pill must be an interactive popover button (zero title-only non-interactive pill)
+  assert.ok(appShellSrc.includes("aria-expanded={streakPopoverOpen}"));
+  assert.ok(appShellSrc.includes('"mobile-streak-popover"'));
+  assert.ok(!appShellSrc.includes("h-9 w-9 shrink-0 rounded-xl"), "Desktop theme toggle must be >= 40px");
+
   // Clean unmount teardown for all new timers
   assert.ok(appShellSrc.includes("window.clearTimeout(ambientToastTimerRef.current);"));
   assert.ok(appShellSrc.includes("window.clearTimeout(settingsPulseTimerRef.current);"));
@@ -106,7 +118,7 @@ test("AppShell renders non-blocking 2px ribbon, Settings tab pulse, and bottom-s
 });
 
 test("Home, Expenses, Wallet, and Strategy Ledger render matched-geometry SkeletonBlock placeholders during hydration", () => {
-  assert.ok(homeSrc.includes('import { SkeletonBlock } from "./FinTrackSkeleton";'));
+  assert.ok(homeStatusSrc.includes('import { SkeletonBlock } from "../FinTrackSkeleton";'));
   assert.ok(dashboardSrc.includes('import { SkeletonBlock } from "./FinTrackSkeleton";'));
   assert.ok(cardsSrc.includes('import { SkeletonBlock } from "./FinTrackSkeleton";'));
   assert.ok(strategySrc.includes('import { SkeletonBlock } from "../FinTrackSkeleton";'));
@@ -116,11 +128,11 @@ test("Home, Expenses, Wallet, and Strategy Ledger render matched-geometry Skelet
   assert.ok(cardsSrc.includes("!vaultLoaded"), "CardsVaultView must gate skeletons on !vaultLoaded");
 });
 
-test("sw.js is bumped to >= v71 and preserves fintrack-mascot-v1", () => {
+test("sw.js is bumped to >= v73 and preserves fintrack-mascot-v1", () => {
   const cacheMatch = swSrc.match(/const CACHE_NAME = "(fintrack-pwa-v(\d+))";/);
   const runtimeMatch = swSrc.match(/const RUNTIME_CACHE_NAME = "(fintrack-pwa-v\d+-runtime)";/);
   assert.ok(cacheMatch && runtimeMatch, "SW cache constants missing");
-  assert.ok(Number(cacheMatch[2]) >= 71, `Expected SW cache >= v71, got v${cacheMatch[2]}`);
+  assert.ok(Number(cacheMatch[2]) >= 73, `Expected SW cache >= v73, got v${cacheMatch[2]}`);
   assert.equal(runtimeMatch[1], `${cacheMatch[1]}-runtime`);
   assert.ok(swSrc.includes('const MASCOT_CACHE_NAME = "fintrack-mascot-v1";'));
 });

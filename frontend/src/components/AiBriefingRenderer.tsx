@@ -236,10 +236,26 @@ export function splitPnlBadgeTokens(
     });
 }
 
-function renderWithPnlBadges(text: string, keyPrefix: string): React.ReactNode[] {
+function renderWithPnlBadges(
+  text: string,
+  keyPrefix: string,
+  inTable = false
+): React.ReactNode[] {
   return splitPnlBadgeTokens(text).map((tok, idx) => {
     if (tok.badge) {
       const isNeg = tok.badge === "neg";
+      if (inTable) {
+        return (
+          <span
+            key={`${keyPrefix}-pct-${idx}`}
+            className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
+              isNeg ? "ai-briefing-table-pnl-neg" : "ai-briefing-table-pnl-pos"
+            }`}
+          >
+            {tok.text}
+          </span>
+        );
+      }
       return (
         <span
           key={`${keyPrefix}-pct-${idx}`}
@@ -257,14 +273,14 @@ function renderWithPnlBadges(text: string, keyPrefix: string): React.ReactNode[]
   });
 }
 
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(text: string, inTable = false): React.ReactNode[] {
   // Match **bold**, `code`, or *italic* cleanly
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={idx} className="font-bold text-white">
-          {renderWithPnlBadges(part.slice(2, -2), `b-${idx}`)}
+          {renderWithPnlBadges(part.slice(2, -2), `b-${idx}`, inTable)}
         </strong>
       );
     }
@@ -286,11 +302,15 @@ function renderInline(text: string): React.ReactNode[] {
     ) {
       return (
         <em key={idx} className="italic text-zinc-100">
-          {renderWithPnlBadges(part.slice(1, -1), `i-${idx}`)}
+          {renderWithPnlBadges(part.slice(1, -1), `i-${idx}`, inTable)}
         </em>
       );
     }
-    return <React.Fragment key={idx}>{renderWithPnlBadges(part, `p-${idx}`)}</React.Fragment>;
+    return (
+      <React.Fragment key={idx}>
+        {renderWithPnlBadges(part, `p-${idx}`, inTable)}
+      </React.Fragment>
+    );
   });
 }
 
@@ -333,7 +353,7 @@ export function AiBriefingRenderer({
           </button>
 
           {thoughtsExpanded && (
-            <div className="ai-briefing-thoughts rounded-xl border border-white/[0.08] bg-[#0D0D0F]/60 px-3 py-2.5 text-[11px] leading-relaxed text-zinc-400 whitespace-pre-wrap">
+            <div className="ai-briefing-thoughts max-h-48 overflow-y-auto overscroll-contain rounded-xl border border-white/[0.08] bg-[#0D0D0F]/60 px-3 py-2.5 text-[11px] leading-relaxed text-zinc-400 whitespace-pre-wrap">
               {cleanedThinking}
             </div>
           )}
@@ -386,7 +406,7 @@ export function AiBriefingRenderer({
               <div
                 key={idx}
                 data-scroll-x="true"
-                className="ai-briefing-table w-full max-w-full overflow-x-auto rounded-xl border border-white/10 bg-[#16161A]"
+                className="ai-briefing-table ai-briefing-table-scroll w-full max-w-full overflow-x-auto rounded-xl border border-white/10 bg-[#16161A]"
               >
                 <table className="w-full border-collapse text-[11px] sm:text-xs tabular-nums">
                   <thead>
@@ -402,7 +422,7 @@ export function AiBriefingRenderer({
                               : "text-left"
                           }`}
                         >
-                          {renderInline(head)}
+                          {renderInline(head, true)}
                         </th>
                       ))}
                     </tr>
@@ -424,7 +444,7 @@ export function AiBriefingRenderer({
                                 : "text-left"
                             }`}
                           >
-                            {renderInline(cell)}
+                            {renderInline(cell, true)}
                           </td>
                         ))}
                       </tr>

@@ -814,6 +814,78 @@ html.light .ai-briefing-pnl-neg {
   color: #be123c;
 }
 
+.ai-briefing-table-pnl-pos {
+  color: #34d399;
+}
+
+.ai-briefing-table-pnl-neg {
+  color: #fb7185;
+}
+
+html.light .ai-briefing-table-pnl-pos {
+  color: #047857;
+}
+
+html.light .ai-briefing-table-pnl-neg {
+  color: #be123c;
+}
+
+@property --ai-table-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ai-table-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.ai-briefing-table-scroll {
+  --ai-fade-size: 2rem;
+  scroll-padding-inline: 1rem;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--ai-table-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--ai-table-fade-end) 100% no-repeat no-clip;
+  animation: ai-table-reveal-start linear both, ai-table-hide-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--ai-fade-size), calc(100% - var(--ai-fade-size)) 100%;
+}
+
+@keyframes ai-table-reveal-start {
+  to {
+    --ai-table-fade-start: var(--ai-fade-size);
+  }
+}
+
+@keyframes ai-table-hide-end {
+  from {
+    --ai-table-fade-end: var(--ai-fade-size);
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .ai-briefing-table-scroll {
+    mask: none;
+    box-shadow: inset -14px 0 12px -12px rgba(0, 0, 0, 0.55);
+  }
+  html.light .ai-briefing-table-scroll {
+    box-shadow: inset -14px 0 12px -12px rgba(15, 23, 42, 0.16);
+  }
+}
+
+/* Hide native browser clear icon on search inputs that render a custom clear button */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 html.light .ai-briefing-thoughts {
   background-color: #f8fafc;
   border-color: #cbd5e1;

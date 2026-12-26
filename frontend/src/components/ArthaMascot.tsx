@@ -71,6 +71,15 @@ export function ArthaThoughtCard({
     onPoke();
   };
 
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onPoke) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      onPoke();
+    }
+  };
+
   const handleActionClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (thoughtBubble?.actionHref && onAction) {
@@ -91,13 +100,16 @@ export function ArthaThoughtCard({
           transition={isReducedMotion ? { duration: 0 } : { duration: 0.2, ease: "easeOut" }}
           className={`w-full max-w-full ${className}`}
         >
-          <div
-            onClick={onPoke ? handleCardClick : undefined}
-            className={`liquid-glass w-full max-w-full rounded-2xl px-3 py-2 shadow-xl flex items-center justify-between gap-2.5 ${
-              onPoke ? "cursor-pointer active:scale-[0.99] transition-transform" : ""
-            }`}
-          >
-            <div className="min-w-0 flex-1 flex items-start gap-2 text-left">
+          <div className="liquid-glass w-full max-w-full rounded-2xl px-3 py-2 shadow-xl flex items-center justify-between gap-2.5">
+            <div
+              onClick={onPoke ? handleCardClick : undefined}
+              onKeyDown={onPoke ? handleCardKeyDown : undefined}
+              role={onPoke ? "button" : undefined}
+              tabIndex={onPoke ? 0 : undefined}
+              className={`min-w-0 flex-1 flex items-start gap-2 text-left rounded-xl ${
+                onPoke ? "cursor-pointer active:scale-[0.99] transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400" : ""
+              }`}
+            >
               <span
                 className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
                   thoughtBubble.tone === "amber"
@@ -116,7 +128,7 @@ export function ArthaThoughtCard({
                 type="button"
                 onClick={handleActionClick}
                 data-artha-bubble-action="true"
-                className={`shrink-0 cursor-pointer min-h-[32px] inline-flex items-center rounded-xl border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition active:scale-95 ${actionToneClass}`}
+                className={`shrink-0 cursor-pointer min-h-[40px] inline-flex items-center rounded-xl border px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition active:scale-95 ${actionToneClass}`}
               >
                 {thoughtBubble.actionLabel}
               </button>
@@ -778,8 +790,8 @@ export function ArthaMascot({
         </div>
       </motion.div>
 
-      {/* Subtle Mood Pill (Menu mode only so Roam stays calm and Presenter avoids duplicate status badge) */}
-      {mode === "menu" && (
+      {/* Subtle Mood Pill (Menu mode only for alert/urgent/thinking so default sprite stays serene) */}
+      {mode === "menu" && (mood === "alert" || mood === "urgent" || mood === "thinking") && (
         <span
           className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${moodMeta.badgeBg}`}
         >
