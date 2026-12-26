@@ -1,5 +1,6 @@
 import Dexie, { type Table } from "dexie";
 import { getNextMonthLabel, monthToSortOrder, nowUtcIso } from "./format";
+import { advanceBillingDate } from "./subscriptions";
 
 export interface ExpenseRecord {
   id: string;
@@ -285,6 +286,32 @@ export interface StrategyHoldingCmpRecord {
   _dirty?: number;
 }
 
+export interface SubscriptionRecord {
+  id: string;
+  name: string;
+  category: string;
+  amount: number;
+  currency: "INR" | "USD" | string;
+  billing_cycle:
+    | "weekly"
+    | "monthly"
+    | "quarterly"
+    | "semi_annual"
+    | "annual"
+    | "custom_months"
+    | string;
+  custom_interval_months: number | null;
+  next_billing_date: string | null;
+  auto_renew: number;
+  payment_source: string | null;
+  status: "active" | "paused" | "cancelled" | string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  is_deleted: number;
+  _dirty?: number;
+}
+
 export interface SyncMetaRecord {
   key: string;
   value: string;
@@ -309,6 +336,7 @@ class FinTrackDB extends Dexie {
   investment_strategies!: Table<InvestmentStrategyRecord, string>;
   strategy_trades!: Table<StrategyTradeRecord, string>;
   strategy_holdings_cmp!: Table<StrategyHoldingCmpRecord, string>;
+  subscriptions!: Table<SubscriptionRecord, string>;
   sync_meta!: Table<SyncMetaRecord, string>;
 
   constructor() {
@@ -354,6 +382,11 @@ class FinTrackDB extends Dexie {
     const storesV9 = {
       ...storesV8,
     };
+    const storesV10 = {
+      ...storesV9,
+      subscriptions:
+        "id, status, billing_cycle, next_billing_date, updated_at, _dirty, is_deleted",
+    };
     this.version(1).stores({
       expenses: "id, row_order, category, active, updated_at, is_deleted, _dirty",
       monthly_records: "id, [expense_id+month], expense_id, month, updated_at, is_deleted, _dirty",
@@ -379,6 +412,7 @@ class FinTrackDB extends Dexie {
     this.version(7).stores(storesV7);
     this.version(8).stores(storesV8);
     this.version(9).stores(storesV9);
+    this.version(10).stores(storesV10);
   }
 }
 
@@ -1140,4 +1174,61 @@ export async function saveStrategyHoldingsCmpBulkLocal(
       _dirty: 1,
     }))
   );
+}
+
+export async function saveSubscriptionLocal(
+  item: SubscriptionRecord
+): Promise<SubscriptionRecord> {
+  const ts = nowUtcIso();
+  const next: SubscriptionRecord = {
+    ...item,
+    name: item.name.trim(),
+    category: item.category.trim() || "Other",
+    amount: Math.max(0, round2(Number.isFinite(item.amount) ? item.amount : 0)),
+    currency: (item.currency || "INR").toUpperCase() === "USD" ? "USD" : "INR",
+    custom_interval_months:
+      item.billing_cycle === "custom_months"
+        ? Math.max(1, Math.round(item.custom_interval_months ?? 1))
+        : null,
+    next_billing_date: item.next_billing_date?.trim() || null,
+    auto_renew: item.auto_renew ? 1 : 0,
+    payment_source: item.payment_source?.trim() || null,
+    notes: item.notes?.trim() || null,
+    created_at: item.created_at || ts,
+    updated_at: ts,
+    _dirty: 1,
+  };
+  await db.subscriptions.put(next);
+  return next;
+}
+
+export async function deleteSubscriptionLocal(
+  item: SubscriptionRecord
+): Promise<void> {
+  await db.subscriptions.put({
+    ...item,
+    is_deleted: 1,
+    updated_at: nowUtcIso(),
+    _dirty: 1,
+  });
+}
+
+export async function markSubscriptionRenewedLocal(
+  item: SubscriptionRecord
+): Promise<SubscriptionRecord> {
+  const nextDate = advanceBillingDate(
+    item.next_billing_date,
+    item.billing_cycle,
+    item.custom_interval_months
+  );
+  const next: SubscriptionRecord = {
+    ...item,
+    next_billing_date: nextDate,
+    status: "active",
+    updated_at: nowUtcIso(),
+    is_deleted: 0,
+    _dirty: 1,
+  };
+  await db.subscriptions.put(next);
+  return next;
 }

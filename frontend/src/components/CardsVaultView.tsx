@@ -26,6 +26,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  Repeat,
   RotateCcw,
   Shield,
   Sparkles,
@@ -43,10 +44,15 @@ import {
   type CardPaymentLogRecord,
   type CreditCardRecord,
   type NoteVoucherRecord,
+  type SubscriptionRecord,
 } from "@/lib/db";
 import { apiJsonRequest } from "@/lib/api";
 import { getStoredActiveMonth } from "@/lib/finance";
 import { formatINR, formatLakhs, nowUtcIso, ordinalDay } from "@/lib/format";
+import {
+  FALLBACK_USD_INR_FX_RATE,
+  computeSubscriptionsSummary,
+} from "@/lib/subscriptions";
 import { syncWithServer } from "@/lib/sync";
 import { FavoriteStarButton } from "./FavoriteStarButton";
 import { GuideToggleButton, HelpTip, SectionGuide, useSectionGuide } from "./HelpUI";
@@ -54,6 +60,7 @@ import { BottomSheet } from "./BottomSheet";
 import { FinTrackSelect } from "./FinTrackSelect";
 import { SkeletonBlock } from "./FinTrackSkeleton";
 import { ModesOptimizerView } from "./ModesOptimizerView";
+import { SubscriptionsVaultView } from "./cards/SubscriptionsVaultView";
 import {
   OdometerNumber,
   usePrefersReducedMotion,
@@ -329,7 +336,7 @@ function Stage2CardSurface({
   );
 }
 
-type WalletTab = "cards" | "vault";
+type WalletTab = "cards" | "vault" | "subscriptions";
 
 function cardGradient(card: CreditCardRecord): string {
   const theme = (card.card_visual_theme || card.card).toLowerCase();
@@ -568,6 +575,9 @@ export function CardsVaultView() {
   const [cards, setCards] = useState<CreditCardRecord[]>([]);
   const [paymentLogs, setPaymentLogs] = useState<CardPaymentLogRecord[]>([]);
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
+  const [subscriptions, setSubscriptions] = useState<SubscriptionRecord[]>([]);
+  const [fxRateInr, setFxRateInr] = useState<number>(FALLBACK_USD_INR_FX_RATE);
+  const [subComposerOpen, setSubComposerOpen] = useState(false);
   const [dueDrafts, setDueDrafts] = useState<Record<string, string>>({});
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
   const [activeStackIndex, setActiveStackIndex] = useState(0);
@@ -633,15 +643,27 @@ export function CardsVaultView() {
   }, [mobileStage]);
 
   const loadVault = useCallback(async () => {
-    const [list, logs, nv] = await Promise.all([
+    const [list, logs, nv, subs, trades] = await Promise.all([
       db.credit_cards.where("is_deleted").equals(0).sortBy("row_order"),
       db.card_payment_logs.where("is_deleted").equals(0).reverse().sortBy("paid_at"),
       db.notes_and_vouchers.where("is_deleted").equals(0).sortBy("row_order"),
+      db.subscriptions.where("is_deleted").equals(0).toArray(),
+      db.strategy_trades.where("is_deleted").equals(0).toArray(),
     ]);
     setCards(list);
     latestCardsRef.current = list;
     setPaymentLogs(logs);
     setNotesVouchers(nv);
+    setSubscriptions(subs);
+    let latestFx = FALLBACK_USD_INR_FX_RATE;
+    let latestFxDate = "";
+    for (const t of trades) {
+      if (t.fx_rate_inr && t.fx_rate_inr > 0 && (t.trade_date || t.updated_at) >= latestFxDate) {
+        latestFx = t.fx_rate_inr;
+        latestFxDate = t.trade_date || t.updated_at;
+      }
+    }
+    setFxRateInr(latestFx);
     setDueDrafts((prev) => {
       const next: Record<string, string> = {};
       for (const c of list) {
@@ -672,7 +694,9 @@ export function CardsVaultView() {
     const applyQuery = () => {
       const params = new URLSearchParams(window.location.search);
       const tab = params.get("tab");
-      setWalletTab(tab === "vault" ? "vault" : "cards");
+      setWalletTab(
+        tab === "vault" ? "vault" : tab === "subscriptions" ? "subscriptions" : "cards"
+      );
       const cardParam = params.get("card");
       if (cardParam) {
         setDetailCardId(cardParam);
@@ -688,7 +712,12 @@ export function CardsVaultView() {
     triggerHaptic(10);
     setWalletTab(next);
     if (typeof window !== "undefined") {
-      const nextUrl = next === "vault" ? "/cards?tab=vault" : "/cards";
+      const nextUrl =
+        next === "vault"
+          ? "/cards?tab=vault"
+          : next === "subscriptions"
+          ? "/cards?tab=subscriptions"
+          : "/cards";
       window.history.replaceState(null, "", nextUrl);
     }
   };
@@ -770,6 +799,16 @@ export function CardsVaultView() {
       activeVaultCount,
     };
   }, [cards, dueDrafts, notesVouchers]);
+
+  const vouchersOnly = useMemo(
+    () => notesVouchers.filter((n) => n.kind === "voucher"),
+    [notesVouchers]
+  );
+
+  const subSummary = useMemo(
+    () => computeSubscriptionsSummary(subscriptions, fxRateInr),
+    [subscriptions, fxRateInr]
+  );
 
   const logsByCard = useMemo(() => {
     const map = new Map<string, CardPaymentLogRecord[]>();
@@ -1068,14 +1107,36 @@ export function CardsVaultView() {
             <span>Wallet</span>
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Credit cards vault, statement dues, and unused voucher &amp; cash balances.
+            Credit cards vault, voucher &amp; cash balances, and recurring subscriptions.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <FavoriteStarButton
-            id={walletTab === "cards" ? "wallet-cards" : "wallet-vault"}
-            label={walletTab === "cards" ? "Credit Cards Vault" : "Vouchers & Cash"}
+            id={
+              walletTab === "cards"
+                ? "wallet-cards"
+                : walletTab === "vault"
+                ? "wallet-vault"
+                : "wallet-subscriptions"
+            }
+            label={
+              walletTab === "cards"
+                ? "Credit Cards Vault"
+                : walletTab === "vault"
+                ? "Vouchers & Cash"
+                : "Subscriptions"
+            }
           />
+          {walletTab === "subscriptions" && (
+            <button
+              type="button"
+              onClick={() => setSubComposerOpen(true)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black px-3.5 py-2 text-xs font-semibold transition active:scale-95 shadow-lg shadow-emerald-500/20"
+            >
+              <Plus className="h-4 w-4" />
+              Add Subscription
+            </button>
+          )}
           {walletTab === "cards" && (
             <>
               <GuideToggleButton open={guide.open} onClick={guide.toggle} />
@@ -1119,8 +1180,20 @@ export function CardsVaultView() {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <FavoriteStarButton
-            id={walletTab === "cards" ? "wallet-cards" : "wallet-vault"}
-            label={walletTab === "cards" ? "Credit Cards Vault" : "Vouchers & Cash"}
+            id={
+              walletTab === "cards"
+                ? "wallet-cards"
+                : walletTab === "vault"
+                ? "wallet-vault"
+                : "wallet-subscriptions"
+            }
+            label={
+              walletTab === "cards"
+                ? "Credit Cards Vault"
+                : walletTab === "vault"
+                ? "Vouchers & Cash"
+                : "Subscriptions"
+            }
           />
           {walletTab === "cards" && (
             <>
@@ -1140,75 +1213,120 @@ export function CardsVaultView() {
         </div>
       </div>
 
-      {/* Combined Calm Wallet Header + 2-Pill Mode Switcher */}
+      {/* Calm Active-Tab Hero KPI + 3-Tab Switcher (<= 2 focal groups at 360px) */}
       <div className="space-y-3">
-        <div className="obsidian-card rounded-2xl p-4 grid grid-cols-2 gap-3">
-          <div className="min-w-0">
-            <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
-              Total Credit Limit
-            </span>
-            {!vaultLoaded ? (
-              <div className="mt-1.5 space-y-1.5" aria-busy="true">
-                <SkeletonBlock className="h-7 w-24 rounded-lg" />
-                <SkeletonBlock className="h-3.5 w-28 rounded" />
-              </div>
-            ) : (
-              <>
-                <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-white truncate">
-                  {formatLakhs(stats.totalLimit)}
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 flex flex-wrap items-center gap-x-1">
-                  <span>Due</span>
+        <div className="obsidian-card rounded-2xl p-4">
+          {!vaultLoaded ? (
+            <div className="space-y-2" aria-busy="true">
+              <SkeletonBlock className="h-3.5 w-32 rounded" />
+              <SkeletonBlock className="h-8 w-40 rounded-lg" />
+              <SkeletonBlock className="h-4 w-48 max-w-full rounded" />
+            </div>
+          ) : walletTab === "cards" ? (
+            <div className="flex items-end justify-between gap-3 flex-wrap">
+              <div className="min-w-0">
+                <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
+                  Total Credit Due
+                </span>
+                <div className="mt-1">
                   <OdometerNumber
                     value={stats.totalDue}
                     format={(n) => formatINR(n)}
                     formatDelta={(abs) => formatINR(abs)}
                     ready={vaultLoaded}
-                    scopeKey="wallet-top-due"
+                    scopeKey="wallet-hero-due"
                     showDelta
                     deltaPolarity="debt"
                     hapticOnChange
-                    className="text-amber-400 font-semibold"
+                    className="text-2xl sm:text-3xl font-bold text-amber-400"
                   />
-                  <span>· {stats.utilization.toFixed(1)}%</span>
                 </div>
-              </>
-            )}
-          </div>
-
-          <div className="min-w-0 text-right border-l border-white/[0.07] pl-3">
-            <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
-              Unused Voucher &amp; Cash
-            </span>
-            {!vaultLoaded ? (
-              <div className="mt-1.5 flex flex-col items-end space-y-1.5" aria-busy="true">
-                <SkeletonBlock className="h-7 w-24 rounded-lg" />
-                <SkeletonBlock className="h-3.5 w-20 rounded" />
               </div>
-            ) : (
-              <>
-                <div className="mt-1 text-xl sm:text-2xl font-bold font-mono tabular-nums text-emerald-400 truncate">
-                  {formatINR(stats.totalUnusedVault)}
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                <span className="rounded-lg bg-white/[0.06] border border-white/[0.09] px-2.5 py-1 text-[11px] font-mono tabular-nums text-zinc-200">
+                  Limit {formatLakhs(stats.totalLimit)}
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                  {stats.utilization.toFixed(1)}% util · {stats.paidCount}/{cards.length} paid
+                </span>
+              </div>
+            </div>
+          ) : walletTab === "vault" ? (
+            <div className="flex items-end justify-between gap-3 flex-wrap">
+              <div className="min-w-0">
+                <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
+                  Total Unused Balance
+                </span>
+                <div className="mt-1">
+                  <OdometerNumber
+                    value={stats.totalUnusedVault}
+                    format={(n) => formatINR(n)}
+                    formatDelta={(abs) => formatINR(abs)}
+                    ready={vaultLoaded}
+                    scopeKey="wallet-hero-vault"
+                    showDelta
+                    deltaPolarity="wealth"
+                    className="text-2xl sm:text-3xl font-bold text-emerald-400"
+                  />
                 </div>
-                <div className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5 truncate">
-                  {stats.activeVaultCount} active {stats.activeVaultCount === 1 ? "wallet" : "wallets"}
+              </div>
+              <span className="rounded-lg bg-emerald-500/12 border border-emerald-500/25 px-2.5 py-1 text-[11px] font-mono tabular-nums text-emerald-300 shrink-0">
+                {stats.activeVaultCount} active {stats.activeVaultCount === 1 ? "wallet" : "wallets"}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-end justify-between gap-3 flex-wrap">
+              <div className="min-w-0">
+                <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium block">
+                  Effective Monthly Cost
+                </span>
+                <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+                  <OdometerNumber
+                    value={subSummary.effectiveMonthlyInr}
+                    format={(n) => formatINR(n)}
+                    formatDelta={(abs) => formatINR(abs)}
+                    ready={vaultLoaded}
+                    scopeKey="wallet-hero-subs"
+                    showDelta
+                    deltaPolarity="debt"
+                    hapticOnChange
+                    className="text-2xl sm:text-3xl font-bold text-emerald-400"
+                  />
+                  <span className="text-xs font-mono font-semibold text-zinc-400">/ mo</span>
                 </div>
-              </>
-            )}
-          </div>
+                <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-1">
+                  {formatINR(subSummary.annualizedBurnInr)} / yr · {subSummary.activeCount} active
+                </p>
+              </div>
+              {subSummary.nextRenewal ? (
+                <span className="rounded-lg bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 text-[11px] font-mono tabular-nums text-amber-300 shrink-0 max-w-full truncate">
+                  Next: {subSummary.nextRenewal.subscription.name} ·{" "}
+                  {subSummary.nextRenewal.daysLeft === 0
+                    ? "today"
+                    : subSummary.nextRenewal.daysLeft < 0
+                    ? `${Math.abs(subSummary.nextRenewal.daysLeft)}d late`
+                    : `${subSummary.nextRenewal.daysLeft}d`}
+                </span>
+              ) : (
+                <span className="rounded-lg bg-white/[0.06] border border-white/[0.09] px-2.5 py-1 text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+                  No renewals due
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div
           role="tablist"
           aria-label="Wallet sections"
-          className="inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1.5 w-full sm:w-fit"
+          className="inline-flex items-center gap-1 rounded-2xl bg-[#16161A] border border-white/[0.08] p-1 w-full sm:w-fit"
         >
           <button
             type="button"
             role="tab"
             aria-selected={walletTab === "cards"}
             onClick={() => switchWalletTab("cards")}
-            className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-2 sm:px-4 py-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition ${
               walletTab === "cards"
                 ? "text-black font-bold"
                 : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
@@ -1221,15 +1339,15 @@ export function CardsVaultView() {
                 className="absolute inset-0 rounded-xl bg-emerald-500 liquid-glass-pill"
               />
             )}
-            <CreditCard className="relative z-10 h-3.5 w-3.5 shrink-0" />
-            <span className="relative z-10">Credit Cards</span>
+            <CreditCard className="relative z-10 hidden sm:block h-3.5 w-3.5 shrink-0" />
+            <span className="relative z-10">Cards</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={walletTab === "vault"}
             onClick={() => switchWalletTab("vault")}
-            className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-2 sm:px-4 py-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition ${
               walletTab === "vault"
                 ? "text-black font-bold"
                 : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
@@ -1242,8 +1360,29 @@ export function CardsVaultView() {
                 className="absolute inset-0 rounded-xl bg-emerald-500 liquid-glass-pill"
               />
             )}
-            <Zap className="relative z-10 h-3.5 w-3.5 shrink-0" />
-            <span className="relative z-10">Vouchers &amp; Cash</span>
+            <Zap className="relative z-10 hidden sm:block h-3.5 w-3.5 shrink-0" />
+            <span className="relative z-10">Wallets</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={walletTab === "subscriptions"}
+            onClick={() => switchWalletTab("subscriptions")}
+            className={`relative cursor-pointer flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-2 sm:px-4 py-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition ${
+              walletTab === "subscriptions"
+                ? "text-black font-bold"
+                : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
+            }`}
+          >
+            {walletTab === "subscriptions" && (
+              <motion.span
+                layoutId="wallet-tab-pill"
+                transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-xl bg-emerald-500 liquid-glass-pill"
+              />
+            )}
+            <Repeat className="relative z-10 hidden sm:block h-3.5 w-3.5 shrink-0" />
+            <span className="relative z-10">Subscriptions</span>
           </button>
         </div>
       </div>
@@ -1258,6 +1397,25 @@ export function CardsVaultView() {
           transition={{ type: "spring", stiffness: 320, damping: 32, mass: 0.85 }}
         >
           <ModesOptimizerView embedded />
+        </motion.div>
+      ) : walletTab === "subscriptions" ? (
+        <motion.div
+          key="wallet-tab-subscriptions"
+          initial={{ opacity: 0, x: 28 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: 28 }}
+          transition={{ type: "spring", stiffness: 320, damping: 32, mass: 0.85 }}
+        >
+          <SubscriptionsVaultView
+            subscriptions={subscriptions}
+            creditCards={cards}
+            vouchers={vouchersOnly}
+            fxRateInr={fxRateInr}
+            loaded={vaultLoaded}
+            composerOpen={subComposerOpen}
+            onComposerOpenChange={setSubComposerOpen}
+            onChanged={loadVault}
+          />
         </motion.div>
       ) : (
         <motion.div

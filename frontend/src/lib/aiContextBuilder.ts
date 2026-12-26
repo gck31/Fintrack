@@ -16,6 +16,12 @@ import {
 } from "./finance";
 import { formatINR, ordinalDay } from "./format";
 import {
+  computeSubscriptionsSummary,
+  formatSubscriptionNativeAmount,
+  getBillingCycleLabel,
+  normalizeMonthlyInr,
+} from "./subscriptions";
+import {
   computeCrossStrategyOverlap,
   computeStrategySummary,
   formatQty,
@@ -265,12 +271,15 @@ function detectQuestionIntents(
   }
 
   if (
-    /\b(expense|expenses|spend|spending|spent|bill|bills|budget|cut|save|saving|savings|unpaid|paid|subscription|renewal|category|categories|streak|core|month|monthly|cashflow|cash\s*flow|mode|modes)\b/i.test(
+    /\b(expense|expenses|spend|spending|spent|bill|bills|budget|cut|save|saving|savings|unpaid|paid|subscription|subscriptions|recurring|membership|netflix|spotify|youtube|prime|icloud|chatgpt|claude|renewal|category|categories|streak|core|month|monthly|cashflow|cash\s*flow|mode|modes)\b/i.test(
       q
     ) ||
     hasAnyToken(entityHints.expenseNames)
   ) {
     matched.add("Expenses");
+    if (/\b(subscription|subscriptions|recurring|renewal|membership)\b/i.test(q) && available.Cards) {
+      matched.add("Cards");
+    }
     if (available["Daily Ledger"]) matched.add("Daily Ledger");
   }
 
@@ -344,7 +353,7 @@ export async function buildFinTrackAiContext(
     Math.min(MAX_ALLOWED_CONTEXT_CHARS, options?.maxContextChars ?? DEFAULT_MAX_CONTEXT_CHARS)
   );
 
-  // Read all relevant Dexie v9 tables respecting is_deleted === 0
+  // Read all relevant Dexie v10 tables respecting is_deleted === 0
   const [
     strategies,
     trades,
@@ -360,6 +369,7 @@ export async function buildFinTrackAiContext(
     goalProfiles,
     dailyLedgers,
     dailyEntries,
+    subscriptions,
   ] = await Promise.all([
     db.investment_strategies.where("is_deleted").equals(0).sortBy("sort_order"),
     db.strategy_trades.where("is_deleted").equals(0).toArray(),
@@ -375,6 +385,7 @@ export async function buildFinTrackAiContext(
     db.goal_profiles.where("is_deleted").equals(0).sortBy("row_order"),
     db.daily_ledgers.where("is_deleted").equals(0).toArray(),
     db.daily_ledger_entries.where("is_deleted").equals(0).toArray(),
+    db.subscriptions.where("is_deleted").equals(0).toArray(),
   ]);
 
   // Respect updated_at for freshness reporting & deterministic sorting
@@ -398,6 +409,7 @@ export async function buildFinTrackAiContext(
   trackUpdatedAt(goals);
   trackUpdatedAt(dailyLedgers);
   trackUpdatedAt(dailyEntries);
+  trackUpdatedAt(subscriptions);
 
   const orderedMonths = getSortedMonthLabels(monthsMeta);
   const storedMonth = getStoredActiveMonth();
@@ -543,12 +555,14 @@ export async function buildFinTrackAiContext(
   );
   const goalsPct = totalGoalsTarget > 0 ? round2((totalGoalsCurrent / totalGoalsTarget) * 100) : 0;
 
+  const subSummary = computeSubscriptionsSummary(subscriptions, latestFxInr);
+
   // Domain availability
   const available: Record<AiContextDomain, boolean> = {
     Portfolio: strategies.length > 0,
-    Expenses: monthItems.length > 0 || dynamicModes.length > 0,
+    Expenses: monthItems.length > 0 || dynamicModes.length > 0 || subscriptions.length > 0,
     "Daily Ledger": activeDailyEntries.length > 0 || dailyLedgers.length > 0,
-    Cards: cards.length > 0 || dynamicModes.length > 0,
+    Cards: cards.length > 0 || dynamicModes.length > 0 || subscriptions.length > 0,
     Vouchers: notesVouchers.length > 0,
     Loans: loanProfiles.length > 0,
     Goals: goals.length > 0,
@@ -563,7 +577,10 @@ export async function buildFinTrackAiContext(
       tickers: allTickers,
       cardNames: [...cards.map((c) => c.card), ...cards.map((c) => c.network)],
       voucherTitles: notesVouchers.map((n) => n.title),
-      expenseNames: monthItems.flatMap((m) => [m.expense.expense, m.expense.category]),
+      expenseNames: [
+        ...monthItems.flatMap((m) => [m.expense.expense, m.expense.category]),
+        ...subscriptions.flatMap((s) => [s.name, s.category]),
+      ],
       loanNames: loanProfiles.map((l) => l.name),
       goalTitles: [...goals.map((g) => g.title), ...goalProfiles.map((p) => p.name)],
     },
@@ -624,6 +641,26 @@ export async function buildFinTrackAiContext(
       vouchers.length
     } vouchers; ${cashbackAndCardNotes.length} cashback/card rules saved`
   );
+
+  // Recurring Subscriptions digest
+  if (subSummary.totalCount === 0) {
+    tier1Lines.push("- Subscriptions: 0 recurring subscriptions tracked.");
+  } else {
+    const nextRen = subSummary.nextRenewal
+      ? ` | Next: ${subSummary.nextRenewal.subscription.name} (${subSummary.nextRenewal.dateLabel}, ${
+          subSummary.nextRenewal.daysLeft === 0
+            ? "today"
+            : subSummary.nextRenewal.daysLeft < 0
+            ? `${Math.abs(subSummary.nextRenewal.daysLeft)}d overdue`
+            : `in ${subSummary.nextRenewal.daysLeft}d`
+        })`
+      : "";
+    tier1Lines.push(
+      `- Subscriptions (${subSummary.activeCount} active / ${subSummary.totalCount} total): ${formatINR(
+        subSummary.effectiveMonthlyInr
+      )}/mo effective | ${formatINR(subSummary.annualizedBurnInr)}/yr annualized${nextRen}`
+    );
+  }
 
   // Monthly Expenses & Daily Ledger digest
   tier1Lines.push(
@@ -750,6 +787,28 @@ export async function buildFinTrackAiContext(
         for (const n of cashbackAndCardNotes) {
           cardLines.push(`  * [${n.kind}] ${n.title}: ${truncateClean(n.content, 130)}`);
         }
+      }
+    }
+
+    if (subscriptions.length > 0) {
+      cardLines.push(
+        `  Recurring Subscriptions (${subSummary.activeCount} active · ${formatINR(
+          subSummary.effectiveMonthlyInr
+        )}/mo · ${formatINR(subSummary.annualizedBurnInr)}/yr):`
+      );
+      for (const s of [...subscriptions].sort(
+        (a, b) => normalizeMonthlyInr(b, subSummary.fxRateInr) - normalizeMonthlyInr(a, subSummary.fxRateInr)
+      )) {
+        cardLines.push(
+          `  * ${s.name} [${s.category} | ${s.status}]: ${formatSubscriptionNativeAmount(
+            s.amount,
+            s.currency
+          )} ${getBillingCycleLabel(s.billing_cycle, s.custom_interval_months)} (≈ ${formatINR(
+            normalizeMonthlyInr(s, subSummary.fxRateInr)
+          )}/mo)${s.next_billing_date ? ` | Next:${s.next_billing_date}` : ""}${
+            s.payment_source ? ` | Via:${truncateClean(s.payment_source, 28)}` : ""
+          }`
+        );
       }
     }
 
@@ -946,6 +1005,24 @@ export async function buildFinTrackAiContext(
             .map((m) => `${m.name}:${formatINR(m.amount_used)}/${formatINR(m.monthly_limit)}`)
             .join(", ")}`
         );
+      }
+
+      if (subscriptions.length > 0 && !wantsDomain("Cards")) {
+        expLines.push(
+          `  Active Subscriptions (${subSummary.activeCount}): ${formatINR(
+            subSummary.effectiveMonthlyInr
+          )}/mo (${formatINR(subSummary.annualizedBurnInr)}/yr)`
+        );
+        for (const s of subscriptions.filter((sub) => sub.status === "active")) {
+          expLines.push(
+            `  * ${s.name} [${s.category}]: ${formatSubscriptionNativeAmount(
+              s.amount,
+              s.currency
+            )} ${getBillingCycleLabel(s.billing_cycle, s.custom_interval_months)} (≈ ${formatINR(
+              normalizeMonthlyInr(s, subSummary.fxRateInr)
+            )}/mo)${s.next_billing_date ? ` | Next:${s.next_billing_date}` : ""}`
+          );
+        }
       }
     }
 

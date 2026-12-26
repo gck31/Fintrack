@@ -2,7 +2,7 @@ import { db } from "./db";
 import { nowUtcIso } from "./format";
 import { FINTRACK_CLIENT_VERSION } from "./version";
 
-export const BACKUP_SCHEMA_VERSION = 9;
+export const BACKUP_SCHEMA_VERSION = 10;
 
 interface FieldSpec {
   field: string;
@@ -33,7 +33,8 @@ interface TableSpec {
     | "daily_ledger_entries"
     | "investment_strategies"
     | "strategy_trades"
-    | "strategy_holdings_cmp";
+    | "strategy_holdings_cmp"
+    | "subscriptions";
   requiredInSnapshot: boolean;
   requiredFields: FieldSpec[];
   optionalDefaults?: OptionalFieldDefault[];
@@ -226,6 +227,28 @@ const BACKUP_TABLE_SPECS: TableSpec[] = [
       { field: "updated_at", type: "string" },
     ],
     optionalDefaults: [{ field: "sector", defaultValue: "" }],
+  },
+  {
+    key: "subscriptions",
+    requiredInSnapshot: false,
+    requiredFields: [
+      { field: "id", type: "string" },
+      { field: "name", type: "string" },
+      { field: "amount", type: "number" },
+      { field: "updated_at", type: "string" },
+    ],
+    optionalDefaults: [
+      { field: "category", defaultValue: "Other" },
+      { field: "currency", defaultValue: "INR" },
+      { field: "billing_cycle", defaultValue: "monthly" },
+      { field: "custom_interval_months", defaultValue: null },
+      { field: "next_billing_date", defaultValue: null },
+      { field: "auto_renew", defaultValue: 1 },
+      { field: "payment_source", defaultValue: null },
+      { field: "status", defaultValue: "active" },
+      { field: "notes", defaultValue: null },
+      { field: "created_at", defaultValue: "" },
+    ],
   },
 ];
 

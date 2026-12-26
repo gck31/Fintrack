@@ -17,11 +17,11 @@ Inspect the frontend shell, views, sensory overlays, shared utilities, styles, a
 - `frontend/src/components/HomeCommandCenter.tsx`, `ArthaMascot.tsx`, `AiBriefingRenderer.tsx` (Artha Companion, `★` Pinned Favorites live telemetry, Quick-Action Dock, `⌘K` Quick Search, AI Briefing)
 - `frontend/src/components/BottomSheet.tsx`, `FinTrackSelect.tsx`, `OdometerNumber.tsx`, `CelestialBackdrop.tsx`, `GlassShatterOverlay.tsx`, `LiquidPourOverlay.tsx`, `PondRipple.tsx`
 - `frontend/src/components/DashboardView.tsx`, `RotaryCategoryDialer.tsx`, `CategoryChart.tsx`, `TagColorModal.tsx`, `HelpUI.tsx`, `FavoriteStarButton.tsx`
-- `frontend/src/components/CardsVaultView.tsx` & `ModesOptimizerView.tsx` (`Wallet`: `Credit Cards` ↔ `Vouchers & Cash`, future `Subscriptions`)
+- `frontend/src/components/CardsVaultView.tsx`, `frontend/src/components/ModesOptimizerView.tsx`, `frontend/src/components/cards/SubscriptionsVaultView.tsx`, & `frontend/src/components/cards/SubscriptionComposerSheet.tsx` (`Wallet`: `Cards` · `Wallets` · `Subscriptions`)
 - `frontend/src/components/FinanceToolsView.tsx` (reorderable 8-tool suite) and `frontend/src/components/tools/*` (`DailyLedgerTool.tsx`, `GoalProfilesView.tsx`, `LoanProfilesSection.tsx`, `RealValueProjectorView.tsx`, and `StrategyLedgerTool.tsx`)
 - `frontend/src/components/SyncExportView.tsx` (Bidirectional + 1-Way Force Sync & Schema-Validated JSON Backup/Restore)
-- `frontend/src/lib/db.ts` (Dexie `v9` `storesV9`, including `sector` on `strategy_holdings_cmp`), `backStack.ts`, `sync.ts`, `strategyLedger.ts`, `favorites.ts`, `format.ts`, `colors.ts`, `theme.ts`, `version.ts`
-- `frontend/public/sw.js` (`fintrack-pwa-v71` baseline) and `frontend/public/manifest.json`
+- `frontend/src/lib/db.ts` (Dexie `v10` `storesV10`, including `subscriptions` and `sector` on `strategy_holdings_cmp`), `backStack.ts`, `sync.ts`, `subscriptions.ts`, `strategyLedger.ts`, `favorites.ts`, `format.ts`, `colors.ts`, `theme.ts`, `version.ts`
+- `frontend/public/sw.js` (`fintrack-pwa-v72` baseline) and `frontend/public/manifest.json`
 - Backend sync/quote contract (`backend/app/database.py`, `backend/app/quotes.py`, `backend/app/main.py` — `investment_strategies`, `strategy_trades`, `strategy_holdings_cmp`, `strategy_quote_cache` with `sector`, and `POST /api/strategy-ledger/quotes` for multi-source Auto-CMP via `yfinance` + `IndianAPI` / `Twelve Data` + `USD/INR` FX)
 
 ---
@@ -70,7 +70,7 @@ Inspect the frontend shell, views, sensory overlays, shared utilities, styles, a
 - **Horizontal overflow:** Verify flex/grid children inside cards, headers, tables, and carousels use `min-w-0`, `max-w-full`, `truncate`, `overflow-x-clip` / `overflow-x-auto`.
 - **Numeric alignment:** Flag currency amounts, percentages, counts, timestamps, version badges, and live KPI readouts that animate or align in columns/cards without `tabular-nums`.
 - **UTF-8 / Mojibake hygiene:** Scan all TSX/TS/CSS/JS/JSON/MD/MDC files for broken UTF-8 sequences (`Ã`, `â‚¹`, `Â·`, `â€”`, `\uFFFD`) affecting symbols like `₹`, `·`, `—`, `→`, `←`, `↔`, `≤`, `★`, `⌘K`, or `⇄`.
-- **Service Worker & version sync:** Inspect `frontend/public/sw.js` (`CACHE_NAME` `fintrack-pwa-v71` baseline, `APP_ROUTES`, `CORE_ASSETS`, `fetch` strategies) against `frontend/src/app/` routes, `frontend/src/lib/db.ts` (Dexie `v9` `storesV9` including `sector` on `strategy_holdings_cmp`), `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`), `frontend/android/app/build.gradle` (`versionCode`, `versionName`), and `backend/app/main.py` APK fallback order for stale versions or unbusted cache risk.
+- **Service Worker & version sync:** Inspect `frontend/public/sw.js` (`CACHE_NAME` `fintrack-pwa-v72` baseline, `APP_ROUTES`, `CORE_ASSETS`, `fetch` strategies) against `frontend/src/app/` routes, `frontend/src/lib/db.ts` (Dexie `v10` `storesV10` including `subscriptions` and `sector` on `strategy_holdings_cmp`), `frontend/src/lib/version.ts` (`FINTRACK_CLIENT_VERSION`), `frontend/android/app/build.gradle` (`versionCode`, `versionName`), and `backend/app/main.py` APK fallback order for stale versions or unbusted cache risk.
 
 ### 5. Dark & Light Theme Parity (`globals.css` & `.keep-dark-card`)
 - Cross-reference utility classes used in components against `html.light` overrides in `frontend/src/app/globals.css`.

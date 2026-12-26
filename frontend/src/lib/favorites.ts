@@ -6,6 +6,7 @@ export type FavoriteId =
   | "monthly-expenses"
   | "wallet-cards"
   | "wallet-vault"
+  | "wallet-subscriptions"
   | "strategy-ledger"
   | "daily-ledger"
   | "goals"
@@ -67,6 +68,13 @@ export const FAVORITE_CATALOG: FavoriteCatalogItem[] = [
     label: "Vouchers & Cash",
     subtitle: "Unused shopping & gift balances",
     href: "/cards?tab=vault",
+    group: "Wallet",
+  },
+  {
+    id: "wallet-subscriptions",
+    label: "Subscriptions",
+    subtitle: "Normalized ₹ / mo recurring burn",
+    href: "/cards?tab=subscriptions",
     group: "Wallet",
   },
   {

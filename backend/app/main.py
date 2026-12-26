@@ -37,6 +37,7 @@ from .models import (
     StrategyHoldingCmpItem,
     StrategyQuoteRequest,
     StrategyTradeItem,
+    SubscriptionItem,
     SyncChanges,
     SyncPayload,
     SyncResponse,
@@ -220,6 +221,9 @@ def bootstrap():
         strategy_holdings_cmp = rows_to_dicts(
             conn.execute("SELECT * FROM strategy_holdings_cmp WHERE is_deleted = 0 ORDER BY ticker ASC").fetchall()
         )
+        subscriptions = rows_to_dicts(
+            conn.execute("SELECT * FROM subscriptions WHERE is_deleted = 0 ORDER BY name ASC").fetchall()
+        )
         summary = build_summary(conn)
 
     return {
@@ -242,6 +246,7 @@ def bootstrap():
         "investment_strategies": investment_strategies,
         "strategy_trades": strategy_trades,
         "strategy_holdings_cmp": strategy_holdings_cmp,
+        "subscriptions": subscriptions,
         "summary": summary,
     }
 
@@ -474,6 +479,15 @@ TABLE_CONFIG = {
         "model": StrategyHoldingCmpItem,
         "order_by": "ticker ASC",
     },
+    "subscriptions": {
+        "cols": [
+            "id", "name", "category", "amount", "currency", "billing_cycle",
+            "custom_interval_months", "next_billing_date", "auto_renew",
+            "payment_source", "status", "notes", "created_at", "updated_at", "is_deleted",
+        ],
+        "model": SubscriptionItem,
+        "order_by": "name ASC",
+    },
 }
 
 
@@ -575,6 +589,7 @@ def sync_bidirectional(payload: SyncPayload):
             investment_strategies=merge_table(conn, "investment_strategies", payload.investment_strategies, payload.last_synced_at, payload.full_sync, stats, override),
             strategy_trades=merge_table(conn, "strategy_trades", payload.strategy_trades, payload.last_synced_at, payload.full_sync, stats, override),
             strategy_holdings_cmp=merge_table(conn, "strategy_holdings_cmp", payload.strategy_holdings_cmp, payload.last_synced_at, payload.full_sync, stats, override),
+            subscriptions=merge_table(conn, "subscriptions", payload.subscriptions, payload.last_synced_at, payload.full_sync, stats, override),
         )
     return SyncResponse(server_time=now_utc_iso(), stats=stats, changes=changes)
 

@@ -335,6 +335,27 @@ CREATE TABLE IF NOT EXISTS strategy_quote_cache (
     fetched_at TEXT NOT NULL,
     fetched_ts REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Other',
+    amount REAL NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'INR',
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+    custom_interval_months INTEGER,
+    next_billing_date TEXT,
+    auto_renew INTEGER NOT NULL DEFAULT 1,
+    payment_source TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_subscriptions_status ON subscriptions(status);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_next_billing ON subscriptions(next_billing_date);
 """
 
 

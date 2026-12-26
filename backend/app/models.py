@@ -272,6 +272,24 @@ class StrategyQuoteRequest(BaseModel):
     force: bool = False
 
 
+class SubscriptionItem(BaseModel):
+    id: str
+    name: str
+    category: str = "Other"
+    amount: float = 0.0
+    currency: str = "INR"
+    billing_cycle: str = "monthly"
+    custom_interval_months: Optional[int] = None
+    next_billing_date: Optional[str] = None
+    auto_renew: int = 1
+    payment_source: Optional[str] = None
+    status: str = "active"
+    notes: Optional[str] = None
+    created_at: str
+    updated_at: str
+    is_deleted: int = 0
+
+
 class SyncPayload(BaseModel):
     client_id: str = "browser"
     last_synced_at: Optional[str] = None
@@ -295,6 +313,7 @@ class SyncPayload(BaseModel):
     investment_strategies: List[InvestmentStrategyItem] = Field(default_factory=list)
     strategy_trades: List[StrategyTradeItem] = Field(default_factory=list)
     strategy_holdings_cmp: List[StrategyHoldingCmpItem] = Field(default_factory=list)
+    subscriptions: List[SubscriptionItem] = Field(default_factory=list)
 
 
 class SyncStats(BaseModel):
@@ -324,6 +343,7 @@ class SyncChanges(BaseModel):
     investment_strategies: List[InvestmentStrategyItem] = Field(default_factory=list)
     strategy_trades: List[StrategyTradeItem] = Field(default_factory=list)
     strategy_holdings_cmp: List[StrategyHoldingCmpItem] = Field(default_factory=list)
+    subscriptions: List[SubscriptionItem] = Field(default_factory=list)
 
 
 class SyncResponse(BaseModel):

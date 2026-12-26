@@ -17,6 +17,7 @@ import {
   type PaymentModeRecord,
   type StrategyHoldingCmpRecord,
   type StrategyTradeRecord,
+  type SubscriptionRecord,
   type TagColorRecord,
   type WalletHistoryLogRecord,
 } from "./db";
@@ -87,6 +88,7 @@ export async function getPendingDirtyCount(): Promise<number> {
     db.investment_strategies.where("_dirty").equals(1).count(),
     db.strategy_trades.where("_dirty").equals(1).count(),
     db.strategy_holdings_cmp.where("_dirty").equals(1).count(),
+    db.subscriptions.where("_dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }
@@ -159,6 +161,7 @@ export async function syncWithServer(
       dirtyStrategies,
       dirtyStrategyTrades,
       dirtyStrategyCmps,
+      dirtySubscriptions,
     ] = await Promise.all([
       db.expenses.where("_dirty").equals(1).toArray(),
       db.monthly_records.where("_dirty").equals(1).toArray(),
@@ -178,6 +181,7 @@ export async function syncWithServer(
       db.investment_strategies.where("_dirty").equals(1).toArray(),
       db.strategy_trades.where("_dirty").equals(1).toArray(),
       db.strategy_holdings_cmp.where("_dirty").equals(1).toArray(),
+      db.subscriptions.where("_dirty").equals(1).toArray(),
     ]);
 
     const data = await apiJsonRequest<{
@@ -202,6 +206,7 @@ export async function syncWithServer(
         investment_strategies?: InvestmentStrategyRecord[];
         strategy_trades?: StrategyTradeRecord[];
         strategy_holdings_cmp?: StrategyHoldingCmpRecord[];
+        subscriptions?: SubscriptionRecord[];
       };
     }>("/api/sync", {
       method: "POST",
@@ -227,6 +232,7 @@ export async function syncWithServer(
         investment_strategies: stripDirty(dirtyStrategies),
         strategy_trades: stripDirty(dirtyStrategyTrades),
         strategy_holdings_cmp: stripDirty(dirtyStrategyCmps),
+        subscriptions: stripDirty(dirtySubscriptions),
       },
     });
     const changes = data.changes;
@@ -252,6 +258,7 @@ export async function syncWithServer(
         db.investment_strategies,
         db.strategy_trades,
         db.strategy_holdings_cmp,
+        db.subscriptions,
         db.sync_meta,
       ],
       async () => {
@@ -283,6 +290,7 @@ export async function syncWithServer(
           cleanDirty(db.investment_strategies, dirtyStrategies),
           cleanDirty(db.strategy_trades, dirtyStrategyTrades),
           cleanDirty(db.strategy_holdings_cmp, dirtyStrategyCmps),
+          cleanDirty(db.subscriptions, dirtySubscriptions),
         ]);
 
         await Promise.all([
@@ -304,6 +312,7 @@ export async function syncWithServer(
           mergeIncomingByTimestamp(db.investment_strategies, changes.investment_strategies || []),
           mergeIncomingByTimestamp(db.strategy_trades, changes.strategy_trades || []),
           mergeIncomingByTimestamp(db.strategy_holdings_cmp, changes.strategy_holdings_cmp || []),
+          mergeIncomingByTimestamp(db.subscriptions, changes.subscriptions || []),
         ]);
 
         await db.sync_meta.put({ key: "last_synced_at", value: data.server_time });
@@ -380,6 +389,7 @@ const SYNCED_TABLE_DEFS = [
   { key: "investment_strategies", table: () => db.investment_strategies },
   { key: "strategy_trades", table: () => db.strategy_trades },
   { key: "strategy_holdings_cmp", table: () => db.strategy_holdings_cmp },
+  { key: "subscriptions", table: () => db.subscriptions },
 ] as const;
 
 export async function pullLaptopToPhone(): Promise<SyncResult> {
