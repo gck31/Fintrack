@@ -19,6 +19,7 @@ const dashboardSrc = read("src", "components", "DashboardView.tsx");
 const desktopLedgerSrc = read("src", "components", "dashboard", "DesktopExpenseLedger.tsx");
 const cardsSrc = read("src", "components", "CardsVaultView.tsx");
 const strategySrc = read("src", "components", "tools", "StrategyLedgerTool.tsx");
+const useStrategyLedgerSrc = read("src", "components", "tools", "strategy", "useStrategyLedger.ts");
 const syncExportSrc = read("src", "components", "SyncExportView.tsx");
 const swSrc = read("public", "sw.js");
 
@@ -64,11 +65,11 @@ test("sync.ts and StrategyLedgerTool emit fintrack:ambient-activity inside try/f
     "syncWithServer must emit completion/error in finally so ribbon never gets stuck"
   );
 
-  assert.ok(strategySrc.includes('emitAmbientActivity({ source: "cmp-refresh", status: "start", manual: true });'));
-  const cmpFinallyIdx = strategySrc.indexOf("} finally {", strategySrc.indexOf("const handleFetchCmps"));
+  assert.ok(useStrategyLedgerSrc.includes('emitAmbientActivity({ source: "cmp-refresh", status: "start", manual: true });'));
+  const cmpFinallyIdx = useStrategyLedgerSrc.indexOf("} finally {", useStrategyLedgerSrc.indexOf("const handleFetchCmps"));
   assert.ok(cmpFinallyIdx >= 0, "handleFetchCmps must have a finally block");
   assert.ok(
-    strategySrc.slice(cmpFinallyIdx, cmpFinallyIdx + 300).includes("emitAmbientActivity("),
+    useStrategyLedgerSrc.slice(cmpFinallyIdx, cmpFinallyIdx + 300).includes("emitAmbientActivity("),
     "handleFetchCmps must emit completion/error in finally so ribbon never gets stuck"
   );
 
