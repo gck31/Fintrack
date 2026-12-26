@@ -91,12 +91,28 @@ function triggerHaptic(ms = 10) {
   }
 }
 
-export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } = {}) {
+export function ModesOptimizerView({
+  embedded = false,
+  addWalletOpen,
+  onAddWalletOpenChange,
+}: {
+  embedded?: boolean;
+  addWalletOpen?: boolean;
+  onAddWalletOpenChange?: (open: boolean) => void;
+} = {}) {
   const [notesVouchers, setNotesVouchers] = useState<NoteVoucherRecord[]>([]);
   const [walletLogs, setWalletLogs] = useState<WalletHistoryLogRecord[]>([]);
 
-  // Add Wallet modal state
-  const [showAddWallet, setShowAddWallet] = useState(false);
+  // Add Wallet modal state (supports parent header control when embedded)
+  const [internalShowAddWallet, setInternalShowAddWallet] = useState(false);
+  const showAddWallet = addWalletOpen !== undefined ? addWalletOpen : internalShowAddWallet;
+  const setShowAddWallet = useCallback(
+    (next: boolean) => {
+      if (onAddWalletOpenChange) onAddWalletOpenChange(next);
+      else setInternalShowAddWallet(next);
+    },
+    [onAddWalletOpenChange]
+  );
   const [newWalletName, setNewWalletName] = useState("");
   const [newWalletBalance, setNewWalletBalance] = useState("");
 
@@ -159,7 +175,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("fintrack:android-back", handleAndroidBack);
     };
-  }, [selectedWalletId, showAddWallet, quickEditWalletId]);
+  }, [selectedWalletId, showAddWallet, quickEditWalletId, setShowAddWallet]);
 
   const vouchers = useMemo(
     () => notesVouchers.filter((n) => n.kind === "voucher"),
@@ -319,27 +335,8 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
 
   return (
     <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
-      {/* Minimal Single-Row Header */}
-      {embedded ? (
-        <div className="flex items-center justify-between gap-3 min-w-0">
-          <div className="text-xs text-zinc-400 truncate">
-            Track unused balances across shopping, grocery, and bill wallets offline.
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <GuideToggleButton open={guide.open} onClick={guide.toggle} compact />
-            <button
-              type="button"
-              onClick={() => setShowAddWallet(true)}
-              aria-label="Add wallet or voucher"
-              title="Add Wallet"
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-3 py-2 transition active:scale-95 shadow-lg shadow-emerald-500/20"
-            >
-              <Plus className="h-4 w-4 stroke-[2.5]" />
-              <span>Add Wallet</span>
-            </button>
-          </div>
-        </div>
-      ) : (
+      {/* Minimal Single-Row Header (omitted when embedded inside parent Wallet header) */}
+      {!embedded && (
         <div className="flex items-center justify-between gap-3 min-w-0">
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
@@ -365,25 +362,27 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
         </div>
       )}
 
-      <SectionGuide
-        open={guide.open}
-        onDismiss={guide.dismiss}
-        heading="Pure Unused Balance Vault"
-        items={[
-          {
-            title: "1-Tap Update Balance",
-            desc: "Rechecked your balance on Amazon, Flipkart, or Myntra? Tap Update Balance on the card and save the exact amount left—deltas log automatically.",
-          },
-          {
-            title: "Balance Over Time & Log",
-            desc: "Tap any wallet or voucher card to view its Balance Over Time trajectory chart and full change log history.",
-          },
-          {
-            title: "Delete at ₹0",
-            desc: "Once a wallet or voucher balance hits ₹0, a Delete button appears so you can clear spent entries cleanly.",
-          },
-        ]}
-      />
+      {!embedded && (
+        <SectionGuide
+          open={guide.open}
+          onDismiss={guide.dismiss}
+          heading="Pure Unused Balance Vault"
+          items={[
+            {
+              title: "1-Tap Update Balance",
+              desc: "Rechecked your balance on Amazon, Flipkart, or Myntra? Tap Update Balance on the card and save the exact amount left—deltas log automatically.",
+            },
+            {
+              title: "Balance Over Time & Log",
+              desc: "Tap any wallet or voucher card to view its Balance Over Time trajectory chart and full change log history.",
+            },
+            {
+              title: "Delete at ₹0",
+              desc: "Once a wallet or voucher balance hits ₹0, a Delete button appears so you can clear spent entries cleanly.",
+            },
+          ]}
+        />
+      )}
 
       {/* Calm Primary Hero Card: Total Unused Balance (hidden when embedded in Wallet header) */}
       {!embedded && (
@@ -954,7 +953,7 @@ export function ModesOptimizerView({ embedded = false }: { embedded?: boolean } 
                     No balance updates logged yet. Edit the balance above to record the first entry.
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  <div className="space-y-2">
                     {selectedWalletLogs.map((log) => (
                       <div
                         key={log.id}

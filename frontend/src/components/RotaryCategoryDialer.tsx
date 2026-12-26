@@ -174,10 +174,10 @@ function DialSlotButton({ slot, index, isActive, rotationMV, onTap }: DialSlotBu
         className="h-2 w-2 rounded-full shrink-0"
         style={{ backgroundColor: slot.color }}
       />
-      <span className="max-w-[74px] truncate">{slot.label}</span>
+      <span className="max-w-[84px] truncate">{slot.label}</span>
       {slot.unpaidCount > 0 && (
         <span
-          className={`rounded-full px-1.5 py-0.5 text-[9px] font-mono font-bold leading-none tabular-nums ${
+          className={`rounded-full px-1.5 py-0.5 text-[11px] font-mono font-bold leading-none tabular-nums ${
             isActive
               ? "bg-emerald-400 text-black"
               : "bg-white/10 text-zinc-300"
@@ -855,7 +855,7 @@ export function RotaryCategoryDialer({
           />
         ))}
 
-        {/* Stationary Center Metallic Hub with Live Telemetry */}
+        {/* Stationary Center Metallic Hub — 2 Crisp Readable Lines (>= 11px) */}
         <div
           data-dialer-hub="true"
           style={{
@@ -865,26 +865,21 @@ export function RotaryCategoryDialer({
             top: WHEEL_CENTER_Y - HUB_SIZE / 2,
             marginLeft: -HUB_SIZE / 2,
           }}
-          className="pointer-events-none absolute z-10 rounded-full rotary-hub-surface flex flex-col items-center justify-start pt-2 px-2.5 text-center"
+          className="pointer-events-none absolute z-10 rounded-full rotary-hub-surface flex flex-col items-center justify-start pt-4 px-2.5 text-center"
         >
-          <span className="text-[9px] font-semibold leading-tight text-zinc-300 truncate max-w-[72px]">
-            {activeSlot?.label || "All"}
-          </span>
-          <span className="mt-0.5 text-[13px] font-bold font-mono tabular-nums leading-tight text-white truncate max-w-[88px]">
+          <span className="text-[14px] font-bold font-mono tabular-nums leading-tight text-white truncate max-w-[92px]">
             {formatDialerCompact(activeSlot?.total ?? 0)}
           </span>
           {activeSlot && activeSlot.count > 0 && activeSlot.unpaidCount === 0 ? (
-            <span className="mt-0.5 inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] font-mono font-bold leading-none text-emerald-400 whitespace-nowrap">
+            <span className="mt-1 inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-400/40 px-2 py-0.5 text-[11px] font-mono font-bold leading-none text-emerald-400 whitespace-nowrap">
               ✓ Cleared
             </span>
           ) : (
-            <span className="mt-0.5 text-[9px] font-mono font-medium leading-none tabular-nums text-zinc-400 whitespace-nowrap">
+            <span className="mt-1 text-[11px] font-mono font-medium leading-tight tabular-nums text-zinc-300 whitespace-nowrap">
               {activeSlot ? `${activeSlot.paidCount}/${activeSlot.count} paid` : "0/0 paid"}
             </span>
           )}
-          <span className="mt-1 text-[8px] font-bold uppercase leading-none tracking-[0.16em] text-emerald-400/90 whitespace-nowrap">
-            Spin · Tap
-          </span>
+          <span className="sr-only">Spin · Tap</span>
         </div>
       </div>
     </div>

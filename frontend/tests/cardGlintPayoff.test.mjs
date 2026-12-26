@@ -7,18 +7,21 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, "..");
 const cardsVaultPath = path.join(frontendRoot, "src", "components", "CardsVaultView.tsx");
+const stage2Path = path.join(frontendRoot, "src", "components", "cards", "Stage2CardSurface.tsx");
+const badgesPath = path.join(frontendRoot, "src", "components", "cards", "CardBadges.tsx");
+const stackItemPath = path.join(frontendRoot, "src", "components", "cards", "StackCardReorderItem.tsx");
 const globalsCssPath = path.join(frontendRoot, "src", "app", "globals.css");
 const swPath = path.join(frontendRoot, "public", "sw.js");
 
 const cardsSrc = fs.readFileSync(cardsVaultPath, "utf8");
+const stage2Src = fs.readFileSync(stage2Path, "utf8");
+const badgesSrc = fs.readFileSync(badgesPath, "utf8");
+const stackItemSrc = fs.readFileSync(stackItemPath, "utf8");
 const globalsCss = fs.readFileSync(globalsCssPath, "utf8");
 const swSrc = fs.readFileSync(swPath, "utf8");
 
 test("Stage 2 card drives metallic sheen via useMotionValue + useTransform with zero per-frame useState", () => {
-  const startIdx = cardsSrc.indexOf("function Stage2CardSurface(");
-  const endIdx = cardsSrc.indexOf("type WalletTab", startIdx);
-  assert.ok(startIdx >= 0 && endIdx > startIdx, "Stage2CardSurface helper must exist");
-  const stage2Src = cardsSrc.slice(startIdx, endIdx);
+  assert.ok(stage2Src.includes("export function Stage2CardSurface("), "Stage2CardSurface helper must exist");
 
   assert.ok(!stage2Src.includes("useState"), "Stage2CardSurface must not use React useState for drag sheen");
   assert.ok(stage2Src.includes("useMotionValue(0)"), "Must initialize stage2DragX via useMotionValue(0)");
@@ -68,15 +71,15 @@ test("Cycle Cleared payoff uses useZeroTransitionSheen, double-pulse haptic, and
     "Must honor prefers-reduced-motion across sheen, stamp, shimmer, and haptics"
   );
   assert.ok(
-    cardsSrc.includes('data-card-cleared-seal="true"'),
+    badgesSrc.includes('data-card-cleared-seal="true"'),
     "Must render calm Cleared seal badge with data-card-cleared-seal attribute"
   );
   assert.ok(
-    cardsSrc.includes("const shouldStamp = !reducedMotion && sheenToken > 0;"),
+    badgesSrc.includes("const shouldStamp = !reducedMotion && sheenToken > 0;"),
     "Must apply .card-cleared-stamp only while transition token is active and motion is enabled"
   );
   assert.ok(
-    cardsSrc.includes("if (reducedMotion || sheenToken <= 0) return null;"),
+    badgesSrc.includes("if (reducedMotion || sheenToken <= 0) return null;"),
     "Must render .card-cleared-shimmer only on genuine >0 -> 0 transition and when motion is enabled"
   );
   assert.ok(
@@ -85,7 +88,7 @@ test("Cycle Cleared payoff uses useZeroTransitionSheen, double-pulse haptic, and
     "Must emit [10, 40, 10] double-pulse haptic after successful >0 clear"
   );
   assert.ok(
-    cardsSrc.includes("keep-dark-card card-specular-rim"),
+    stage2Src.includes("keep-dark-card card-specular-rim"),
     "Must apply static specular hairline rim to focused dark metallic cards"
   );
   assert.ok(
@@ -93,7 +96,7 @@ test("Cycle Cleared payoff uses useZeroTransitionSheen, double-pulse haptic, and
     "Must preserve walletTab === 'cards' back-stack gate"
   );
   assert.ok(
-    cardsSrc.includes("min-h-[44px] min-w-[44px]"),
+    stackItemSrc.includes("min-h-[44px] min-w-[44px]"),
     "Must preserve 44x44 Stage 1 grip-only reorder target"
   );
 });

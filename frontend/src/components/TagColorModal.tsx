@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Palette, X } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Check, ChevronDown, Palette, X } from "lucide-react";
 import { useBackLayer } from "@/lib/backStack";
 import {
   saveTagColorLocal,
@@ -52,6 +53,7 @@ export function TagColorModal({
 }: TagColorModalProps) {
   const tagMap = useMemo(() => buildTagColorMap(tagColors), [tagColors]);
   const [draftColors, setDraftColors] = useState<Record<string, string>>({});
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const pendingColorTimersRef = useRef<
     Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => Promise<void> }>
   >(new Map());
@@ -76,6 +78,7 @@ export function TagColorModal({
   const handleClose = useCallback(() => {
     void flushPendingColors().then(() => {
       setDraftColors({});
+      setExpandedKey(null);
       onClose();
     });
   }, [flushPendingColors, onClose]);
@@ -191,67 +194,109 @@ export function TagColorModal({
       <h4 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">{title}</h4>
       <div className="space-y-2">
         {items.map((tag) => {
-          const draftKey = `${tag.tagType}:${tag.tagName.toLowerCase()}`;
-          const currentHex = draftColors[draftKey] ?? getTagColorHex(tagMap, tag.tagName);
+          const rowKey = `${tag.tagType}:${tag.tagName.toLowerCase()}`;
+          const currentHex = draftColors[rowKey] ?? getTagColorHex(tagMap, tag.tagName);
           const pillStyle = getTagPillStyle(currentHex);
+          const isExpanded = expandedKey === rowKey;
 
           return (
             <div
-              key={`${tag.tagType}-${tag.tagName}`}
-              className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              key={rowKey}
+              className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] overflow-hidden"
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              {/* Clean Accordion Header Row */}
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                onClick={() => {
+                  triggerHaptic(10);
+                  setExpandedKey((prev) => (prev === rowKey ? null : rowKey));
+                }}
+                className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition"
+              >
                 <span
                   style={pillStyle}
-                  className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold truncate"
+                  className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold truncate max-w-[65%]"
                 >
                   <span
                     className="h-2 w-2 rounded-full shrink-0"
                     style={{ backgroundColor: currentHex }}
                   />
-                  {tag.tagName}
+                  <span className="truncate">{tag.tagName}</span>
                 </span>
-                <span className="text-[10px] font-mono tabular-nums text-zinc-500 uppercase">
-                  {currentHex}
-                </span>
-              </div>
 
-              <div className="flex items-center gap-3.5 flex-wrap py-1">
-                {TAG_COLOR_SWATCHES.map((sw) => {
-                  const selected = currentHex.toLowerCase() === sw.hex.toLowerCase();
-                  return (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      title={sw.name}
-                      aria-label={`Set ${tag.tagName} color to ${sw.name}`}
-                      onClick={() => void handleSelectColor(tag, sw.hex)}
-                      style={{ backgroundColor: sw.hex }}
-                      className={`relative cursor-pointer h-6 w-6 rounded-full flex items-center justify-center transition before:absolute before:-inset-2 before:content-[''] ${
-                        selected
-                          ? "ring-2 ring-white ring-offset-2 ring-offset-[#0D0D0F] scale-110"
-                          : "opacity-80 hover:opacity-100 hover:scale-105"
-                      }`}
-                    >
-                      {selected && <Check className="h-3 w-3 text-black stroke-[3]" />}
-                    </button>
-                  );
-                })}
-
-                <label
-                  title="Pick custom hex color"
-                  className="relative h-6 w-6 rounded-full border border-white/25 bg-gradient-to-tr from-emerald-400 via-amber-400 to-rose-400 cursor-pointer flex items-center justify-center before:absolute before:-inset-2 before:content-['']"
-                >
-                  <input
-                    type="color"
-                    value={currentHex}
-                    onChange={(e) => handleColorPickerInput(tag, e.target.value)}
-                    onBlur={() => handleColorPickerBlur(tag)}
-                    className="absolute inset-0 opacity-0 cursor-pointer"
-                    aria-label={`Custom color for ${tag.tagName}`}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="text-[11px] font-mono tabular-nums text-zinc-400 uppercase hidden sm:inline">
+                    {currentHex}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-5 w-5 rounded-full border border-white/20 shrink-0"
+                    style={{ backgroundColor: currentHex }}
                   />
-                </label>
-              </div>
+                  <ChevronDown
+                    className={`h-4 w-4 text-zinc-400 transition-transform ${
+                      isExpanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </div>
+              </button>
+
+              {/* Expanded Non-Overlapping 40px Swatch Grid (gap-4, zero negative inset) */}
+              <AnimatePresence initial={false}>
+                {isExpanded && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.16, ease: "easeOut" }}
+                    className="overflow-hidden"
+                  >
+                    <div className="px-3.5 pb-3.5 pt-2 border-t border-white/[0.06] space-y-3">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                        <span>Pick a preset or custom color</span>
+                        <span className="font-mono tabular-nums uppercase">{currentHex}</span>
+                      </div>
+                      <div className="flex items-center gap-4 flex-wrap">
+                        {TAG_COLOR_SWATCHES.map((sw) => {
+                          const selected = currentHex.toLowerCase() === sw.hex.toLowerCase();
+                          return (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              title={sw.name}
+                              aria-label={`Set ${tag.tagName} color to ${sw.name}`}
+                              onClick={() => void handleSelectColor(tag, sw.hex)}
+                              style={{ backgroundColor: sw.hex }}
+                              className={`cursor-pointer h-10 w-10 shrink-0 rounded-full flex items-center justify-center transition ${
+                                selected
+                                  ? "ring-2 ring-white ring-offset-2 ring-offset-[#0D0D0F] scale-105"
+                                  : "opacity-85 hover:opacity-100 hover:scale-105"
+                              }`}
+                            >
+                              {selected && <Check className="h-4 w-4 text-black stroke-[3]" />}
+                            </button>
+                          );
+                        })}
+
+                        <label
+                          title="Pick custom hex color"
+                          className="relative h-10 w-10 shrink-0 rounded-full border border-white/25 bg-gradient-to-tr from-emerald-400 via-amber-400 to-rose-400 cursor-pointer flex items-center justify-center"
+                        >
+                          <input
+                            type="color"
+                            value={currentHex}
+                            onChange={(e) => handleColorPickerInput(tag, e.target.value)}
+                            onBlur={() => handleColorPickerBlur(tag)}
+                            className="absolute inset-0 opacity-0 cursor-pointer"
+                            aria-label={`Custom color for ${tag.tagName}`}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           );
         })}
@@ -276,7 +321,7 @@ export function TagColorModal({
           <div className="min-w-0">
             <h3 className="text-base font-bold text-white truncate">Customize Tag Colors</h3>
             <p className="text-xs text-zinc-400">
-              Changes save offline immediately and sync to SQLite over Wi-Fi
+              Tap a tag row to expand swatches. Saves offline immediately.
             </p>
           </div>
         </div>

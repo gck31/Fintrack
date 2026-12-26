@@ -27,6 +27,10 @@ const cardsSrc = fs.readFileSync(
   path.join(frontendRoot, "src", "components", "CardsVaultView.tsx"),
   "utf8"
 );
+const cardHelpersSrc = fs.readFileSync(
+  path.join(frontendRoot, "src", "components", "cards", "cardHelpers.ts"),
+  "utf8"
+);
 const composerSrc = fs.readFileSync(
   path.join(frontendRoot, "src", "components", "cards", "SubscriptionComposerSheet.tsx"),
   "utf8"
@@ -202,7 +206,7 @@ test("Dexie v10, sync, AI context, 3-tab 360px switcher, backStack step IDs, and
   assert.ok(aiSrc.includes("computeSubscriptionsSummary("));
   assert.ok(aiSrc.includes("Effective Monthly Cost") || aiSrc.includes("/mo effective"));
 
-  assert.ok(cardsSrc.includes('type WalletTab = "cards" | "vault" | "subscriptions";'));
+  assert.ok(cardHelpersSrc.includes('type WalletTab = "cards" | "vault" | "subscriptions";'));
   assert.ok(cardsSrc.includes("hidden sm:block h-3.5 w-3.5 shrink-0"));
   assert.ok(cardsSrc.includes("px-2 sm:px-4 py-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap"));
   assert.ok(cardsSrc.includes(">Subscriptions</span>"));

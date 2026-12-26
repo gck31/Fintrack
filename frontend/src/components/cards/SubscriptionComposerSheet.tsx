@@ -426,7 +426,7 @@ function ComposerBody({
                         triggerHaptic(10);
                         setCurrency(cur);
                       }}
-                      className={`min-h-[34px] rounded-lg px-3 text-xs font-bold transition ${
+                      className={`min-h-[40px] rounded-lg px-3 text-xs font-bold transition ${
                         currency === cur
                           ? "bg-emerald-500 text-black"
                           : "text-zinc-400 hover:text-white"

@@ -16,6 +16,7 @@ const appShellSrc = read("src", "components", "AppShell.tsx");
 const homeSrc = read("src", "components", "HomeCommandCenter.tsx");
 const homeStatusSrc = read("src", "components", "home", "HomeStatusStrip.tsx");
 const dashboardSrc = read("src", "components", "DashboardView.tsx");
+const desktopLedgerSrc = read("src", "components", "dashboard", "DesktopExpenseLedger.tsx");
 const cardsSrc = read("src", "components", "CardsVaultView.tsx");
 const strategySrc = read("src", "components", "tools", "StrategyLedgerTool.tsx");
 const syncExportSrc = read("src", "components", "SyncExportView.tsx");
@@ -119,6 +120,7 @@ test("AppShell renders non-blocking 2px ribbon, Settings tab pulse, interactive 
 
 test("Home, Expenses, Wallet, and Strategy Ledger render matched-geometry SkeletonBlock placeholders during hydration", () => {
   assert.ok(homeStatusSrc.includes('import { SkeletonBlock } from "../FinTrackSkeleton";'));
+  assert.ok(desktopLedgerSrc.includes('import { SkeletonBlock } from "../FinTrackSkeleton";'));
   assert.ok(dashboardSrc.includes('import { SkeletonBlock } from "./FinTrackSkeleton";'));
   assert.ok(cardsSrc.includes('import { SkeletonBlock } from "./FinTrackSkeleton";'));
   assert.ok(strategySrc.includes('import { SkeletonBlock } from "../FinTrackSkeleton";'));
