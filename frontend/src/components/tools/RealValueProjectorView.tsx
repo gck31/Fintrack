@@ -1,23 +1,29 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { motion, type PanInfo } from "framer-motion";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeft,
+  ArrowRight,
   Banknote,
   Building2,
   Car,
+  Check,
   Coins,
   IndianRupee,
   PackageMinus,
   Percent,
   TrendingDown,
 } from "lucide-react";
+import { useBackLayer } from "@/lib/backStack";
 import {
   calculateRealValueProjection,
   type RealValueAssetType,
 } from "@/lib/calculators";
 import { formatINR, formatIndianCompact } from "@/lib/format";
 import { HelpTip } from "../HelpUI";
+import { usePrefersReducedMotion } from "../OdometerNumber";
+import { triggerHaptic, type CalculatorViewMode } from "./toolRegistry";
 
 const ASSET_PRESETS: Array<{
   id: RealValueAssetType;
@@ -27,16 +33,22 @@ const ASSET_PRESETS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "money", label: "Money / Cash", defaultRate: 0, rateLabel: "0% Fixed", icon: Banknote },
-  { id: "gold", label: "Gold", defaultRate: 9, rateLabel: "Growth %", icon: Coins },
-  { id: "property", label: "Property", defaultRate: 7.5, rateLabel: "Growth %", icon: Building2 },
-  { id: "car_bike", label: "Car / Bike", defaultRate: 15, rateLabel: "Depreciation %", icon: Car },
+  { id: "gold", label: "Gold", defaultRate: 9, rateLabel: "+9% avg growth", icon: Coins },
+  { id: "property", label: "Property", defaultRate: 7.5, rateLabel: "+7.5% avg growth", icon: Building2 },
+  { id: "car_bike", label: "Car / Bike", defaultRate: 15, rateLabel: "-15% depreciation", icon: Car },
   {
     id: "depreciating",
     label: "Depreciating Asset",
     defaultRate: 20,
-    rateLabel: "Depreciation %",
+    rateLabel: "-20% depreciation",
     icon: PackageMinus,
   },
+];
+
+const INPUT_STEPS = [
+  { step: 1 as const, title: "Pick Asset Class" },
+  { step: 2 as const, title: "Value & Horizon" },
+  { step: 3 as const, title: "Inflation & Rate" },
 ];
 
 function parsePositive(raw: string): number {
@@ -47,23 +59,22 @@ function parsePositive(raw: string): number {
 const REAL_VALUE_STORAGE_KEY = "fintrack_real_value_state_v1";
 
 interface RealValueProjectorViewProps {
-  mobileStage?: "params" | "output" | "left" | "right" | "all";
-  onCalculate?: () => void;
-  onSwipeStage?: (dir: "left" | "right" | "up" | "down" | "output") => void;
+  viewMode?: CalculatorViewMode;
+  onViewResult?: () => void;
 }
 
 export function RealValueProjectorView({
-  mobileStage = "all",
-  onCalculate,
-  onSwipeStage,
+  viewMode = "all",
+  onViewResult,
 }: RealValueProjectorViewProps) {
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [assetType, setAssetType] = useState<RealValueAssetType>("money");
   const [currentValue, setCurrentValue] = useState(1000000);
   const [years, setYears] = useState(15);
   const [inflationRate, setInflationRate] = useState(6);
   const [annualRate, setAnnualRate] = useState(0);
+  const [inputStep, setInputStep] = useState<1 | 2 | 3>(1);
   const [hydrated, setHydrated] = useState(false);
-  const stageSwipeRef = useRef<{ x: number; y: number; blocked: boolean } | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -95,11 +106,23 @@ export function RealValueProjectorView({
     }
   }, [hydrated, assetType, currentValue, years, inflationRate, annualRate]);
 
+  const handleStepBack = useCallback(() => {
+    setInputStep((s) => (s === 3 ? 2 : 1));
+  }, []);
+
+  useBackLayer(
+    viewMode === "inputs" && inputStep > 1,
+    handleStepBack,
+    `real-value:step-${inputStep}`,
+    12
+  );
+
   const activePreset = ASSET_PRESETS.find((a) => a.id === assetType) ?? ASSET_PRESETS[0];
   const isDepreciating = assetType === "car_bike" || assetType === "depreciating";
   const isCash = assetType === "money";
 
   const handleSelectAsset = (nextType: RealValueAssetType) => {
+    triggerHaptic(10);
     setAssetType(nextType);
     const preset = ASSET_PRESETS.find((p) => p.id === nextType);
     if (preset) setAnnualRate(preset.defaultRate);
@@ -177,261 +200,327 @@ export function RealValueProjectorView({
     }));
   }, [currentValue, years, inflationRate]);
 
-  const handleOutputDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    if (!onSwipeStage) return;
-    const absX = Math.abs(info.offset.x);
-    const absY = Math.abs(info.offset.y);
-    const velX = Math.abs(info.velocity.x);
-    if (absX >= absY && (absX > 50 || velX > 280)) {
-      if (info.offset.x < 0 || info.velocity.x < -280) {
-        onSwipeStage("left");
-      } else {
-        onSwipeStage("right");
-      }
-    }
-  };
-
   const handleParamEnterKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
     e.currentTarget.blur();
-    if (onCalculate && mobileStage === "params") {
-      onCalculate();
+    if (viewMode === "inputs") {
+      if (inputStep < 3) setInputStep((s) => (s === 1 ? 2 : 3));
+      else onViewResult?.();
     }
   };
 
-  const handleReturnSwipeTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
-    const target = e.target as HTMLElement | null;
-    const scrollBox = target?.closest('[data-scroll-x="true"]') as HTMLElement | null;
-    stageSwipeRef.current = {
-      x: e.touches[0].clientX,
-      y: e.touches[0].clientY,
-      blocked: Boolean(scrollBox && scrollBox.scrollLeft > 2),
-    };
-  };
+  const stepMotion = prefersReducedMotion
+    ? {}
+    : {
+        initial: { opacity: 0, x: 14 },
+        animate: { opacity: 1, x: 0 },
+        exit: { opacity: 0, x: -14 },
+        transition: { duration: 0.16, ease: "easeOut" as const },
+      };
 
-  const handleReturnSwipeTouchEnd = (
-    e: React.TouchEvent<HTMLDivElement>,
-    expectedDir: "right" | "left"
-  ) => {
-    const start = stageSwipeRef.current;
-    stageSwipeRef.current = null;
-    if (!start || start.blocked || e.changedTouches.length !== 1 || !onSwipeStage) return;
-    const dx = e.changedTouches[0].clientX - start.x;
-    const dy = Math.abs(e.changedTouches[0].clientY - start.y);
-    if (expectedDir === "right" && dx > 48 && dx > dy * 1.25) {
-      onSwipeStage("output");
-    } else if (expectedDir === "left" && dx < -48 && Math.abs(dx) > dy * 1.25) {
-      onSwipeStage("output");
-    }
-  };
+  const isDesktopAll = viewMode === "all";
+  const showInputs = isDesktopAll || viewMode === "inputs";
+  const showResult = isDesktopAll || viewMode === "result";
+  const showBreakdown = isDesktopAll || viewMode === "details";
 
-  const showParams = mobileStage === "all" || mobileStage === "params";
-  const showOutput = mobileStage === "all" || mobileStage === "output";
-  const showLeft = mobileStage === "all" || mobileStage === "left";
-  const showRight = mobileStage === "right";
+  const assetPickerBlock = (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Asset Category
+        </span>
+        <HelpTip text="Select an asset class to see how inflation erodes cash or whether appreciation outpaces inflation over time." />
+      </div>
+      {/* Clean 1-column card stack: zero orphan button at 360px */}
+      <div className="grid grid-cols-1 gap-2">
+        {ASSET_PRESETS.map((preset) => {
+          const Icon = preset.icon;
+          const active = assetType === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => handleSelectAsset(preset.id)}
+              className={`cursor-pointer min-h-[48px] flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                active
+                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                  : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:border-white/20"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="text-xs font-bold truncate">{preset.label}</span>
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
+                {preset.rateLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const valueAndHorizonBlock = (
+    <div className="space-y-5">
+      {/* Single Clean Value Input */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="rv-value" className="text-xs font-medium text-zinc-300">
+            Current Value (₹)
+          </label>
+          <span className="text-xs font-mono tabular-nums font-semibold text-emerald-400">
+            {formatIndianCompact(currentValue)}
+          </span>
+        </div>
+        <div className="relative">
+          <IndianRupee className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            id="rv-value"
+            type="number"
+            min={0}
+            step={25000}
+            enterKeyHint="done"
+            onKeyDown={handleParamEnterKey}
+            value={currentValue || ""}
+            onChange={(e) => setCurrentValue(parsePositive(e.target.value))}
+            className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+          />
+        </div>
+      </div>
+
+      {/* Single Clean Horizon Slider (no duplicated number input) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="rv-years-slider" className="text-xs font-medium text-zinc-300">
+            Projection Horizon
+          </label>
+          <span className="text-sm font-mono tabular-nums font-bold text-white">
+            {years} yr{years === 1 ? "" : "s"}
+          </span>
+        </div>
+        <input
+          id="rv-years-slider"
+          aria-label="Real value horizon slider"
+          type="range"
+          min={1}
+          max={50}
+          value={Math.min(50, Math.max(1, years))}
+          onChange={(e) => setYears(Number(e.target.value))}
+          className="w-full min-h-[40px] accent-emerald-500 cursor-pointer"
+        />
+        <div className="flex justify-between text-[11px] font-mono tabular-nums text-zinc-500">
+          <span>1 yr</span>
+          <span>25 yrs</span>
+          <span>50 yrs</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  const ratesBlock = (
+    <div className="space-y-5">
+      {/* Inflation Rate */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="rv-inflation"
+            className="text-xs font-medium text-zinc-300 flex items-center gap-1.5"
+          >
+            Annual Inflation Rate (%)
+            <HelpTip text="Rate at which purchasing power erodes each year (India long-term CPI averages ~5.5–6.5%)." />
+          </label>
+          <span className="text-xs font-mono tabular-nums font-semibold text-amber-400">
+            {inflationRate}% p.a.
+          </span>
+        </div>
+        <div className="relative">
+          <Percent className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            id="rv-inflation"
+            type="number"
+            min={0}
+            max={25}
+            step={0.25}
+            enterKeyHint="done"
+            onKeyDown={handleParamEnterKey}
+            value={inflationRate}
+            onChange={(e) => setInflationRate(Math.min(25, parsePositive(e.target.value)))}
+            className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+          />
+        </div>
+      </div>
+
+      {/* Growth / Depreciation Rate */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="rv-rate"
+            className="text-xs font-medium text-zinc-300 flex items-center gap-1.5"
+          >
+            {isCash
+              ? "Annual Growth Rate (%)"
+              : isDepreciating
+              ? "Annual Depreciation Rate (%)"
+              : "Annual Growth Rate (%)"}
+            <HelpTip
+              text={
+                isCash
+                  ? "Idle cash earns 0% nominal growth while inflation steadily erodes its real value."
+                  : isDepreciating
+                  ? "Annual percentage value loss (e.g., 15% per year for cars/bikes or electronics)."
+                  : "Expected annual appreciation rate for Gold or Property."
+              }
+            />
+          </label>
+          <span
+            className={`text-xs font-mono tabular-nums font-semibold ${
+              isDepreciating ? "text-rose-400" : isCash ? "text-zinc-400" : "text-emerald-400"
+            }`}
+          >
+            {isCash ? "0% (Cash)" : isDepreciating ? `-${annualRate}% / yr` : `+${annualRate}% / yr`}
+          </span>
+        </div>
+        <div className="relative">
+          {isDepreciating ? (
+            <TrendingDown className="h-3.5 w-3.5 text-rose-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          ) : (
+            <Percent className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          )}
+          <input
+            id="rv-rate"
+            type="number"
+            min={0}
+            max={isDepreciating ? 90 : 40}
+            step={0.5}
+            disabled={isCash}
+            enterKeyHint="done"
+            onKeyDown={handleParamEnterKey}
+            value={isCash ? 0 : annualRate}
+            onChange={(e) =>
+              setAnnualRate(Math.min(isDepreciating ? 90 : 40, parsePositive(e.target.value)))
+            }
+            className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white disabled:opacity-50 focus:outline-none focus:border-emerald-500/50"
+          />
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full max-w-full min-w-0">
-      {/* Inputs */}
+      {/* Inputs: Duolingo 3-Step Flow on Mobile, Calm Full Panel on Desktop */}
       <div
         className={`${
-          showParams ? "block" : "hidden lg:block"
+          showInputs ? "block silk-stage-enter" : "hidden lg:block"
         } obsidian-card rounded-2xl p-4 sm:p-6 lg:col-span-5 min-w-0 max-w-full space-y-5`}
       >
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Asset Category
-            </span>
-            <HelpTip text="Select an asset class to see how inflation erodes cash or whether appreciation outpaces inflation over time." />
+        {/* Mobile Guided Step Indicator */}
+        {!isDesktopAll && (
+          <div className="lg:hidden space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-mono tabular-nums font-semibold uppercase tracking-wider text-amber-400">
+                Step {inputStep} of 3 · {INPUT_STEPS[inputStep - 1].title}
+              </span>
+              <span className="text-[11px] text-zinc-400 truncate max-w-[140px]">
+                {activePreset.label}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+              {[1, 2, 3].map((idx) => (
+                <div key={idx} className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      idx <= inputStep ? "w-full bg-emerald-500" : "w-0"
+                    }`}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {ASSET_PRESETS.map((preset) => {
-              const Icon = preset.icon;
-              const active = assetType === preset.id;
-              return (
+        )}
+
+        {/* Desktop shows all 3 blocks calmly */}
+        {isDesktopAll ? (
+          <div className="space-y-5">
+            {assetPickerBlock}
+            <div className="border-t border-white/[0.06] pt-4">{valueAndHorizonBlock}</div>
+            <div className="border-t border-white/[0.06] pt-4">{ratesBlock}</div>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <AnimatePresence mode="wait" initial={false}>
+              {inputStep === 1 && (
+                <motion.div key="rv-step-1" {...stepMotion}>
+                  {assetPickerBlock}
+                </motion.div>
+              )}
+              {inputStep === 2 && (
+                <motion.div key="rv-step-2" {...stepMotion}>
+                  {valueAndHorizonBlock}
+                </motion.div>
+              )}
+              {inputStep === 3 && (
+                <motion.div key="rv-step-3" {...stepMotion}>
+                  {ratesBlock}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div className="flex items-center gap-2 pt-3 border-t border-white/[0.07]">
+              {inputStep > 1 && (
                 <button
-                  key={preset.id}
                   type="button"
-                  onClick={() => handleSelectAsset(preset.id)}
-                  className={`cursor-pointer min-h-[40px] flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
-                    active
-                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                      : "bg-[#0D0D0F] border-white/[0.08] text-zinc-400 hover:text-white"
-                  }`}
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setInputStep((s) => (s === 3 ? 2 : 1));
+                  }}
+                  className="cursor-pointer min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] px-4 text-xs font-semibold text-zinc-200"
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{preset.label}</span>
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back</span>
                 </button>
-              );
-            })}
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  if (inputStep < 3) {
+                    setInputStep((s) => (s === 1 ? 2 : 3));
+                  } else {
+                    onViewResult?.();
+                  }
+                }}
+                className="cursor-pointer min-h-[44px] flex-[2] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-5 text-sm font-bold text-black shadow-lg shadow-emerald-500/20"
+              >
+                {inputStep < 3 ? (
+                  <>
+                    <span>Next</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                ) : (
+                  <>
+                    <Check className="h-4 w-4" />
+                    <span>View Result</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
-
-        {/* Current Value */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="rv-value" className="text-xs font-medium text-zinc-300">
-              Current Value (₹)
-            </label>
-            <span className="text-xs font-mono tabular-nums font-semibold text-emerald-400">
-              {formatIndianCompact(currentValue)}
-            </span>
-          </div>
-          <div className="relative">
-            <IndianRupee className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              id="rv-value"
-              type="number"
-              min={0}
-              step={25000}
-              enterKeyHint="done"
-              onKeyDown={handleParamEnterKey}
-              value={currentValue || ""}
-              onChange={(e) => setCurrentValue(parsePositive(e.target.value))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
-            />
-          </div>
-        </div>
-
-        {/* Years */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="rv-years" className="text-xs font-medium text-zinc-300">
-              Projection Horizon (Years)
-            </label>
-            <span className="text-xs font-mono tabular-nums font-semibold text-white">
-              {years} yr{years === 1 ? "" : "s"}
-            </span>
-          </div>
-          <input
-            id="rv-years"
-            type="number"
-            min={1}
-            max={50}
-            enterKeyHint="done"
-            onKeyDown={handleParamEnterKey}
-            value={years || ""}
-            onChange={(e) => setYears(Math.min(50, Math.round(parsePositive(e.target.value))))}
-            className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
-          />
-          <input
-            aria-label="Real value horizon slider"
-            type="range"
-            min={1}
-            max={40}
-            value={Math.min(40, Math.max(1, years))}
-            onChange={(e) => setYears(Number(e.target.value))}
-            className="w-full accent-emerald-500 cursor-pointer"
-          />
-        </div>
-
-        {/* Inflation Rate */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="rv-inflation" className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-              Annual Inflation Rate (%)
-              <HelpTip text="Rate at which purchasing power erodes each year (India long-term CPI averages ~5.5–6.5%)." />
-            </label>
-            <span className="text-xs font-mono tabular-nums font-semibold text-amber-400">
-              {inflationRate}% p.a.
-            </span>
-          </div>
-          <div className="relative">
-            <Percent className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              id="rv-inflation"
-              type="number"
-              min={0}
-              max={25}
-              step={0.25}
-              enterKeyHint="done"
-              onKeyDown={handleParamEnterKey}
-              value={inflationRate}
-              onChange={(e) => setInflationRate(Math.min(25, parsePositive(e.target.value)))}
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
-            />
-          </div>
-        </div>
-
-        {/* Growth / Depreciation Rate */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="rv-rate" className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-              {isCash
-                ? "Annual Growth Rate (%)"
-                : isDepreciating
-                ? "Annual Depreciation Rate (%)"
-                : "Annual Growth Rate (%)"}
-              <HelpTip
-                text={
-                  isCash
-                    ? "Idle cash earns 0% nominal growth while inflation steadily erodes its real value."
-                    : isDepreciating
-                    ? "Annual percentage value loss (e.g., 15% per year for cars/bikes or electronics)."
-                    : "Expected annual appreciation rate for Gold or Property."
-                }
-              />
-            </label>
-            <span
-              className={`text-xs font-mono tabular-nums font-semibold ${
-                isDepreciating ? "text-rose-400" : isCash ? "text-zinc-400" : "text-emerald-400"
-              }`}
-            >
-              {isCash ? "0% (Cash)" : isDepreciating ? `-${annualRate}% / yr` : `+${annualRate}% / yr`}
-            </span>
-          </div>
-          <div className="relative">
-            {isDepreciating ? (
-              <TrendingDown className="h-3.5 w-3.5 text-rose-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            ) : (
-              <Percent className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            )}
-            <input
-              id="rv-rate"
-              type="number"
-              min={0}
-              max={isDepreciating ? 90 : 40}
-              step={0.5}
-              disabled={isCash}
-              enterKeyHint="done"
-              onKeyDown={handleParamEnterKey}
-              value={isCash ? 0 : annualRate}
-              onChange={(e) =>
-                setAnnualRate(Math.min(isDepreciating ? 90 : 40, parsePositive(e.target.value)))
-              }
-              className="w-full rounded-xl bg-[#0D0D0F] border border-white/10 pl-8 pr-3 py-2.5 text-sm font-mono tabular-nums text-white disabled:opacity-50 focus:outline-none focus:border-emerald-500/50"
-            />
-          </div>
-        </div>
-
-        {onCalculate && (
-          <button
-            type="button"
-            onClick={onCalculate}
-            className="lg:hidden w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm transition active:scale-[0.98] shadow-lg shadow-emerald-500/20"
-          >
-            Calculate
-          </button>
         )}
       </div>
 
-      {/* Results & Chart */}
-      <div className={`${showOutput || showLeft || showRight ? "block" : "hidden lg:block"} lg:col-span-7 min-w-0 max-w-full space-y-5`}>
-        <motion.div
-          data-no-tab-swipe="true"
-          drag={mobileStage === "output" ? "x" : false}
-          dragConstraints={{ left: 0, right: 0 }}
-          dragElastic={0.4}
-          dragSnapToOrigin
-          onDragEnd={handleOutputDragEnd}
+      {/* Results, Single Responsive SVG Chart, Cross-Asset Comparison & Table */}
+      <div
+        className={`${
+          showResult || showBreakdown ? "block" : "hidden lg:block"
+        } lg:col-span-7 min-w-0 max-w-full space-y-5`}
+      >
+        <div
           className={`${
-            showOutput ? "block" : "hidden lg:block"
-          } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 ${
-            mobileStage === "output" ? "touch-pan-y select-none cursor-grab active:cursor-grabbing" : ""
-          }`}
+            showResult ? "block silk-stage-enter" : "hidden lg:block"
+          } obsidian-card rounded-2xl p-4 sm:p-6 space-y-5`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -443,7 +532,8 @@ export function RealValueProjectorView({
                 {formatIndianCompact(result.finalRealValue)}
               </div>
               <div className="text-xs font-mono tabular-nums text-zinc-400 mt-1">
-                Today&apos;s ₹: <span className="text-zinc-200">{formatINR(result.finalRealValue)}</span>
+                Today&apos;s ₹:{" "}
+                <span className="text-zinc-200">{formatINR(result.finalRealValue)}</span>
               </div>
             </div>
 
@@ -496,12 +586,12 @@ export function RealValueProjectorView({
             </div>
           </div>
 
-          {/* Visual SVG Chart (Desktop inline, Mobile in left stage) */}
+          {/* Single Responsive SVG Chart (shared by Desktop & Mobile) */}
           {chartGeometry && (
-            <div className="hidden lg:block rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-4 space-y-2">
+            <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.07] p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-zinc-200">
-                  {activePreset.label}: Nominal vs. Real Value (Yr 0 – Yr {chartGeometry.maxYr})
+                  {activePreset.label}: Nominal vs. Real (Yr 0 – Yr {chartGeometry.maxYr})
                 </span>
                 <div className="flex items-center gap-3 text-[11px]">
                   <span className="inline-flex items-center gap-1.5 text-amber-300">
@@ -545,7 +635,7 @@ export function RealValueProjectorView({
                   y={chartGeometry.height - 6}
                   textAnchor="start"
                   fill="currentColor"
-                  fontSize="12"
+                  fontSize="14"
                   className="font-mono tabular-nums text-zinc-500"
                 >
                   Yr 0
@@ -556,7 +646,7 @@ export function RealValueProjectorView({
                     y={chartGeometry.height - 6}
                     textAnchor="middle"
                     fill="currentColor"
-                    fontSize="12"
+                    fontSize="14"
                     className="font-mono tabular-nums text-zinc-500"
                   >
                     Yr {chartGeometry.midYr}
@@ -567,7 +657,7 @@ export function RealValueProjectorView({
                   y={chartGeometry.height - 6}
                   textAnchor="end"
                   fill="currentColor"
-                  fontSize="12"
+                  fontSize="14"
                   className="font-mono tabular-nums text-zinc-500"
                 >
                   Yr {chartGeometry.maxYr}
@@ -575,209 +665,90 @@ export function RealValueProjectorView({
               </svg>
             </div>
           )}
-        </motion.div>
+        </div>
 
-        {/* Mobile Left Stage: Visual SVG Chart & Table (2-way swipe right back to Output) */}
-        {mobileStage === "left" && (
-          <div
-            onTouchStart={handleReturnSwipeTouchStart}
-            onTouchEnd={(e) => handleReturnSwipeTouchEnd(e, "right")}
-            className="lg:hidden space-y-4"
-          >
-            {chartGeometry && (
-              <div className="rounded-2xl obsidian-card p-4 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-zinc-200">
-                    {activePreset.label}: Nominal vs. Real (Yr 0 – Yr {chartGeometry.maxYr})
-                  </span>
-                  <div className="flex items-center gap-3 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5 text-amber-300">
-                      <span className="h-2 w-4 rounded-full bg-amber-400" /> Nominal
+        {/* Cross-Asset Reality Check (Visible on BOTH Mobile Breakdown & Desktop) */}
+        <div
+          className={`${
+            showBreakdown ? "block silk-stage-enter" : "hidden lg:block"
+          } obsidian-card rounded-2xl p-4 sm:p-5 space-y-4`}
+        >
+          <div>
+            <h3 className="text-sm font-bold text-white">Cross-Asset Reality Check</h3>
+            <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+              {formatIndianCompact(currentValue)} over {years} yrs @ {inflationRate}% inflation
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {crossAssetComparison.map((item) => {
+              const Icon = item.icon;
+              const isDep = item.id === "car_bike";
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-3.5 space-y-2 ${
+                    item.id === assetType
+                      ? "bg-emerald-500/10 border-emerald-500/35"
+                      : "bg-[#0D0D0F] border-white/[0.07]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                      <Icon className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      {item.label}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
-                      <span className="h-2 w-4 rounded-full bg-emerald-400" /> Real
+                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                      {item.id === "money"
+                        ? "0%"
+                        : isDep
+                        ? `-${item.rate}%/yr`
+                        : `+${item.rate}%/yr`}
                     </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] text-zinc-500">Real Value (Today&apos;s ₹)</div>
+                      <div
+                        className={`text-base font-bold font-mono tabular-nums ${
+                          item.res.realPurchasingPowerPct >= 100
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {formatIndianCompact(item.res.finalRealValue)}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[11px] text-zinc-500">Power %</div>
+                      <div className="text-xs font-mono font-bold tabular-nums text-zinc-200">
+                        {item.res.realPurchasingPowerPct.toFixed(1)}%
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <svg
-                  viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-                  className="w-full h-48 overflow-visible"
-                  role="img"
-                  aria-label="Nominal vs inflation-adjusted real value chart"
-                >
-                  <line
-                    x1={chartGeometry.padX}
-                    y1={chartGeometry.axisY}
-                    x2={chartGeometry.width - chartGeometry.padX}
-                    y2={chartGeometry.axisY}
-                    stroke="currentColor"
-                    className="text-zinc-500/60"
-                    strokeWidth="1"
-                  />
-                  <path
-                    d={chartGeometry.nominalPath}
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeWidth="2.2"
-                    strokeDasharray="5 4"
-                  />
-                  <path
-                    d={chartGeometry.realPath}
-                    fill="none"
-                    stroke="#10B981"
-                    strokeWidth="2.8"
-                  />
-                  <text
-                    x={chartGeometry.padX}
-                    y={chartGeometry.height - 6}
-                    textAnchor="start"
-                    fill="currentColor"
-                    fontSize="16"
-                    className="font-mono tabular-nums text-zinc-500"
-                  >
-                    Yr 0
-                  </text>
-                  {chartGeometry.maxYr >= 2 && (
-                    <text
-                      x={chartGeometry.width / 2}
-                      y={chartGeometry.height - 6}
-                      textAnchor="middle"
-                      fill="currentColor"
-                      fontSize="16"
-                      className="font-mono tabular-nums text-zinc-500"
-                    >
-                      Yr {chartGeometry.midYr}
-                    </text>
-                  )}
-                  <text
-                    x={chartGeometry.width - chartGeometry.padX}
-                    y={chartGeometry.height - 6}
-                    textAnchor="end"
-                    fill="currentColor"
-                    fontSize="16"
-                    className="font-mono tabular-nums text-zinc-500"
-                  >
-                    Yr {chartGeometry.maxYr}
-                  </text>
-                </svg>
-              </div>
-            )}
+              );
+            })}
           </div>
-        )}
+        </div>
 
-        {/* Mobile Right Stage: Cross-Asset Reality Check Card (2-way swipe left back to Output) */}
-        {showRight && (
-          <div
-            onTouchStart={handleReturnSwipeTouchStart}
-            onTouchEnd={(e) => handleReturnSwipeTouchEnd(e, "left")}
-            className="lg:hidden obsidian-card rounded-2xl p-4 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-white">Cross-Asset Reality Check</h3>
-                <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                  {formatIndianCompact(currentValue)} over {years} yrs @ {inflationRate}% inflation
-                </p>
-              </div>
-              {onSwipeStage && (
-                <button
-                  type="button"
-                  onClick={() => onSwipeStage("output")}
-                  className="min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400"
-                >
-                  ← Output
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {crossAssetComparison.map((item) => {
-                const Icon = item.icon;
-                const isDep = item.id === "car_bike";
-                return (
-                  <div
-                    key={item.id}
-                    className={`rounded-xl border p-3.5 space-y-2 ${
-                      item.id === assetType
-                        ? "bg-emerald-500/10 border-emerald-500/35"
-                        : "bg-[#0D0D0F] border-white/[0.07]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
-                        <Icon className="h-3.5 w-3.5 text-emerald-400" />
-                        {item.label}
-                      </span>
-                      <span className="text-[10px] font-mono tabular-nums text-zinc-400">
-                        {item.id === "money" ? "0%" : isDep ? `-${item.rate}%/yr` : `+${item.rate}%/yr`}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] text-zinc-500">Real Value (Today&apos;s ₹)</div>
-                        <div
-                          className={`text-base font-bold font-mono tabular-nums ${
-                            item.res.realPurchasingPowerPct >= 100
-                              ? "text-emerald-400"
-                              : "text-rose-400"
-                          }`}
-                        >
-                          {formatIndianCompact(item.res.finalRealValue)}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-[10px] text-zinc-500">Power %</div>
-                        <div className="text-xs font-mono font-bold tabular-nums text-zinc-200">
-                          {item.res.realPurchasingPowerPct.toFixed(1)}%
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {onSwipeStage && (
-              <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-zinc-400">
-                <button
-                  type="button"
-                  onClick={() => onSwipeStage("output")}
-                  className="font-semibold text-emerald-400"
-                >
-                  ← Output
-                </button>
-                <span>Swipe left to return</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Year-by-Year Breakdown Table (Sticky first column + 2-way swipe right back to Output) */}
+        {/* Year-by-Year Breakdown Table (Sticky first column + data-scroll-x) */}
         <div
-          onTouchStart={mobileStage === "left" ? handleReturnSwipeTouchStart : undefined}
-          onTouchEnd={mobileStage === "left" ? (e) => handleReturnSwipeTouchEnd(e, "right") : undefined}
-          className={`${showLeft ? "block" : "hidden lg:block"} obsidian-card rounded-2xl overflow-hidden`}
+          className={`${
+            showBreakdown ? "block silk-stage-enter" : "hidden lg:block"
+          } obsidian-card rounded-2xl overflow-hidden`}
         >
-          <div className="px-4 sm:px-6 py-4 border-b border-white/[0.06] flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-white">Year-by-Year Purchasing Power Breakdown</h3>
-              <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                Nominal rate {result.effectiveNominalRatePct >= 0 ? "+" : ""}
-                {result.effectiveNominalRatePct}% · Inflation {inflationRate}% p.a.
-              </p>
-            </div>
-            {mobileStage === "left" && onSwipeStage && (
-              <button
-                type="button"
-                onClick={() => onSwipeStage("output")}
-                className="lg:hidden shrink-0 min-h-[40px] rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400"
-              >
-                Output →
-              </button>
-            )}
+          <div className="px-4 sm:px-6 py-4 border-b border-white/[0.06]">
+            <h3 className="text-sm font-bold text-white">Year-by-Year Purchasing Power Breakdown</h3>
+            <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+              Nominal rate {result.effectiveNominalRatePct >= 0 ? "+" : ""}
+              {result.effectiveNominalRatePct}% · Inflation {inflationRate}% p.a.
+            </p>
           </div>
           {result.yearlyProjection.length === 0 ? (
-            <p className="p-5 text-xs text-zinc-500">Enter a positive current value and horizon.</p>
+            <p className="p-5 text-xs text-zinc-500">
+              Enter a positive current value and horizon.
+            </p>
           ) : (
             <div data-scroll-x="true" className="overflow-x-auto max-h-[340px] overflow-y-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -786,9 +757,15 @@ export function RealValueProjectorView({
                     <th className="sticky left-0 z-20 whitespace-nowrap bg-[#141418] border-r border-white/[0.06] px-4 py-2.5 font-semibold">
                       Year
                     </th>
-                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">Nominal Value</th>
-                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">Real Value (Today&apos;s ₹)</th>
-                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">Power %</th>
+                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">
+                      Nominal Value
+                    </th>
+                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">
+                      Real Value (Today&apos;s ₹)
+                    </th>
+                    <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">
+                      Power %
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
@@ -814,18 +791,6 @@ export function RealValueProjectorView({
                   ))}
                 </tbody>
               </table>
-            </div>
-          )}
-          {mobileStage === "left" && onSwipeStage && (
-            <div className="lg:hidden px-4 py-2.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-zinc-400">
-              <span>Swipe right to return</span>
-              <button
-                type="button"
-                onClick={() => onSwipeStage("output")}
-                className="font-semibold text-emerald-400"
-              >
-                Output →
-              </button>
             </div>
           )}
         </div>

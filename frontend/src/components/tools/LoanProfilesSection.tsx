@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowRightLeft,
   Check,
   Landmark,
@@ -22,8 +25,11 @@ import {
 import { calculateLoanProfileTradeoff } from "@/lib/calculators";
 import { formatINR, formatIndianCompact, nowUtcIso } from "@/lib/format";
 import { syncWithServer } from "@/lib/sync";
+import { BottomSheet } from "../BottomSheet";
 import { FinTrackSelect } from "../FinTrackSelect";
 import { HelpTip } from "../HelpUI";
+import { usePrefersReducedMotion } from "../OdometerNumber";
+import { triggerHaptic } from "./toolRegistry";
 
 interface LoanProfilesSectionProps {
   currentEmiPrincipal: number;
@@ -38,6 +44,12 @@ interface LoanProfilesSectionProps {
     customPrepayments: CustomPrepaymentItem[];
   }) => void;
 }
+
+const LOAN_WIZARD_STEPS = [
+  { step: 1 as const, title: "Loan Basics", subtitle: "Name, principal, rate & tenure" },
+  { step: 2 as const, title: "Custom Prepayments", subtitle: "Irregular lump-sum schedule" },
+  { step: 3 as const, title: "Parked Cash Pool", subtitle: "Optional liquidity trade-off" },
+];
 
 function parseCustomPrepayments(raw: string | undefined): CustomPrepaymentItem[] {
   if (!raw) return [];
@@ -61,16 +73,6 @@ function parseNum(raw: string): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-function triggerHaptic(ms = 10) {
-  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-    try {
-      navigator.vibrate(ms);
-    } catch {
-      // Ignore unsupported vibration errors
-    }
-  }
-}
-
 export function LoanProfilesSection({
   currentEmiPrincipal,
   currentEmiRate,
@@ -78,9 +80,11 @@ export function LoanProfilesSection({
   currentScheduleView,
   onLoadIntoEmi,
 }: LoanProfilesSectionProps) {
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [profiles, setProfiles] = useState<LoanProfileRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // Draft form state for creating/editing a loan profile
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -127,7 +131,24 @@ export function LoanProfilesSection({
     };
   }, [loadProfiles]);
 
-  useBackLayer(editing, () => setEditing(false), "loan-profile-editor", 22);
+  const closeEditor = useCallback(() => {
+    setEditing(false);
+    setStep(1);
+  }, []);
+
+  const handleBackLayer = useCallback(() => {
+    if (step === 3) {
+      setStep(2);
+      return;
+    }
+    if (step === 2) {
+      setStep(1);
+      return;
+    }
+    closeEditor();
+  }, [step, closeEditor]);
+
+  useBackLayer(editing, handleBackLayer, `loan-profile:step-${step}`, 22);
 
   const selectedProfile = useMemo(
     () => profiles.find((p) => p.id === selectedId) ?? null,
@@ -135,6 +156,7 @@ export function LoanProfilesSection({
   );
 
   const startNewProfile = (prefillFromEmi = false) => {
+    triggerHaptic(10);
     setDraftId(null);
     setDraftName(prefillFromEmi ? "My Loan Plan" : "Home Loan");
     setDraftPrincipal(prefillFromEmi ? currentEmiPrincipal : 3500000);
@@ -147,10 +169,12 @@ export function LoanProfilesSection({
       { month: 18, amount: 200000 },
       { month: 36, amount: 300000 },
     ]);
+    setStep(1);
     setEditing(true);
   };
 
   const startEditProfile = (profile: LoanProfileRecord) => {
+    triggerHaptic(10);
     setDraftId(profile.id);
     setDraftName(profile.name);
     setDraftPrincipal(profile.principal);
@@ -160,11 +184,11 @@ export function LoanProfilesSection({
     setDraftParkedPool(profile.parked_pool_amount);
     setDraftParkReturn(profile.expected_park_return_pct);
     setDraftPrepayments(parseCustomPrepayments(profile.custom_prepayments));
+    setStep(1);
     setEditing(true);
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveProfile = async () => {
     const cleanName = draftName.trim() || "Untitled Loan";
     const id =
       draftId ||
@@ -193,12 +217,23 @@ export function LoanProfilesSection({
     await saveLoanProfileLocal(record);
     triggerHaptic(10);
     setSelectedId(record.id);
-    setEditing(false);
+    closeEditor();
     await loadProfiles();
     window.dispatchEvent(new CustomEvent("fintrack:local-change"));
     if (navigator.onLine) syncWithServer(false).catch(() => {});
     setSavedBanner(`Saved "${cleanName}"`);
     setTimeout(() => setSavedBanner(null), 2500);
+  };
+
+  const handleWizardSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (step < 3) {
+      if (step === 1 && !draftName.trim()) return;
+      triggerHaptic(10);
+      setStep((s) => (s === 1 ? 2 : 3));
+      return;
+    }
+    await handleSaveProfile();
   };
 
   const handleDeleteProfile = async (profile: LoanProfileRecord) => {
@@ -223,6 +258,7 @@ export function LoanProfilesSection({
 
   const handleAddCustomPrepay = () => {
     if (newPrepayMonth < 1 || newPrepayAmount <= 0) return;
+    triggerHaptic(10);
     setDraftPrepayments((prev) =>
       [...prev, { month: Math.round(newPrepayMonth), amount: newPrepayAmount }].sort(
         (a, b) => a.month - b.month
@@ -230,45 +266,20 @@ export function LoanProfilesSection({
     );
   };
 
-  // Active simulation uses draft when editing, otherwise selectedProfile
   const simSource = useMemo(() => {
-    if (editing) {
-      return {
-        name: draftName || "Draft Loan",
-        principal: draftPrincipal,
-        annualRate: draftRate,
-        tenureMonths: draftTenureMonths,
-        scheduleView: draftScheduleView,
-        parkedPoolAmount: draftParkedPool,
-        expectedParkReturnPct: draftParkReturn,
-        customPrepayments: draftPrepayments,
-      };
-    }
-    if (selectedProfile) {
-      return {
-        name: selectedProfile.name,
-        principal: selectedProfile.principal,
-        annualRate: selectedProfile.annual_rate,
-        tenureMonths: selectedProfile.tenure_months,
-        scheduleView: selectedProfile.schedule_view === "monthly" ? ("monthly" as const) : ("yearly" as const),
-        parkedPoolAmount: selectedProfile.parked_pool_amount,
-        expectedParkReturnPct: selectedProfile.expected_park_return_pct,
-        customPrepayments: parseCustomPrepayments(selectedProfile.custom_prepayments),
-      };
-    }
-    return null;
-  }, [
-    editing,
-    draftName,
-    draftPrincipal,
-    draftRate,
-    draftTenureMonths,
-    draftScheduleView,
-    draftParkedPool,
-    draftParkReturn,
-    draftPrepayments,
-    selectedProfile,
-  ]);
+    if (!selectedProfile) return null;
+    return {
+      name: selectedProfile.name,
+      principal: selectedProfile.principal,
+      annualRate: selectedProfile.annual_rate,
+      tenureMonths: selectedProfile.tenure_months,
+      scheduleView:
+        selectedProfile.schedule_view === "monthly" ? ("monthly" as const) : ("yearly" as const),
+      parkedPoolAmount: selectedProfile.parked_pool_amount,
+      expectedParkReturnPct: selectedProfile.expected_park_return_pct,
+      customPrepayments: parseCustomPrepayments(selectedProfile.custom_prepayments),
+    };
+  }, [selectedProfile]);
 
   const tradeoff = useMemo(() => {
     if (!simSource) return null;
@@ -317,17 +328,29 @@ export function LoanProfilesSection({
     };
   }, [tradeoff]);
 
+  const stepMeta = LOAN_WIZARD_STEPS[step - 1];
+  const stepMotion = prefersReducedMotion
+    ? {}
+    : {
+        initial: { opacity: 0, x: 16 },
+        animate: { opacity: 1, x: 0 },
+        exit: { opacity: 0, x: -16 },
+        transition: { duration: 0.16, ease: "easeOut" as const },
+      };
+
+  const confirmingActiveDelete = selectedProfile ? confirmDeleteId === selectedProfile.id : false;
+
   return (
     <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5 min-w-0 max-w-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Landmark className="h-4 w-4 text-amber-400 shrink-0" />
-            <span>Saved Loan Profiles &amp; Custom Prepay Simulator</span>
+            <span>Saved Loan Profiles</span>
             <HelpTip text="Save multiple loans (Home, Top-up, Personal) with month-specific lump prepayments and compare keeping a parked cash pool vs. prepaying principal." />
           </h2>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Synced offline-first via IndexedDB + laptop SQLite · Model irregular lump prepayments by month
+            Synced offline-first via IndexedDB + laptop SQLite
           </p>
         </div>
 
@@ -356,291 +379,109 @@ export function LoanProfilesSection({
         </div>
       </div>
 
-      {/* Saved Profile Pills */}
+      {/* Calm Horizontal Selector Pill Strip (single tap target per profile) */}
       {profiles.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+          role="tablist"
+          aria-label="Saved Loan Profiles"
+        >
           {profiles.map((p) => {
-            const active = !editing && selectedId === p.id;
-            const confirmingDel = confirmDeleteId === p.id;
+            const active = selectedId === p.id;
             return (
-              <div
+              <button
                 key={p.id}
-                className={`inline-flex items-center gap-1 rounded-xl border pl-3 pr-1 py-0.5 text-xs transition ${
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  triggerHaptic(10);
+                  setSelectedId(p.id);
+                }}
+                className={`cursor-pointer shrink-0 min-h-[40px] whitespace-nowrap rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
                   active
                     ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
                     : "bg-[#0D0D0F] border-white/[0.08] text-zinc-300 hover:border-white/20"
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditing(false);
-                    setSelectedId(p.id);
-                  }}
-                  className="cursor-pointer min-h-[40px] font-semibold text-left pr-1"
-                >
-                  {p.name}{" "}
-                  <span className="font-mono tabular-nums text-[11px] text-zinc-400">
-                    ({formatIndianCompact(p.principal)} · {p.annual_rate}%)
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Edit ${p.name}`}
-                  onClick={() => startEditProfile(p)}
-                  className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white transition"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={confirmingDel ? `Confirm delete ${p.name}` : `Delete ${p.name}`}
-                  onClick={() => void handleDeleteProfile(p)}
-                  className={`cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg transition ${
-                    confirmingDel
-                      ? "bg-rose-500/20 border border-rose-500/40 text-rose-300 px-2"
-                      : "hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400"
-                  }`}
-                >
-                  {confirmingDel ? (
-                    <span className="text-[10px] font-bold">Confirm</span>
-                  ) : (
-                    <Trash2 className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
+                {p.name}
+              </button>
             );
           })}
         </div>
       )}
 
-      {/* Editor Form */}
-      {editing && (
-        <form
-          onSubmit={handleSaveProfile}
-          className="rounded-2xl bg-[#0D0D0F] border border-emerald-500/30 p-4 sm:p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-white">
-              {draftId ? "Edit Loan Profile" : "Create Loan Profile"}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
-              aria-label="Close loan editor"
-              className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium">Profile Name</label>
-              <input
-                required
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-                placeholder="e.g., Home Loan"
-                className="w-full rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs text-white"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium">Principal (₹)</label>
-              <input
-                type="number"
-                min={1}
-                value={draftPrincipal || ""}
-                onChange={(e) => setDraftPrincipal(parseNum(e.target.value))}
-                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium">Annual Rate (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={40}
-                step={0.05}
-                value={draftRate}
-                onChange={(e) => setDraftRate(parseNum(e.target.value))}
-                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium">Tenure (Months)</label>
-              <input
-                type="number"
-                min={1}
-                max={480}
-                value={draftTenureMonths || ""}
-                onChange={(e) => setDraftTenureMonths(Math.max(1, Math.round(parseNum(e.target.value))))}
-                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium">Default Schedule View</label>
-              <FinTrackSelect
-                label="Default Schedule View"
-                value={draftScheduleView}
-                onChange={(val) => setDraftScheduleView(val as "monthly" | "yearly")}
-                triggerClassName="bg-[#16161A] text-xs"
-                options={[
-                  { value: "yearly", label: "Yearly" },
-                  { value: "monthly", label: "Monthly" },
-                ]}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium flex items-center gap-1">
-                Parked Cash Pool (₹, optional)
-                <HelpTip text="Optional lump-sum liquidity (e.g. ₹13,00,000) you could keep invested instead of prepaying immediately." />
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={10000}
-                value={draftParkedPool || ""}
-                onChange={(e) => setDraftParkedPool(parseNum(e.target.value))}
-                placeholder="1300000"
-                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-zinc-400 font-medium">
-                Expected Park Return (% p.a.)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={30}
-                step={0.1}
-                value={draftParkReturn}
-                onChange={(e) => setDraftParkReturn(parseNum(e.target.value))}
-                className="w-full min-h-[40px] rounded-xl bg-[#16161A] border border-white/10 px-3 py-2 text-xs font-mono tabular-nums text-white"
-              />
-            </div>
-          </div>
-
-          {/* Custom Month-Specific Prepayments */}
-          <div className="space-y-2 pt-2 border-t border-white/[0.06]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
-                Custom Month-Specific Prepayments
-                <HelpTip text="Schedule irregular lump prepayments at exact months (e.g., Month 18 bonus or Month 36 maturity)." />
-              </span>
-              <span className="text-[11px] font-mono tabular-nums text-zinc-500">
-                {draftPrepayments.length} scheduled
-              </span>
-            </div>
-
-            {draftPrepayments.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {draftPrepayments.map((item, idx) => (
-                  <div
-                    key={`${item.month}-${idx}`}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#16161A] border border-white/10 pl-2.5 pr-0.5 text-xs font-mono tabular-nums"
-                  >
-                    <span className="text-amber-300">M{item.month}:</span>
-                    <span className="text-white">{formatINR(item.amount)}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove Month ${item.month} prepayment`}
-                      onClick={() =>
-                        setDraftPrepayments((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-md text-zinc-500 hover:text-rose-400"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={480}
-                value={newPrepayMonth}
-                onChange={(e) => setNewPrepayMonth(Math.max(1, Math.round(parseNum(e.target.value))))}
-                placeholder="Month #"
-                aria-label="Prepayment month number"
-                className="w-24 min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white"
-              />
-              <input
-                type="number"
-                min={1}
-                step={10000}
-                value={newPrepayAmount}
-                onChange={(e) => setNewPrepayAmount(parseNum(e.target.value))}
-                placeholder="Amount ₹"
-                aria-label="Prepayment amount"
-                className="w-36 min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 py-1.5 text-xs font-mono tabular-nums text-white"
-              />
-              <button
-                type="button"
-                onClick={handleAddCustomPrepay}
-                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-semibold text-white"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add Prepay
-              </button>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
-              className="cursor-pointer rounded-xl bg-white/[0.06] px-4 py-2 text-xs font-semibold text-zinc-300"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="cursor-pointer rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-bold text-black"
-            >
-              Save Profile
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Simulation Results for Selected or Draft Profile */}
-      {!simSource || !tradeoff ? (
+      {/* Simulation Results & Active Profile Hero Card */}
+      {!selectedProfile || !simSource || !tradeoff ? (
         <div className="rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-6 text-center space-y-2">
           <p className="text-xs text-zinc-400">
-            No saved loan profiles yet. Create a profile or save your current EMI configuration to model irregular prepayments and parked-cash trade-offs.
+            No saved loan profiles yet. Create a profile or save your current EMI configuration to
+            model irregular prepayments and parked-cash trade-offs.
           </p>
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs text-zinc-300">
-              Simulating <span className="font-bold text-white">{simSource.name}</span> ·{" "}
-              <span className="font-mono tabular-nums text-emerald-400">{formatIndianCompact(simSource.principal)}</span> @{" "}
-              <span className="font-mono tabular-nums text-amber-400">{simSource.annualRate}%</span> ({simSource.tenureMonths}m)
+          {/* Active Profile Hero Bar with Dedicated Edit / 2-Tap Delete */}
+          <div className="rounded-2xl bg-[#0D0D0F] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <h3 className="text-sm font-bold text-white truncate">{simSource.name}</h3>
+              <p className="text-xs font-mono tabular-nums text-zinc-400">
+                <span className="text-emerald-400 font-semibold">
+                  {formatIndianCompact(simSource.principal)}
+                </span>{" "}
+                @{" "}
+                <span className="text-amber-400 font-semibold">{simSource.annualRate}%</span> ·{" "}
+                {simSource.tenureMonths}m
+                {simSource.customPrepayments.length > 0 && (
+                  <> · {simSource.customPrepayments.length} prepay</>
+                )}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                onLoadIntoEmi({
-                  principal: simSource.principal,
-                  annualRate: simSource.annualRate,
-                  tenureMonths: simSource.tenureMonths,
-                  scheduleView: simSource.scheduleView,
-                  customPrepayments: simSource.customPrepayments,
-                })
-              }
-              className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1.5 text-[11px] font-semibold text-emerald-300"
-            >
-              <ArrowRightLeft className="h-3 w-3" />
-              Load into EMI Calculator
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onLoadIntoEmi({
+                    principal: simSource.principal,
+                    annualRate: simSource.annualRate,
+                    tenureMonths: simSource.tenureMonths,
+                    scheduleView: simSource.scheduleView,
+                    customPrepayments: simSource.customPrepayments,
+                  })
+                }
+                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-300"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                <span>Load into EMI</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Edit ${selectedProfile.name}`}
+                onClick={() => startEditProfile(selectedProfile)}
+                className="cursor-pointer min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                aria-label={
+                  confirmingActiveDelete
+                    ? `Confirm delete ${selectedProfile.name}`
+                    : `Delete ${selectedProfile.name}`
+                }
+                onClick={() => void handleDeleteProfile(selectedProfile)}
+                className={`cursor-pointer min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  confirmingActiveDelete
+                    ? "bg-rose-500/20 border-rose-500/40 text-rose-300"
+                    : "bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                }`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {confirmingActiveDelete && <span>Confirm</span>}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -649,8 +490,9 @@ export function LoanProfilesSection({
               <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-white mt-0.5">
                 {formatIndianCompact(tradeoff.customPrepay.totalPrepaid)}
               </div>
-              <div className="text-[10px] font-mono tabular-nums text-zinc-500">
-                {simSource.customPrepayments.length} event{simSource.customPrepayments.length === 1 ? "" : "s"}
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500">
+                {simSource.customPrepayments.length} event
+                {simSource.customPrepayments.length === 1 ? "" : "s"}
               </div>
             </div>
 
@@ -659,7 +501,7 @@ export function LoanProfilesSection({
               <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
                 {formatIndianCompact(tradeoff.customPrepay.interestSaved)}
               </div>
-              <div className="text-[10px] font-mono tabular-nums text-zinc-500">
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500 truncate">
                 {formatINR(tradeoff.customPrepay.interestSaved)}
               </div>
             </div>
@@ -669,7 +511,7 @@ export function LoanProfilesSection({
               <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5">
                 Month {tradeoff.customPrepay.actualMonths}
               </div>
-              <div className="text-[10px] font-mono tabular-nums text-zinc-500">
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500">
                 vs. Month {tradeoff.baseline.actualMonths} baseline
               </div>
             </div>
@@ -679,63 +521,11 @@ export function LoanProfilesSection({
               <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-emerald-300 mt-0.5">
                 {tradeoff.customPrepay.monthsSaved} mo
               </div>
-              <div className="text-[10px] font-mono tabular-nums text-emerald-400/75">
+              <div className="text-[11px] font-mono tabular-nums text-emerald-400/75">
                 {(tradeoff.customPrepay.monthsSaved / 12).toFixed(1)} yrs earlier
               </div>
             </div>
           </div>
-
-          {/* Parked Pool vs Immediate Prepayment Trade-off */}
-          {simSource.parkedPoolAmount > 0 && (
-            <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  Parked Pool ({formatIndianCompact(simSource.parkedPoolAmount)}) vs. Immediate Prepayment
-                  <HelpTip text="Compares keeping your parked liquidity invested at the expected return over the baseline loan duration vs. deploying that entire pool as a Month-1 prepayment." />
-                </div>
-                <span
-                  className={`self-start sm:self-auto rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    tradeoff.poolTradeoffWinner === "park"
-                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/35"
-                      : tradeoff.poolTradeoffWinner === "prepay"
-                      ? "bg-amber-500/15 text-amber-300 border border-amber-500/35"
-                      : "bg-white/10 text-zinc-300"
-                  }`}
-                >
-                  {tradeoff.poolTradeoffWinner === "park"
-                    ? `Parking leads by ${formatIndianCompact(tradeoff.poolTradeoffDelta)}`
-                    : tradeoff.poolTradeoffWinner === "prepay"
-                    ? `Prepaying leads by ${formatIndianCompact(tradeoff.poolTradeoffDelta)}`
-                    : "Even trade-off"}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-lg bg-[#16161A] border border-white/[0.06] p-3">
-                  <div className="text-zinc-400">
-                    Keep Parked @ {simSource.expectedParkReturnPct}% p.a.
-                  </div>
-                  <div className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
-                    +{formatIndianCompact(tradeoff.parkedPoolGain)} gain
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums text-zinc-500">
-                    Grows to {formatIndianCompact(tradeoff.parkedPoolFutureValue)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-[#16161A] border border-white/[0.06] p-3">
-                  <div className="text-zinc-400">
-                    Prepay Pool into Loan @ {simSource.annualRate}%
-                  </div>
-                  <div className="text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5">
-                    +{formatIndianCompact(tradeoff.poolPrepay.interestSaved)} saved
-                  </div>
-                  <div className="text-[11px] font-mono tabular-nums text-zinc-500">
-                    Cuts {tradeoff.poolPrepay.monthsSaved} months off loan
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Remaining Balance Comparison SVG Chart */}
           {chartGeometry && (
@@ -799,7 +589,7 @@ export function LoanProfilesSection({
                   y={chartGeometry.height - 6}
                   textAnchor="start"
                   fill="currentColor"
-                  fontSize="16"
+                  fontSize="14"
                   className="font-mono tabular-nums text-zinc-500"
                 >
                   Yr 0
@@ -810,7 +600,7 @@ export function LoanProfilesSection({
                     y={chartGeometry.height - 6}
                     textAnchor="middle"
                     fill="currentColor"
-                    fontSize="16"
+                    fontSize="14"
                     className="font-mono tabular-nums text-zinc-500"
                   >
                     Yr {chartGeometry.midYr}
@@ -821,7 +611,7 @@ export function LoanProfilesSection({
                   y={chartGeometry.height - 6}
                   textAnchor="end"
                   fill="currentColor"
-                  fontSize="16"
+                  fontSize="14"
                   className="font-mono tabular-nums text-zinc-500"
                 >
                   Yr {chartGeometry.maxYr}
@@ -829,8 +619,354 @@ export function LoanProfilesSection({
               </svg>
             </div>
           )}
+
+          {/* Parked Pool vs Immediate Prepayment Trade-off */}
+          {simSource.parkedPoolAmount > 0 && (
+            <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                  Parked Pool ({formatIndianCompact(simSource.parkedPoolAmount)}) vs. Immediate
+                  Prepayment
+                  <HelpTip text="Compares keeping your parked liquidity invested at the expected return over the baseline loan duration vs. deploying that entire pool as a Month-1 prepayment." />
+                </div>
+                <span
+                  className={`self-start sm:self-auto rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                    tradeoff.poolTradeoffWinner === "park"
+                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/35"
+                      : tradeoff.poolTradeoffWinner === "prepay"
+                      ? "bg-amber-500/15 text-amber-300 border border-amber-500/35"
+                      : "bg-white/10 text-zinc-300"
+                  }`}
+                >
+                  {tradeoff.poolTradeoffWinner === "park"
+                    ? `Parking leads by ${formatIndianCompact(tradeoff.poolTradeoffDelta)}`
+                    : tradeoff.poolTradeoffWinner === "prepay"
+                    ? `Prepaying leads by ${formatIndianCompact(tradeoff.poolTradeoffDelta)}`
+                    : "Even trade-off"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-lg bg-[#16161A] border border-white/[0.06] p-3">
+                  <div className="text-zinc-400 tabular-nums">
+                    Keep Parked @ {simSource.expectedParkReturnPct}% p.a.
+                  </div>
+                  <div className="text-base font-bold font-mono tabular-nums text-emerald-400 mt-0.5">
+                    +{formatIndianCompact(tradeoff.parkedPoolGain)} gain
+                  </div>
+                  <div className="text-[11px] font-mono tabular-nums text-zinc-500">
+                    Grows to {formatIndianCompact(tradeoff.parkedPoolFutureValue)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#16161A] border border-white/[0.06] p-3">
+                  <div className="text-zinc-400 tabular-nums">
+                    Prepay Pool into Loan @ {simSource.annualRate}%
+                  </div>
+                  <div className="text-base font-bold font-mono tabular-nums text-amber-400 mt-0.5">
+                    +{formatIndianCompact(tradeoff.poolPrepay.interestSaved)} saved
+                  </div>
+                  <div className="text-[11px] font-mono tabular-nums text-zinc-500">
+                    Cuts {tradeoff.poolPrepay.monthsSaved} months off loan
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
+
+      {/* Duolingo 3-Step Loan Profile Wizard BottomSheet */}
+      <BottomSheet
+        open={editing}
+        onClose={closeEditor}
+        onSubmit={handleWizardSubmit}
+        ariaLabel={draftId ? "Edit Loan Profile" : "Create Loan Profile"}
+        maxWidthClass="max-w-lg"
+        backdropClassName="bg-black/80 backdrop-blur-sm"
+        panelClassName="liquid-glass rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+      >
+        {/* Wizard Header + Progress */}
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[11px] font-mono tabular-nums font-semibold uppercase tracking-wider text-amber-400">
+                Step {step} of 3 · {stepMeta.title}
+              </span>
+              <h3 className="text-base font-bold text-white truncate mt-0.5">
+                {draftId ? `Edit — ${draftName || "Loan Profile"}` : "Create Loan Profile"}
+              </h3>
+              <p className="text-xs text-zinc-400">{stepMeta.subtitle}</p>
+            </div>
+            <button
+              type="button"
+              onClick={closeEditor}
+              aria-label="Close loan editor"
+              className="cursor-pointer min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl bg-white/[0.06] text-zinc-300 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+            {[1, 2, 3].map((idx) => (
+              <div key={idx} className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    idx <= step ? "w-full bg-emerald-500" : "w-0"
+                  }`}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <AnimatePresence mode="wait" initial={false}>
+          {step === 1 && (
+            <motion.div key="loan-step-1" {...stepMotion} className="space-y-3.5">
+              <div className="space-y-1">
+                <label htmlFor="lp-name" className="text-[11px] text-zinc-400 font-medium">
+                  Profile Name
+                </label>
+                <input
+                  id="lp-name"
+                  required
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  placeholder="e.g., Home Loan"
+                  className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="lp-principal" className="text-[11px] text-zinc-400 font-medium">
+                    Principal (₹)
+                  </label>
+                  <input
+                    id="lp-principal"
+                    type="number"
+                    min={1}
+                    value={draftPrincipal || ""}
+                    onChange={(e) => setDraftPrincipal(parseNum(e.target.value))}
+                    className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="lp-rate" className="text-[11px] text-zinc-400 font-medium">
+                    Annual Rate (%)
+                  </label>
+                  <input
+                    id="lp-rate"
+                    type="number"
+                    min={0}
+                    max={40}
+                    step={0.05}
+                    value={draftRate}
+                    onChange={(e) => setDraftRate(parseNum(e.target.value))}
+                    className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="lp-tenure" className="text-[11px] text-zinc-400 font-medium">
+                    Tenure (Months)
+                  </label>
+                  <input
+                    id="lp-tenure"
+                    type="number"
+                    min={1}
+                    max={480}
+                    value={draftTenureMonths || ""}
+                    onChange={(e) =>
+                      setDraftTenureMonths(Math.max(1, Math.round(parseNum(e.target.value))))
+                    }
+                    className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-zinc-400 font-medium">Schedule View</label>
+                  <FinTrackSelect
+                    label="Default Schedule View"
+                    value={draftScheduleView}
+                    onChange={(val) => setDraftScheduleView(val as "monthly" | "yearly")}
+                    triggerClassName="bg-[#0D0D0F] text-xs min-h-[44px]"
+                    options={[
+                      { value: "yearly", label: "Yearly" },
+                      { value: "monthly", label: "Monthly" },
+                    ]}
+                  />
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {step === 2 && (
+            <motion.div key="loan-step-2" {...stepMotion} className="space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  Scheduled Prepayments
+                  <HelpTip text="Schedule irregular lump prepayments at exact months (e.g., Month 18 bonus or Month 36 maturity)." />
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                  {draftPrepayments.length} scheduled
+                </span>
+              </div>
+
+              {draftPrepayments.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {draftPrepayments.map((item, idx) => (
+                    <div
+                      key={`${item.month}-${idx}`}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#0D0D0F] border border-white/10 pl-3 pr-0.5 text-xs font-mono tabular-nums"
+                    >
+                      <span className="text-amber-300">M{item.month}:</span>
+                      <span className="text-white">{formatIndianCompact(item.amount)}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove Month ${item.month} prepayment`}
+                        onClick={() =>
+                          setDraftPrepayments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-rose-400"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-400 rounded-xl bg-[#0D0D0F] border border-dashed border-white/10 p-3">
+                  No lump prepayments added yet. You can add one below or skip to Step 3.
+                </p>
+              )}
+
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3 space-y-2.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Add Prepayment Event
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label htmlFor="lp-prepay-month" className="text-[11px] text-zinc-400">
+                      Month #
+                    </label>
+                    <input
+                      id="lp-prepay-month"
+                      type="number"
+                      min={1}
+                      max={480}
+                      value={newPrepayMonth}
+                      onChange={(e) =>
+                        setNewPrepayMonth(Math.max(1, Math.round(parseNum(e.target.value))))
+                      }
+                      className="w-full min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 text-xs font-mono tabular-nums text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="lp-prepay-amt" className="text-[11px] text-zinc-400">
+                      Amount (₹)
+                    </label>
+                    <input
+                      id="lp-prepay-amt"
+                      type="number"
+                      min={1}
+                      step={10000}
+                      value={newPrepayAmount}
+                      onChange={(e) => setNewPrepayAmount(parseNum(e.target.value))}
+                      className="w-full min-h-[40px] rounded-lg bg-[#16161A] border border-white/10 px-2.5 text-xs font-mono tabular-nums text-white"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddCustomPrepay}
+                  className="cursor-pointer w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/15 px-3 text-xs font-semibold text-white transition"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Prepayment
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {step === 3 && (
+            <motion.div key="loan-step-3" {...stepMotion} className="space-y-3.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="lp-pool"
+                  className="text-[11px] text-zinc-400 font-medium flex items-center gap-1"
+                >
+                  Parked Cash Pool (₹, optional)
+                  <HelpTip text="Optional lump-sum liquidity (e.g. ₹13,00,000) you could keep invested instead of prepaying immediately." />
+                </label>
+                <input
+                  id="lp-pool"
+                  type="number"
+                  min={0}
+                  step={10000}
+                  value={draftParkedPool || ""}
+                  onChange={(e) => setDraftParkedPool(parseNum(e.target.value))}
+                  placeholder="0"
+                  className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="lp-pool-return" className="text-[11px] text-zinc-400 font-medium">
+                  Expected Park Return (% p.a.)
+                </label>
+                <input
+                  id="lp-pool-return"
+                  type="number"
+                  min={0}
+                  max={30}
+                  step={0.1}
+                  value={draftParkReturn}
+                  onChange={(e) => setDraftParkReturn(parseNum(e.target.value))}
+                  className="w-full min-h-[44px] rounded-xl bg-[#0D0D0F] border border-white/10 px-3 py-2 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+
+              <div className="rounded-xl bg-[#0D0D0F] border border-white/[0.08] p-3 text-xs text-zinc-300 space-y-1 tabular-nums">
+                <div className="font-semibold text-white">{draftName || "Untitled Loan"}</div>
+                <div className="text-zinc-400 font-mono">
+                  {formatIndianCompact(draftPrincipal)} @ {draftRate}% · {draftTenureMonths}m ·{" "}
+                  {draftPrepayments.length} prepay
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Footer Navigation */}
+        <div className="flex items-center gap-2 pt-3 border-t border-white/[0.07]">
+          <button
+            type="button"
+            onClick={step === 1 ? closeEditor : () => setStep((s) => (s === 3 ? 2 : 1))}
+            className="cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] px-4 text-xs font-semibold text-zinc-200 flex-1"
+          >
+            {step > 1 && <ArrowLeft className="h-3.5 w-3.5" />}
+            <span>{step === 1 ? "Cancel" : "Back"}</span>
+          </button>
+          <button
+            type="submit"
+            disabled={step === 1 && !draftName.trim()}
+            className="cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 px-5 text-xs font-bold text-black flex-[2]"
+          >
+            {step < 3 ? (
+              <>
+                <span>Next</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                <span>Save Profile</span>
+              </>
+            )}
+          </button>
+        </div>
+      </BottomSheet>
     </div>
   );
 }
