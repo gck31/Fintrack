@@ -1137,7 +1137,7 @@ export function HomeCommandCenter() {
         className={`liquid-glass relative overflow-hidden rounded-3xl p-4 sm:p-6 flex flex-col justify-between gap-4 ${
           stageMode === "presenter"
             ? "min-h-[calc(100dvh-10.5rem)] md:min-h-[calc(100dvh-5.5rem)]"
-            : "min-h-[calc(100dvh-11.5rem)] sm:min-h-[440px]"
+            : "min-h-[380px] sm:min-h-[420px]"
         }`}
       >
         {/* Horizon Accent Backdrop */}

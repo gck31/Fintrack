@@ -106,7 +106,7 @@ export function ExpenseHeroCard({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="rounded-xl bg-[#0D0D0F]/75 border border-white/[0.07] p-2.5 space-y-2">
+            <div className="rounded-xl bg-[#0D0D0F]/80 border border-white/[0.07] p-2.5 space-y-2">
               {yearMonthGroups.length > 1 && (
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                   {yearMonthGroups.map((group) => {

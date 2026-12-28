@@ -376,10 +376,17 @@ html.light .ring-white {
   --tw-ring-color: #1c1917;
 }
 
+html.light .bg-\[\#0D0D0F\]\/35 {
+  background-color: rgba(242, 238, 229, 0.5);
+}
+
 html.light .bg-\[\#0D0D0F\],
+html.light .bg-\[\#0D0D0F\]\/55,
 html.light .bg-\[\#0D0D0F\]\/60,
 html.light .bg-\[\#0D0D0F\]\/70,
+html.light .bg-\[\#0D0D0F\]\/75,
 html.light .bg-\[\#0D0D0F\]\/80,
+html.light .bg-\[\#0D0D0F\]\/85,
 html.light .bg-\[\#0D0D0F\]\/90 {
   background-color: #f2eee5;
 }

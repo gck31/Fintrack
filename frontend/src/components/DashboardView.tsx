@@ -875,7 +875,7 @@ export function DashboardView() {
               {[0, 1, 2, 3].map((idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0D0D0F]/55 px-3 py-3"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#0D0D0F]/60 px-3 py-3"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <SkeletonBlock className="h-8 w-8 rounded-full shrink-0" />

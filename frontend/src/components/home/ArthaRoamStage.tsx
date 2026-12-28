@@ -111,7 +111,7 @@ export function ArthaRoamStage({
             onOpenSearch();
           }}
           aria-label="Quick Search"
-          className="relative overflow-hidden cursor-pointer w-full min-h-[42px] inline-flex items-center justify-between gap-2 rounded-2xl bg-[#0D0D0F]/85 hover:bg-white/[0.07] border border-white/10 px-3.5 py-2 text-xs font-medium text-zinc-400 transition active:scale-[0.99]"
+          className="relative overflow-hidden cursor-pointer w-full min-h-[42px] inline-flex items-center justify-between gap-2 rounded-2xl bg-[#0D0D0F]/80 hover:bg-white/[0.07] border border-white/10 px-3.5 py-2 text-xs font-medium text-zinc-400 transition active:scale-[0.99]"
         >
           <PondRipple tone="emerald" hapticMs={false} />
           <span className="relative z-10 flex items-center gap-2 min-w-0">
