@@ -1186,3 +1186,124 @@ html.light .ai-briefing-thoughts {
   }
 }
 
+/* Artha Finance Quote Sanctuary (Dark Obsidian / Light Alabaster Parity) */
+@layer components {
+  .quote-sanctuary-canvas {
+    background-color: #090b10;
+    color: #f4f4f5;
+  }
+
+  .quote-sanctuary-aura {
+    background:
+      radial-gradient(65% 48% at 50% 34%, rgba(16, 185, 129, 0.14) 0%, rgba(16, 185, 129, 0) 72%),
+      radial-gradient(50% 40% at 78% 72%, rgba(229, 184, 91, 0.11) 0%, rgba(229, 184, 91, 0) 70%),
+      radial-gradient(45% 35% at 18% 78%, rgba(16, 185, 129, 0.08) 0%, rgba(16, 185, 129, 0) 70%);
+  }
+
+  .quote-sanctuary-eyebrow {
+    color: #a1a1aa;
+  }
+
+  .quote-sanctuary-topic {
+    background-color: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(110, 231, 183, 0.26);
+    color: #6ee7b7;
+  }
+
+  .quote-sanctuary-text {
+    color: #f4f4f5;
+  }
+
+  .quote-sanctuary-divider {
+    background: linear-gradient(
+      90deg,
+      rgba(229, 184, 91, 0.2) 0%,
+      rgba(229, 184, 91, 0.8) 50%,
+      rgba(16, 185, 129, 0.35) 100%
+    );
+  }
+
+  .quote-sanctuary-author {
+    color: #b4b4bd;
+  }
+
+  .quote-sanctuary-action {
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #e4e4e7;
+  }
+
+  .quote-sanctuary-action:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .quote-sanctuary-enter {
+    background-color: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(110, 231, 183, 0.34);
+    color: #6ee7b7;
+  }
+
+  .quote-sanctuary-enter:hover {
+    background-color: rgba(16, 185, 129, 0.24);
+  }
+
+  html.light .quote-sanctuary-canvas {
+    background-color: #f6f7f9;
+    color: #18181b;
+  }
+
+  html.light .quote-sanctuary-aura {
+    background:
+      radial-gradient(65% 48% at 50% 34%, rgba(217, 177, 102, 0.16) 0%, rgba(217, 177, 102, 0) 72%),
+      radial-gradient(50% 42% at 22% 76%, rgba(16, 185, 129, 0.12) 0%, rgba(16, 185, 129, 0) 72%),
+      radial-gradient(48% 36% at 80% 24%, rgba(229, 218, 194, 0.45) 0%, rgba(229, 218, 194, 0) 70%);
+  }
+
+  html.light .quote-sanctuary-eyebrow {
+    color: #52525b;
+  }
+
+  html.light .quote-sanctuary-topic {
+    background-color: rgba(5, 150, 105, 0.1);
+    border: 1px solid rgba(5, 150, 105, 0.28);
+    color: #065f46;
+  }
+
+  html.light .quote-sanctuary-text {
+    color: #18181b;
+  }
+
+  html.light .quote-sanctuary-divider {
+    background: linear-gradient(
+      90deg,
+      rgba(161, 120, 48, 0.18) 0%,
+      rgba(161, 120, 48, 0.72) 50%,
+      rgba(5, 150, 105, 0.35) 100%
+    );
+  }
+
+  html.light .quote-sanctuary-author {
+    color: #52525b;
+  }
+
+  html.light .quote-sanctuary-action {
+    background-color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(24, 24, 27, 0.14);
+    color: #27272a;
+  }
+
+  html.light .quote-sanctuary-action:hover {
+    background-color: #ffffff;
+  }
+
+  html.light .quote-sanctuary-enter {
+    background-color: rgba(5, 150, 105, 0.12);
+    border: 1px solid rgba(5, 150, 105, 0.35);
+    color: #065f46;
+  }
+
+  html.light .quote-sanctuary-enter:hover {
+    background-color: rgba(5, 150, 105, 0.2);
+  }
+}
+

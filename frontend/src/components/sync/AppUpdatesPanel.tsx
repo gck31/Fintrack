@@ -1,8 +1,15 @@
 "use client";
 
-import React from "react";
-import { Download, Smartphone } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { BookOpen, Download, Smartphone } from "lucide-react";
 import { resolveApiUrl } from "@/lib/api";
+import {
+  ARTHA_PREVIEW_QUOTE_EVENT,
+  QUOTE_CADENCE_OPTIONS,
+  getStoredQuoteCadence,
+  setStoredQuoteCadence,
+  type QuoteCadence,
+} from "@/lib/quoteSanctuary";
 import { FINTRACK_CLIENT_VERSION } from "@/lib/version";
 import type { AppVersionInfo } from "./syncConfig";
 
@@ -19,8 +26,28 @@ export function AppUpdatesPanel({
   apkDownloadingToast,
   onStartDownload,
 }: AppUpdatesPanelProps) {
+  const [quoteCadence, setQuoteCadence] = useState<QuoteCadence>("idle_30m");
+
+  useEffect(() => {
+    setQuoteCadence(getStoredQuoteCadence());
+  }, []);
+
+  const handleCadenceChange = (next: QuoteCadence) => {
+    navigator.vibrate?.(10);
+    setQuoteCadence(next);
+    setStoredQuoteCadence(next);
+  };
+
+  const handlePreviewQuote = () => {
+    navigator.vibrate?.(10);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(ARTHA_PREVIEW_QUOTE_EVENT));
+    }
+  };
+
   return (
-    <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
+    <div className="space-y-4">
+      <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-bold text-white flex items-center gap-2">
@@ -109,6 +136,60 @@ export function AppUpdatesPanel({
             : "Connect to your laptop backend over Wi-Fi to check for APK updates."}
         </div>
       )}
+      </div>
+
+      {/* Launch Quote Sanctuary Preferences */}
+      <div className="obsidian-card rounded-2xl p-4 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-emerald-400" />
+              <span>Launch Quote Sanctuary</span>
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              A calm offline finance wisdom screen before entering Artha
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-emerald-300">
+            Offline
+          </span>
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-label="Quote Sanctuary frequency"
+          className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#0D0D0F] border border-white/[0.06] p-1"
+        >
+          {QUOTE_CADENCE_OPTIONS.map((option) => {
+            const active = quoteCadence === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => handleCadenceChange(option.value)}
+                className={`cursor-pointer min-h-[40px] rounded-lg px-2 text-xs font-semibold transition active:scale-[0.98] ${
+                  active
+                    ? "bg-emerald-500 text-black shadow-sm"
+                    : "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handlePreviewQuote}
+          className="cursor-pointer w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-semibold text-emerald-300 transition active:scale-[0.99]"
+        >
+          <BookOpen className="h-4 w-4" />
+          <span>Preview Quote</span>
+        </button>
+      </div>
     </div>
   );
 }

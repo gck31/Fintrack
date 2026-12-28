@@ -54,6 +54,8 @@ import { CelestialBackdrop } from "./CelestialBackdrop";
 import { GlassShatterOverlay, type GlassShatterBurst } from "./GlassShatterOverlay";
 import { usePrefersReducedMotion } from "./OdometerNumber";
 import { PondRipple, triggerPondHaptic } from "./PondRipple";
+import { QuoteSanctuary } from "./QuoteSanctuary";
+import { useQuoteSanctuary } from "@/lib/useQuoteSanctuary";
 
 const NAV_ITEMS = [
   { href: "/cards", label: "Wallet (Cards & Vault)", shortLabel: "Wallet", icon: Wallet, isCenter: false },
@@ -79,6 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const prefersReducedMotion = usePrefersReducedMotion();
   const { persona: arthaPersona } = useArthaPersona();
   const arthaIconSrc = getPersonaIconSrc(arthaPersona);
+  const quoteSanctuary = useQuoteSanctuary();
   const bottomNavSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -854,6 +857,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </AnimatePresence>,
           document.body
         )}
+
+      {/* Full-Screen Finance Quote Sanctuary Overlay */}
+      <QuoteSanctuary
+        open={quoteSanctuary.open}
+        quote={quoteSanctuary.quote}
+        onDismiss={quoteSanctuary.dismiss}
+      />
 
       {/* Unified Bottom Toast Queue (Ambient sync/CMP + Sync errors + SW Update Ready) */}
       {(ambientToast || toast || updateReady) && (

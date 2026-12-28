@@ -7,6 +7,7 @@ __pycache__/
 *.pyc
 .env
 z.rough
+z.rough-artha
 .venv
 .vscode
 *.tsbuildinfo
